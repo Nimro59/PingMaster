@@ -8,8 +8,12 @@ export type Joueur = {
   nom: string;
   prenom: string;
   points: number;
-  club?: string;
-  licence?: string;
+  club?: string | null;
+  licence?: string | null;
+  sexe?: string | null;
+  categorie?: string | null;
+  type_licence?: 'traditionnelle' | 'promotionnelle' | 'loisir' | null;
+  actif?: boolean;
 };
 
 export type Assiduite = {
@@ -50,6 +54,7 @@ export type Tournoi = {
 
 export type Participant = {
   id: number;
+  joueur_id?: number | null;
   nom: string;
   points: number;
   rang?: number;
@@ -74,6 +79,8 @@ export type Poules = Record<string, Poule>;
 
 export type Message = {
   id: number;
+  club_id?: number;
+  auteur_id: number | null;
   auteur: string;
   contenu: string;
   date: string;
@@ -110,8 +117,61 @@ export type Historique = {
   courbe: { match: string; points: number }[];
 };
 
-export type Club = {
+export type Role = 'membre' | 'entraineur' | 'bureau' | 'admin';
+
+export type ClubInfo = {
   id: number;
   nom: string;
-  role: 'admin' | 'joueur';
+  numero_affiliation: string | null;
+  ville: string | null;
+  salle_nom: string | null;
+  salle_adresse: string | null;
+};
+
+export type Lien = {
+  id: number;
+  joueur_id: number;
+  nom: string;
+  prenom: string;
+  lien: 'moi' | 'enfant';
+  statut: 'en_attente' | 'valide' | 'refuse';
+};
+
+export type Moi = {
+  id: number;
+  email: string;
+  prenom: string;
+  nom: string;
+  role: Role;
+  doit_changer_mdp: boolean;
+  club: ClubInfo;
+  joueurs: Lien[];
+  equipes: { id: number; nom: string }[];
+};
+
+export type Session = { jeton: string; utilisateur: Moi };
+
+export type Compte = {
+  id: number;
+  email: string;
+  prenom: string;
+  nom: string;
+  role: Role;
+  actif: boolean;
+  cree_le: string;
+  derniere_connexion: string | null;
+  joueurs: Lien[];
+};
+
+export type Rattachement = {
+  id: number;
+  utilisateur_id: number;
+  utilisateur: string;
+  email: string;
+  joueur_id: number;
+  joueur: string;
+  licence: string | null;
+  lien: Lien['lien'];
+  statut: Lien['statut'];
+  cree_le: string;
 };

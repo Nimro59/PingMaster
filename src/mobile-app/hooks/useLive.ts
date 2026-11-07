@@ -1,10 +1,10 @@
 import { useNavigation, usePreventRemove } from '@react-navigation/native';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert } from 'react-native';
 import { POLL } from '@/constants/config';
 import { api, errMsg } from '@/hooks/useApi';
 import type { Live, LiveWtt } from '@/types';
+import { ask, tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
 
 type Lives = { club: Live[]; wtt: LiveWtt[] };
@@ -111,19 +111,17 @@ export function useLive() {
       then?.();
     } catch (e) {
       hap.err();
-      Alert.alert('Erreur', errMsg(e));
+      tell('Erreur', errMsg(e));
     }
   };
 
-  const ask = (then?: () => void) =>
-    Alert.alert('Fin du match', 'Arrêter la diffusion ?', [
-      { text: 'Non' },
-      { text: 'Oui, Arrêter', onPress: () => end(then) },
-    ]);
+  const askEnd = async (then?: () => void) => {
+    if (await ask('Fin du match', 'Arrêter la diffusion ?', 'Arrêter', true)) await end(then);
+  };
 
-  const stop = () => ask();
+  const stop = () => askEnd();
 
-  usePreventRemove(isArb, ({ data }) => ask(() => nav.dispatch(data.action)));
+  usePreventRemove(isArb, ({ data }) => askEnd(() => nav.dispatch(data.action)));
 
   return {
     lives,

@@ -35,19 +35,22 @@ export const tone: Record<Tone, { fg: string; bg: string }> = {
   muted: { fg: C.textSub, bg: C.bgElevated },
 };
 
-export const sp = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
+export const sp = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 
 export const rad = { sm: 8, md: 12, lg: 16, full: 999 } as const;
 
 export const hit = { top: 10, bottom: 10, left: 10, right: 10 };
 
 export const txt = StyleSheet.create({
+  title: { color: C.textMain, fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -0.5 },
   h1: { color: C.textMain, fontSize: 24, fontWeight: '800', letterSpacing: -0.5 },
   h2: { color: C.textMain, fontSize: 18, fontWeight: '700' },
   body: { color: C.textMain, fontSize: 15, fontWeight: '600' },
   sub: { color: C.textSub, fontSize: 13, fontWeight: '500' },
   caption: { color: C.textSub, fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
   num: { fontVariant: ['tabular-nums'] },
+  code: { color: C.textMain, fontSize: 26, fontWeight: '800', letterSpacing: 2, fontVariant: ['tabular-nums'] },
+  para: { lineHeight: 19 },
 });
 
 export const gs = StyleSheet.create({

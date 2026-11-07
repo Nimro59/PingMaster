@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
+import { FlatList, StyleSheet, View } from 'react-native';
 import { CheckInCard } from '@/components/club/CheckInCard';
 import { EventRow } from '@/components/club/EventRow';
 import { IdentitySheet } from '@/components/club/IdentitySheet';
@@ -11,14 +11,14 @@ import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
 import { Header } from '@/components/ui/Header';
+import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented } from '@/components/ui/Segmented';
-import { C, sp } from '@/constants/theme';
+import { sp } from '@/constants/theme';
 import { useCheckIn } from '@/hooks/useCheckIn';
 import { useFeed, type Agenda } from '@/hooks/useFeed';
-import { usePlayers } from '@/hooks/usePlayers';
-import { useProfile } from '@/hooks/useProfile';
 import { useServer } from '@/hooks/useServer';
+import { useSession } from '@/hooks/useSession';
 import type { Post } from '@/types';
 
 type Tab = 'feed' | 'agenda';
@@ -33,22 +33,24 @@ const EMPTY = {
   agenda: {
     icon: 'calendar-outline',
     title: 'Aucun événement prévu.',
-    sub: 'Ajoutez un entraînement, un match ou une réunion avec le bouton +.',
+    sub: 'Les entraînements, matchs et réunions du club apparaîtront ici.',
   },
 } as const;
+
+const COACH_SUB = 'Ajoutez un entraînement, un match ou une réunion avec le bouton +.';
 
 const Gap = () => <View style={s.gap} />;
 
 export default function Home() {
   const router = useRouter();
-  const { club, me, setMe } = useProfile();
-  const { list: players, isReady: isPlayersReady } = usePlayers();
+  const { club, moi, liens, can, refresh } = useSession();
   const { srv, ping } = useServer();
   const { posts, agenda, next, isRefresh, status, reload } = useFeed();
-  const { isDone, isPick, checkIn, pick, closePick } = useCheckIn(me, setMe);
+  const { isDone, nbDone, isPick, checkIn, send, closePick } = useCheckIn(liens);
   const [tab, setTab] = useState<Tab>('feed');
 
-  const mine = players.find(j => j.id === me);
+  const isCoach = can('entraineur');
+  const isPending = !!moi?.joueurs.some(l => l.statut === 'en_attente');
   const isFeed = tab === 'feed';
 
   const rows = useMemo<Row[]>(
@@ -62,6 +64,7 @@ export default function Home() {
   const onRefresh = () => {
     ping();
     reload();
+    refresh();
   };
 
   return (
@@ -84,10 +87,11 @@ export default function Home() {
         ListHeaderComponent={
           <View style={s.head}>
             <CheckInCard
-              name={mine && `${mine.prenom} ${mine.nom}`}
-              isLinked={!!me}
-              isDone={isDone}
+              liens={liens}
+              nbDone={nbDone}
+              isPending={isPending}
               onPress={checkIn}
+              onLink={() => router.push('/qui')}
             />
             {!!next && <NextEvent evt={next} />}
             <Segmented
@@ -100,38 +104,26 @@ export default function Home() {
             />
           </View>
         }
-        ListEmptyComponent={<ListState tab={tab} {...status[tab]} onRetry={onRefresh} />}
+        ListEmptyComponent={<ListState tab={tab} isCoach={isCoach} {...status[tab]} onRetry={onRefresh} />}
         contentContainerStyle={s.list}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefresh}
-            onRefresh={onRefresh}
-            tintColor={C.primary}
-            colors={[C.primary]}
-            progressBackgroundColor={C.bgCard}
-          />
-        }
+        refreshControl={pull(isRefresh, onRefresh)}
       />
-      <Fab
-        icon="add"
-        a11y={isFeed ? 'Nouvelle annonce' : 'Nouvel événement'}
-        onPress={() => router.push({ pathname: '/modal', params: { kind: isFeed ? 'post' : 'event' } })}
-      />
-      <IdentitySheet
-        visible={isPick}
-        players={players}
-        isLoad={!isPlayersReady}
-        onPick={pick}
-        onClose={closePick}
-      />
+      {isCoach && (
+        <Fab
+          icon="add"
+          a11y={isFeed ? 'Nouvelle annonce' : 'Nouvel événement'}
+          onPress={() => router.push({ pathname: '/modal', params: { kind: isFeed ? 'post' : 'event' } })}
+        />
+      )}
+      <IdentitySheet visible={isPick} liens={liens} isDone={isDone} onCheck={send} onClose={closePick} />
     </Screen>
   );
 }
 
-type StateProps = { tab: Tab; isReady: boolean; err: string | null; onRetry: () => void };
+type StateProps = { tab: Tab; isCoach: boolean; isReady: boolean; err: string | null; onRetry: () => void };
 
-function ListState({ tab, isReady, err, onRetry }: StateProps) {
+function ListState({ tab, isCoach, isReady, err, onRetry }: StateProps) {
   if (!isReady) return <Loader />;
   if (err) {
     return (
@@ -143,7 +135,8 @@ function ListState({ tab, isReady, err, onRetry }: StateProps) {
       />
     );
   }
-  return <Empty {...EMPTY[tab]} />;
+  const empty = EMPTY[tab];
+  return <Empty {...empty} sub={isCoach && tab === 'agenda' ? COACH_SUB : empty.sub} />;
 }
 
 const s = StyleSheet.create({

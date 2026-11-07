@@ -1,9 +1,9 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
 import { api, errMsg, useApi } from '@/hooks/useApi';
 import { byName } from '@/hooks/usePlayers';
 import type { Joueur, Match, Participant, Poule, Poules, Statut, Tournoi } from '@/types';
+import { ask, tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
 
 export type Tab = 'inscrits' | 'poules' | 'tableau';
@@ -55,27 +55,21 @@ export function standings({ joueurs, matchs }: Poule): Rank[] {
 }
 
 export function freePlayers(list: Joueur[], parts: Participant[]) {
-  const taken = new Set(parts.map(p => p.nom));
-  return list.filter(j => !taken.has(`${j.prenom} ${j.nom}`)).sort(byName);
+  const taken = new Set(parts.map(p => p.joueur_id));
+  return list.filter(j => !taken.has(j.id)).sort(byName);
 }
 
 const fail = (msg: string) => {
   hap.err();
-  Alert.alert('Erreur', msg);
+  tell('Erreur', msg);
   return false;
 };
 
-const ask = (title: string, msg: string, ok: string, onOk: () => void) =>
-  Alert.alert(title, msg, [
-    { text: 'Annuler' },
-    {
-      text: ok,
-      onPress: () => {
-        hap.hit();
-        onOk();
-      },
-    },
-  ]);
+const confirm = async (title: string, msg: string, ok: string, onOk: () => Promise<boolean>) => {
+  if (!(await ask(title, msg, ok))) return false;
+  hap.hit();
+  return onOk();
+};
 
 function useAct() {
   const [busy, setBusy] = useState<Act | null>(null);
@@ -166,7 +160,7 @@ export function useTournoi(init: Tournoi) {
   const addMember = (j: Joueur) => register({ joueur_id: j.id, points: Math.round(j.points) });
 
   const launch = () =>
-    ask('Lancement', 'Verrouiller les inscriptions et générer les poules ?', 'Générer', () =>
+    confirm('Lancement','Verrouiller les inscriptions et générer les poules ?', 'Générer', () =>
       act('gen', async () => {
         await api.post(`/tournois/${id}/generation`);
         advance('poules');
@@ -174,7 +168,7 @@ export function useTournoi(init: Tournoi) {
     );
 
   const closePools = () =>
-    ask('Fin des Poules', "Générer l'arbre final ?", 'Générer Tableau', () =>
+    confirm('Fin des Poules',"Générer l'arbre final ?", 'Générer Tableau', () =>
       act('close', async () => {
         const res = await api.post<{ error?: string }>(`/tournois/${id}/cloture-poules`);
         if (res?.error) return res.error;

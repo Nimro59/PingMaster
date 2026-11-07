@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
-import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/ui/Avatar';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
+import { pull } from '@/components/ui/Pull';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, sp, tone, txt, type Tone } from '@/constants/theme';
 import { useAppel, type Presence } from '@/hooks/useAppel';
@@ -61,15 +62,7 @@ function Roster({ statusOf, onMark }: RosterProps) {
       ItemSeparatorComponent={Sep}
       ListEmptyComponent={empty}
       renderItem={({ item }) => <Row j={item} statut={statusOf(item.id)} onMark={onMark} />}
-      refreshControl={
-        <RefreshControl
-          refreshing={isLoad}
-          onRefresh={() => reload()}
-          tintColor={C.primary}
-          colors={[C.primary]}
-          progressBackgroundColor={C.bgCard}
-        />
-      }
+      refreshControl={pull(isLoad, () => reload())}
     />
   );
 }

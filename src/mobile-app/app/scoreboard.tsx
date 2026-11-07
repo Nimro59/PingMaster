@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { ReactNode, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Badge, Dot } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
@@ -8,6 +8,7 @@ import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
 import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
+import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
@@ -44,15 +45,7 @@ function Spectator({ live }: { live: LiveState }) {
       <View style={gs.fill}>
         <ScrollView
           contentContainerStyle={s.list}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefresh}
-              onRefresh={refresh}
-              tintColor={C.primary}
-              colors={[C.primary]}
-              progressBackgroundColor={C.bgCard}
-            />
-          }
+          refreshControl={pull(isRefresh, refresh)}
         >
           <Feed live={live} />
         </ScrollView>

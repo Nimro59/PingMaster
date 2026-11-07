@@ -2,7 +2,7 @@
 
 | | |
 | :--- | :--- |
-| **Fichier source** | `src/backend/api.py` (section « Tournois internes ») |
+| **Fichier source** | `src/backend/routers/tournois.py` |
 | **Routes concernées** | `/tournois/{id}/generation`, `/tournois/match`, `/tournois/{id}/cloture-poules` |
 | **Dernière mise à jour** | 28 octobre 2026 |
 
@@ -34,7 +34,7 @@ flowchart LR
 
 | Statut (`tournois.status`) | Ce que l'on peut faire |
 | :--- | :--- |
-| `inscription` | Inscrire des membres du club ou des invités (avec leurs points de départ). |
+| `inscription` | Inscrire des membres du club ou des invités, avec leurs points de départ (pour un membre : les points de sa fiche ; pour un invité : les points saisis). |
 | `poules` | Saisir les scores des matchs de poule. |
 | `tableau` | Saisir les scores du tableau final ; les tours suivants se créent automatiquement. |
 | `termine` | La finale est jouée ; le vainqueur est affiché. Le score de la finale reste corrigeable. |

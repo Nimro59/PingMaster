@@ -6,6 +6,9 @@ Fonctionnement hybride :
 """
 import os
 import sqlite3
+import threading
+import time
+from typing import List, Optional, Set, Tuple
 
 try:
     import psycopg2
@@ -31,19 +34,21 @@ class PostgresWrapper:
     - utilise DictCursor : accès aux colonnes par nom (row["nom"]) et par index (row[0]).
     """
 
-    def __init__(self, conn):
+    def __init__(self, conn, reprise: bool = False):
         self.conn = conn
+        self.reprise = reprise  # reprise de la réserve et encore aucune requête réussie
 
     def cursor(self):
-        cursor = self.conn.cursor(cursor_factory=DictCursor)
-        original_execute = cursor.execute
+        return _Curseur(self)
 
-        def execute_wrapper(query, vars=None):
-            # « % » littéral échappé avant de convertir les marqueurs de paramètres
-            return original_execute(query.replace("%", "%%").replace("?", "%s"), vars)
-
-        cursor.execute = execute_wrapper
-        return cursor
+    def remplacer(self) -> bool:
+        """Connexion de la réserve coupée par le serveur avant sa première requête :
+        remplacée par une neuve (aucune transaction en cours n'est perdue)."""
+        if not (self.reprise and self.conn.closed):
+            return False
+        _fermer(self.conn)
+        self.conn, self.reprise = psycopg2.connect(DATABASE_URL), False
+        return True
 
     def commit(self):
         self.conn.commit()
@@ -52,7 +57,88 @@ class PostgresWrapper:
         self.conn.rollback()
 
     def close(self):
-        self.conn.close()
+        if self.conn is not None:
+            conn, self.conn = self.conn, None
+            _rendre(conn)
+
+
+class _Curseur:
+    """Curseur DictCursor de la connexion courante du PostgresWrapper."""
+
+    def __init__(self, wrapper: PostgresWrapper):
+        self._w = wrapper
+        self._c = wrapper.conn.cursor(cursor_factory=DictCursor)
+
+    def execute(self, query, vars=None):
+        # « % » littéral échappé avant de convertir les marqueurs de paramètres
+        query = query.replace("%", "%%").replace("?", "%s")
+        if self._c.connection is not self._w.conn:
+            self._c = self._w.conn.cursor(cursor_factory=DictCursor)
+        try:
+            self._c.execute(query, vars)
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            if not self._w.remplacer():
+                raise
+            self._c = self._w.conn.cursor(cursor_factory=DictCursor)
+            self._c.execute(query, vars)
+        self._w.reprise = False
+
+    def __getattr__(self, nom):
+        return getattr(self._c, nom)
+
+
+# Connexions PostgreSQL réutilisées : une requête authentifiée en ouvre deux (compte, puis route)
+# et ouvrir une connexion TLS vers Neon coûte bien plus cher qu'une requête SQL.
+MAX_LIBRES = 8
+VERIFIER_APRES = 10.0  # secondes d'inactivité avant de vérifier la connexion (SELECT 1)
+INACTIVITE_MAX = 60.0  # au-delà, connexion fermée : le serveur a pu la couper (Neon en veille)
+_libres: List[Tuple[float, object]] = []
+_verrou = threading.Lock()
+
+
+def _vivante(conn) -> bool:
+    try:
+        with conn.cursor() as c:
+            c.execute("SELECT 1")
+        conn.rollback()
+        return True
+    except Exception:
+        return False
+
+
+def _prendre() -> Tuple[object, bool]:
+    """(connexion, reprise de la réserve ?)"""
+    while True:
+        with _verrou:
+            if not _libres:
+                break
+            depuis, conn = _libres.pop()
+        inactif = time.monotonic() - depuis
+        if not conn.closed and inactif < INACTIVITE_MAX and (inactif < VERIFIER_APRES or _vivante(conn)):
+            return conn, True
+        _fermer(conn)
+    return psycopg2.connect(DATABASE_URL), False
+
+
+def _fermer(conn):
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def _rendre(conn):
+    """Remet la connexion à disposition, toujours sans transaction en cours."""
+    try:
+        if not conn.closed:
+            conn.rollback()
+            with _verrou:
+                if len(_libres) < MAX_LIBRES:
+                    _libres.append((time.monotonic(), conn))
+                    return
+    except Exception:
+        pass
+    _fermer(conn)
 
 
 def get_db_connection():
@@ -60,7 +146,7 @@ def get_db_connection():
     if IS_PG:
         if psycopg2 is None:
             raise RuntimeError("DATABASE_URL est définie mais psycopg2 n'est pas installé.")
-        return PostgresWrapper(psycopg2.connect(DATABASE_URL))
+        return PostgresWrapper(*_prendre())
     conn = sqlite3.connect(SQLITE_PATH)
     conn.row_factory = sqlite3.Row
     return conn
@@ -75,10 +161,58 @@ def insert(cursor, query, params=()):
     return cursor.lastrowid
 
 
-def _schema():
+def rows(cursor) -> List[dict]:
+    """Convertit le résultat d'une requête en liste de dictionnaires (identique SQLite / PostgreSQL)."""
+    return [dict(r) for r in cursor.fetchall()]
+
+
+def one(cursor) -> Optional[dict]:
+    r = cursor.fetchone()
+    return dict(r) if r else None
+
+
+# ---------------------------------------------------------------------------
+# Outils pour les migrations
+# ---------------------------------------------------------------------------
+def colonnes(cursor, table: str) -> Set[str]:
+    """Noms des colonnes existantes d'une table."""
+    if IS_PG:
+        cursor.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = ?",
+            (table,),
+        )
+        return {r[0] for r in cursor.fetchall()}
+    cursor.execute(f"PRAGMA table_info({table})")
+    return {r[1] for r in cursor.fetchall()}
+
+
+def ajouter_colonne(cursor, table: str, definition: str):
+    """Ajoute une colonne (ex. « club_id INTEGER DEFAULT 1 ») si elle n'existe pas encore."""
+    if definition.split()[0] not in colonnes(cursor, table):
+        cursor.execute(f"ALTER TABLE {table} ADD COLUMN {definition}")
+
+
+def _tenter(cursor, query: str):
+    """Instruction tolérée en échec, validée seule : sous PostgreSQL, une erreur
+    invalide toute la transaction en cours (InFailedSqlTransaction), d'où le rollback."""
+    conn = cursor.connection
+    try:
+        cursor.execute(query)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+
+
+# ---------------------------------------------------------------------------
+# Migrations versionnées (chacune appliquée une seule fois, voir schema_version)
+# ---------------------------------------------------------------------------
+def _socle(cursor):
+    """Schéma d'origine. Idempotent : une base créée par les anciennes versions
+    de l'API (sans schema_version) arrive dans le même état qu'une base neuve."""
     pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
     false = "FALSE" if IS_PG else "0"
-    return [
+    tables = [
         f"""CREATE TABLE IF NOT EXISTS joueurs (
             id {pk},
             licence TEXT UNIQUE,
@@ -153,46 +287,129 @@ def _schema():
             date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""",
     ]
+    for query in tables:
+        cursor.execute(query)
+        cursor.connection.commit()
+    # Mises à niveau des bases antérieures : un échec signifie « déjà appliquée »
+    for query in [
+        "ALTER TABLE joueurs ADD COLUMN licence TEXT",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_joueurs_licence ON joueurs(licence)",
+        "ALTER TABLE messages ADD COLUMN club_id INTEGER DEFAULT 1",
+        "ALTER TABLE messages ADD COLUMN contenu TEXT",
+        "UPDATE messages SET contenu = texte WHERE contenu IS NULL",
+        "ALTER TABLE messages ALTER COLUMN texte DROP NOT NULL",
+        "ALTER TABLE matchs ADD COLUMN points_perdus REAL",
+        "ALTER TABLE matchs_tournoi ADD COLUMN ordre INTEGER",
+    ]:
+        _tenter(cursor, query)
 
 
-# Mises à niveau des bases créées avec d'anciennes versions du schéma.
-# Chaque instruction est tentée indépendamment : un échec signifie simplement
-# qu'elle a déjà été appliquée (colonne existante, etc.).
+def _comptes(cursor):
+    """Lot 1 : club, comptes, rattachements aux licenciés et club_id sur les données du club."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS club (
+        id {pk},
+        nom TEXT NOT NULL,
+        numero_affiliation TEXT,
+        ville TEXT,
+        salle_nom TEXT,
+        salle_adresse TEXT,
+        code_invitation_hash TEXT,
+        cree_le TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
+    cursor.execute("SELECT COUNT(*) FROM club")
+    if cursor.fetchone()[0] == 0:
+        # Le vrai nom est saisi dans l'écran d'administration, jamais écrit en dur.
+        cursor.execute("INSERT INTO club (id, nom) VALUES (1, 'Mon club')")
+        if IS_PG:
+            cursor.execute("SELECT setval(pg_get_serial_sequence('club', 'id'), (SELECT MAX(id) FROM club))")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS utilisateurs (
+        id {pk},
+        club_id INTEGER DEFAULT 1 REFERENCES club(id),
+        email TEXT UNIQUE NOT NULL,
+        mdp_hash TEXT NOT NULL,
+        prenom TEXT NOT NULL,
+        nom TEXT NOT NULL,
+        role TEXT DEFAULT 'membre',
+        actif INTEGER DEFAULT 1,
+        doit_changer_mdp INTEGER DEFAULT 0,
+        jeton_version INTEGER DEFAULT 0,
+        consenti_le TIMESTAMP,
+        cree_le TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        derniere_connexion TIMESTAMP
+    )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS utilisateur_joueurs (
+        id {pk},
+        utilisateur_id INTEGER REFERENCES utilisateurs(id),
+        joueur_id INTEGER REFERENCES joueurs(id),
+        lien TEXT NOT NULL,
+        statut TEXT DEFAULT 'en_attente',
+        cree_le TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        valide_par INTEGER,
+        valide_le TIMESTAMP,
+        UNIQUE (utilisateur_id, joueur_id)
+    )""")
+    for table, definition in [
+        ("joueurs", "club_id INTEGER DEFAULT 1"),
+        ("joueurs", "actif INTEGER DEFAULT 1"),
+        ("joueurs", "sexe TEXT"),
+        ("joueurs", "categorie TEXT"),
+        ("joueurs", "type_licence TEXT"),
+        ("posts", "club_id INTEGER DEFAULT 1"),
+        ("posts", "auteur_id INTEGER"),
+        ("messages", "auteur_id INTEGER"),
+        ("evenements", "club_id INTEGER DEFAULT 1"),
+        ("presences", "club_id INTEGER DEFAULT 1"),
+        ("tournois", "club_id INTEGER DEFAULT 1"),
+        ("matchs", "club_id INTEGER DEFAULT 1"),
+    ]:
+        ajouter_colonne(cursor, table, definition)
+    # L'ancienne application envoyait l'identifiant d'un club de démonstration (2, Date.now()...).
+    cursor.execute("UPDATE messages SET club_id = 1 WHERE club_id IS NULL OR club_id <> 1")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_uj_joueur ON utilisateur_joueurs(joueur_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_club ON messages(club_id, id)")
+
+
 MIGRATIONS = [
-    "ALTER TABLE joueurs ADD COLUMN licence TEXT",
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_joueurs_licence ON joueurs(licence)",
-    "ALTER TABLE messages ADD COLUMN club_id INTEGER DEFAULT 1",
-    "ALTER TABLE messages ADD COLUMN contenu TEXT",
-    "UPDATE messages SET contenu = texte WHERE contenu IS NULL",
-    "ALTER TABLE messages ALTER COLUMN texte DROP NOT NULL",
-    "ALTER TABLE matchs ADD COLUMN points_perdus REAL",
-    "ALTER TABLE matchs_tournoi ADD COLUMN ordre INTEGER",
+    (1, "socle", _socle),
+    (2, "comptes", _comptes),
 ]
 
 
 def initialiser_db():
-    """Crée les tables manquantes puis applique les migrations (appelée au démarrage de l'API).
+    """Applique les migrations manquantes, dans l'ordre (appelée au démarrage de l'API).
 
-    Chaque instruction est validée séparément : sous PostgreSQL, une erreur
-    invalide toute la transaction en cours (InFailedSqlTransaction), d'où le
-    rollback systématique en cas d'échec.
+    Chaque migration est validée avec son enregistrement dans schema_version.
+    En cas d'échec : annulation puis exception, le démarrage s'arrête.
     """
     conn = get_db_connection()
     cursor = conn.cursor()
-    for query in _schema():
-        try:
-            cursor.execute(query)
-            conn.commit()
-        except Exception as e:
-            conn.rollback()
-            print(f"[initialiser_db] Erreur lors de la création d'une table : {e}")
-    for query in MIGRATIONS:
-        try:
-            cursor.execute(query)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-    conn.close()
+    try:
+        cursor.execute("""CREATE TABLE IF NOT EXISTS schema_version (
+            version INTEGER PRIMARY KEY,
+            nom TEXT NOT NULL,
+            applique_le TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )""")
+        conn.commit()
+        cursor.execute("SELECT version FROM schema_version")
+        faites = {r[0] for r in cursor.fetchall()}
+        for version, nom, migrer in MIGRATIONS:
+            if version in faites:
+                continue
+            try:
+                if not IS_PG:
+                    # sqlite3 n'ouvre pas seul de transaction avant un ALTER / CREATE :
+                    # sans BEGIN, une migration interrompue resterait à moitié appliquée.
+                    cursor.execute("BEGIN")
+                migrer(cursor)
+                cursor.execute("INSERT INTO schema_version (version, nom) VALUES (?, ?)", (version, nom))
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                raise RuntimeError(f"Migration {version} « {nom} » en échec : {e}") from e
+            print(f"[initialiser_db] Migration {version} « {nom} » appliquée.")
+    finally:
+        conn.close()
     print(f"Base de données initialisée ({'PostgreSQL' if IS_PG else 'SQLite'}).")
 
 

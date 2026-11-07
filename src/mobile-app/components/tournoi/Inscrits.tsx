@@ -12,6 +12,7 @@ import { plural } from '@/utils/fmt';
 type Props = {
   parts: Participant[];
   isOpen: boolean;
+  isOrga: boolean;
   isAdd: boolean;
   isGen: boolean;
   onMember: (j: Joueur) => Promise<boolean>;
@@ -20,7 +21,8 @@ type Props = {
   refresh: ReactElement<RefreshControlProps>;
 };
 
-export function Inscrits({ parts, isOpen, isAdd, isGen, onMember, onGuest, onLaunch, refresh }: Props) {
+export function Inscrits({ parts, isOpen, isOrga, isAdd, isGen, onMember, onGuest, onLaunch, refresh }: Props) {
+  const isBar = isOpen && isOrga;
   return (
     <View style={gs.fill}>
       <FlatList
@@ -30,10 +32,12 @@ export function Inscrits({ parts, isOpen, isAdd, isGen, onMember, onGuest, onLau
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         refreshControl={refresh}
-        contentContainerStyle={[s.list, isOpen && s.room]}
+        contentContainerStyle={[s.list, isBar && s.room]}
         ListHeaderComponent={
           <View style={s.head}>
-            {isOpen && <AddBar parts={parts} isLoad={isAdd} onMember={onMember} onGuest={onGuest} />}
+            {isOpen && (
+              <AddBar parts={parts} isOrga={isOrga} isLoad={isAdd} onMember={onMember} onGuest={onGuest} />
+            )}
             {parts.length > 0 && (
               <View style={gs.between}>
                 <Text style={[txt.caption, txt.num]}>{plural(parts.length, 'inscrit')}</Text>
@@ -46,11 +50,11 @@ export function Inscrits({ parts, isOpen, isAdd, isGen, onMember, onGuest, onLau
           <Empty
             icon="people-outline"
             title="Aucun inscrit"
-            sub={isOpen ? 'Ajoutez un membre du club ou un invité externe.' : undefined}
+            sub={isOpen && isOrga ? 'Ajoutez un membre du club ou un invité externe.' : undefined}
           />
         }
       />
-      {isOpen && (
+      {isBar && (
         <View style={s.bar}>
           <Btn label="Lancer les poules" icon="play" size="lg" onPress={onLaunch} isLoad={isGen} />
         </View>

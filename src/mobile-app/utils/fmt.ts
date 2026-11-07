@@ -6,6 +6,15 @@ const num = (v?: string) => Number(v ?? 0);
 
 export const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
+export function search<T>(list: T[], q: string, key: (x: T) => string) {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return list;
+  return list.filter(x => {
+    const k = fold(key(x));
+    return words.every(w => k.includes(w));
+  });
+}
+
 export const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
 
 export const today = () => new Date().toISOString().split('T')[0];

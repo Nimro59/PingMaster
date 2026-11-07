@@ -1,8 +1,8 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert } from 'react-native';
-import { api, useApi } from '@/hooks/useApi';
+import { api, errMsg, useApi } from '@/hooks/useApi';
 import type { Evenement, Post } from '@/types';
+import { tell } from '@/utils/ask';
 import { fold, parseDay } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
@@ -74,9 +74,9 @@ export function usePublish() {
       await api.post(path, body);
       hap.ok();
       return true;
-    } catch {
+    } catch (e) {
       hap.err();
-      Alert.alert('Erreur', fail);
+      tell('Erreur', errMsg(e, fail));
       return false;
     } finally {
       setLoad(false);
@@ -85,7 +85,7 @@ export function usePublish() {
 
   const addPost = async (titre: string, contenu: string) => {
     if (!titre || !contenu) return false;
-    return send('/vestiaire', { auteur: 'Coach', titre, contenu, type: 'info' }, 'Impossible de publier');
+    return send('/vestiaire', { titre, contenu, type: 'info' }, 'Impossible de publier');
   };
 
   const addEvent = async ({ titre, date, heure, type }: NewEvt) => {

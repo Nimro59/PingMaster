@@ -1,6 +1,6 @@
 # Documentation de PingMaster
 
-Index des documents du projet, du plus général au plus technique. Dernière mise à jour : 28 octobre 2026 (version 1.1.0 de l'application).
+Index des documents du projet, du plus général au plus technique. Dernière mise à jour : 7 novembre 2026 (version 1.2.0 de l'application et de l'API, lot 1 : comptes et rôles).
 
 ## Présentation du projet
 
@@ -12,9 +12,9 @@ Index des documents du projet, du plus général au plus technique. Dernière mi
 
 | Document | Contenu |
 | :--- | :--- |
-| [architecture_bdd.md](architecture_bdd.md) | Architecture client-serveur, connexion hybride SQLite / PostgreSQL, migrations, schéma des tables, données personnelles, limites connues |
+| [architecture_bdd.md](architecture_bdd.md) | Architecture client-serveur, connexion hybride SQLite / PostgreSQL, migrations versionnées, schéma des tables, comptes et sécurité (mots de passe, jetons, rôles, tentatives), données personnelles, limites connues |
 | [algorithme_tournoi.md](algorithme_tournoi.md) | Nombre de poules, serpentin, round-robin, classement de poule (règles FFTT), tableau final, exempts, qualification automatique |
-| [api_endpoints.md](api_endpoints.md) | Référence de toutes les routes de l'API REST, exemples de requêtes et de réponses, barème de points |
+| [api_endpoints.md](api_endpoints.md) | Référence de toutes les routes de l'API REST : authentification par jeton, rôles requis, exemples de requêtes et de réponses, barème de points |
 | [ui_design_system.md](ui_design_system.md) | Écrans de l'application, couleurs, typographie, composants, build Android (EAS) |
 
 ## Demande d'accès à l'API FFTT

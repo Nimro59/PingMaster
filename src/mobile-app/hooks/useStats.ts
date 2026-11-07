@@ -4,7 +4,7 @@ import type { Tone } from '@/constants/theme';
 import { useApi } from '@/hooks/useApi';
 import { byPts, usePlayers } from '@/hooks/usePlayers';
 import type { Assiduite, Joueur } from '@/types';
-import { fold } from '@/utils/fmt';
+import { search } from '@/utils/fmt';
 
 export type Tri = 'pts' | 'assid';
 
@@ -51,14 +51,7 @@ export function useStats(tri: Tri, q: string) {
       .map((p, i) => ({ ...p, rank: tri === 'assid' && !p.assid ? null : i + 1 }));
   }, [list, assids, tri]);
 
-  const rows = useMemo(() => {
-    const words = fold(q).split(/\s+/).filter(Boolean);
-    if (!words.length) return ranked;
-    return ranked.filter(p => {
-      const key = fold(`${p.nom} ${p.prenom}`);
-      return words.every(w => key.includes(w));
-    });
-  }, [ranked, q]);
+  const rows = useMemo(() => search(ranked, q, p => `${p.nom} ${p.prenom}`), [ranked, q]);
 
   const top = useMemo(() => ranked.slice(0, 3).filter(p => p.rank), [ranked]);
 

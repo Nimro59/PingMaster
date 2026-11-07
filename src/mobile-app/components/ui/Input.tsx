@@ -4,14 +4,15 @@ import { StyleProp, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle
 import { C, rad, sp, txt } from '@/constants/theme';
 import type { IconName } from '@/types';
 
-type Props = TextInputProps & {
+export type InputProps = TextInputProps & {
   label?: string;
+  hint?: string;
   icon?: IconName;
   right?: ReactNode;
   wrapStyle?: StyleProp<ViewStyle>;
 };
 
-export function Input({ label, icon, right, wrapStyle, style, multiline, onFocus, onBlur, ...rest }: Props) {
+export function Input({ label, hint, icon, right, wrapStyle, style, multiline, onFocus, onBlur, ...rest }: InputProps) {
   const [isFocus, setFocus] = useState(false);
   return (
     <View style={wrapStyle}>
@@ -37,12 +38,14 @@ export function Input({ label, icon, right, wrapStyle, style, multiline, onFocus
         />
         {right}
       </View>
+      {!!hint && <Text style={[txt.sub, s.hint]}>{hint}</Text>}
     </View>
   );
 }
 
 const s = StyleSheet.create({
   label: { marginBottom: sp.sm },
+  hint: { marginTop: sp.xs, marginLeft: sp.xs },
   box: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,11 +1,14 @@
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import * as NavigationBar from 'expo-navigation-bar';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import 'react-native-reanimated';
+import { Btn } from '@/components/ui/Btn';
+import { Empty, Loader } from '@/components/ui/Empty';
 import { C } from '@/constants/theme';
+import { SessionProvider, useSession } from '@/hooks/useSession';
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -33,12 +36,69 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <ThemeProvider value={navTheme}>
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bgMain } }}>
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
-      </Stack>
-      <StatusBar style="light" />
-    </ThemeProvider>
+    <SessionProvider>
+      <ThemeProvider value={navTheme}>
+        <RootStack />
+        <StatusBar style="light" />
+      </ThemeProvider>
+    </SessionProvider>
   );
 }
+
+function RootStack() {
+  const router = useRouter();
+  const { moi, isReady, isAuth, isNew, err, refresh, clearNew } = useSession();
+  const isMdp = !!moi?.doit_changer_mdp;
+
+  // The new account only becomes reachable once the guards re-render, so the redirect lives here.
+  useEffect(() => {
+    if (!isAuth || !isNew) return;
+    clearNew();
+    router.push('/qui');
+  }, [isAuth, isNew, clearNew, router]);
+
+  if (!isReady) {
+    return (
+      <View style={s.boot}>
+        {err ? (
+          <Empty
+            icon="cloud-offline-outline"
+            title="Serveur injoignable"
+            sub={err}
+            action={<Btn label="Réessayer" icon="refresh" variant="secondary" onPress={refresh} />}
+          />
+        ) : (
+          <Loader label="Connexion au club…" />
+        )}
+      </View>
+    );
+  }
+
+  return (
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bgMain } }}>
+      <Stack.Protected guard={isAuth && !isMdp}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="chat" />
+        <Stack.Screen name="details/[id]" />
+        <Stack.Screen name="maillot" />
+        <Stack.Screen name="match" />
+        <Stack.Screen name="scoreboard" />
+        <Stack.Screen name="qui" />
+        <Stack.Screen name="compte" />
+        <Stack.Screen name="admin" />
+      </Stack.Protected>
+      <Stack.Protected guard={isAuth}>
+        <Stack.Screen name="mdp" />
+      </Stack.Protected>
+      <Stack.Protected guard={!isAuth}>
+        <Stack.Screen name="bienvenue" />
+      </Stack.Protected>
+      <Stack.Screen name="confidentialite" />
+    </Stack>
+  );
+}
+
+const s = StyleSheet.create({
+  boot: { flex: 1, justifyContent: 'center', backgroundColor: C.bgMain },
+});

@@ -6,7 +6,7 @@ Projet personnel conçu et développé par un joueur licencié et juge-arbitre, 
 
 | | |
 | :--- | :--- |
-| **Version** | 1.1.0 (octobre 2026) |
+| **Version** | 1.2.0 (novembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
 | **Plateformes** | Android (build EAS) · iOS et web via Expo |
 | **Statut** | Version fonctionnelle, en développement actif |
 
@@ -16,12 +16,13 @@ Projet personnel conçu et développé par un joueur licencié et juge-arbitre, 
 
 | Domaine | Fonctionnalités | Statut |
 | :--- | :--- | :--- |
+| **Comptes et rôles** | Inscription avec le code du club, connexion, rôles membre / entraîneur / bureau / admin, rattachement du compte à son licencié et à ceux de ses enfants (validé par le bureau), administration des membres, suppression du compte | Disponible |
 | **Vie du club** | Fil d'annonces (« vestiaire »), agenda des entraînements, matchs et réunions | Disponible |
 | **Présences** | Pointage « Je suis là » par le joueur, appel manuel par l'encadrement, taux d'assiduité | Disponible |
 | **Classement interne** | Saisie de matchs libres, calcul des points selon le barème FFTT, profil et courbe de progression | Disponible |
 | **Tournois internes** | Inscriptions (membres et invités), poules de 3-4 par serpentin, rencontres round-robin, classement de poule selon les règles FFTT, tableau final avec têtes de série et exempts, qualification automatique jusqu'à la finale | Disponible |
 | **Direct** | Diffusion du score d'un match (points, sets, service) suivie en temps réel par les autres membres | Disponible |
-| **Messagerie** | Salon de discussion par club | Disponible |
+| **Messagerie** | Salon de discussion du club | Disponible |
 | **Studio maillot** | Personnalisation visuelle d'un maillot (couleurs, nom, numéro) | Prototype |
 | **Données FFTT** | Récupération automatique des classements et résultats officiels via l'API fédérale Smartping | En attente d'accès |
 
@@ -32,7 +33,7 @@ Projet personnel conçu et développé par un joueur licencié et juge-arbitre, 
 | Couche | Technologies | Hébergement |
 | :--- | :--- | :--- |
 | **Application mobile** | React Native 0.81, Expo SDK 54, Expo Router, TypeScript | Build Android via **EAS Build** |
-| **API REST** | Python 3, FastAPI, Pydantic, Uvicorn | Service web **Render** |
+| **API REST** | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt | Service web **Render** |
 | **Base de données** | PostgreSQL (production) / SQLite (développement) | **Neon.tech** |
 
 Le moteur de base de données est choisi automatiquement : PostgreSQL si la variable `DATABASE_URL` est définie, SQLite (`src/backend/pingpong.db`) sinon.
@@ -40,20 +41,26 @@ Le moteur de base de données est choisi automatiquement : PostgreSQL si la vari
 ```
 PingMaster/
 ├── README.md
+├── CHANGELOG.md               Journal des modifications, par lot
 ├── docs/                      Documentation (voir docs/README.md)
 └── src/
     ├── backend/               API Python
-    │   ├── api.py             Routes FastAPI et règles métier
-    │   ├── database.py        Connexion SQLite / PostgreSQL, schéma et migrations
+    │   ├── api.py             Point d'entrée FastAPI : assemble les routeurs
+    │   ├── routers/           Routes par domaine (auth, club, joueurs, presences, vestiaire,
+    │   │                      evenements, tournois, chat, lives)
+    │   ├── securite.py        Mots de passe, jetons JWT, rôles, limitation des tentatives
+    │   ├── comptes.py         Profil « Moi », club, rattachements aux licenciés
+    │   ├── fftt.py            Barème FFTT des points
+    │   ├── database.py        Connexion SQLite / PostgreSQL, schéma et migrations versionnées
     │   ├── tests/             Scénario de test de l'API
     │   └── requirements.txt   Dépendances Python
     └── mobile-app/            Application React Native (Expo)
         ├── app/               Écrans (Expo Router)
-        ├── components/        Composants d'interface (ui/, tournoi/, club/)
+        ├── components/        Composants d'interface (ui/, tournoi/, club/, admin/)
         ├── constants/         Design system (theme.ts) et configuration (config.ts)
         ├── hooks/             Logique et appels à l'API
         ├── types/             Types TypeScript partagés
-        └── utils/             Formatage et retour haptique
+        └── utils/             Formatage, retour haptique, stockage du jeton, rôles
 ```
 
 ---
@@ -93,6 +100,15 @@ uvicorn api:app --host 0.0.0.0 --port 8000 --reload
 
 Sans variable `DATABASE_URL`, l'API crée et utilise la base locale SQLite `pingpong.db`. La documentation interactive est alors accessible sur `http://localhost:8000/docs`.
 
+Variables d'environnement (en production : réglages du service Render ; jamais dans le code) :
+
+| Variable | Rôle |
+| :--- | :--- |
+| `DATABASE_URL` | Base PostgreSQL (absente : SQLite local) |
+| `JWT_SECRET` | Clé de signature des jetons de connexion, longue chaîne aléatoire. Absente : clé aléatoire à chaque démarrage, toutes les sessions sont perdues au redémarrage. |
+| `ADMIN_EMAIL` | E-mail du premier administrateur : ce compte s'inscrit sans code club et devient admin tant que le club n'a aucun admin actif. Il définit ensuite le code club dans Réglages → Administration. |
+| `BCRYPT_ROUNDS` | Coût du hachage des mots de passe (facultatif, 12 par défaut) |
+
 ### 2. Démarrer l'application mobile
 
 ```bash
@@ -106,10 +122,15 @@ Pour utiliser l'API locale depuis un téléphone, remplacer l'URL de `src/mobile
 ### 3. Vérifications
 
 ```bash
-# API : scénario de test complet (base SQLite temporaire, plus de 1 100 vérifications)
+# API : scénario de test complet (plus de 1 600 vérifications), sur une base NEUVE
 cd src/backend
 pip install httpx
-python tests/test_api.py
+python tests/test_api.py           # SQLite : base temporaire créée pour l'occasion
+
+# PostgreSQL : base vide et dédiée aux tests (elle est remplie de données fictives ;
+# le test s'arrête sans rien écrire si elle contient déjà des comptes)
+DATABASE_URL=postgresql://postgres:motdepasse@localhost:5432/pingmaster_test python tests/test_api.py
+#   PowerShell : $env:DATABASE_URL = "postgresql://..."; python tests\test_api.py
 
 # Application mobile : typage et lint
 cd ../mobile-app

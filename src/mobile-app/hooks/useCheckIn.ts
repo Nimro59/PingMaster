@@ -1,37 +1,43 @@
 import { useState } from 'react';
-import { Alert } from 'react-native';
-import { api } from '@/hooks/useApi';
-import type { Joueur } from '@/types';
+import { api, errMsg } from '@/hooks/useApi';
+import type { Lien } from '@/types';
+import { tell } from '@/utils/ask';
 import { today } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
-export function useCheckIn(me: number | null, setMe: (id: number) => Promise<void>) {
-  const [day, setDay] = useState<string | null>(null);
+const key = (id: number, date = today()) => `${date}:${id}`;
+
+export function useCheckIn(liens: Lien[]) {
+  const [done, setDone] = useState<Partial<Record<string, boolean>>>({});
   const [isPick, setPick] = useState(false);
+
+  const isDone = (id: number) => !!done[key(id)];
 
   const send = async (id: number) => {
     const date = today();
-    setDay(date);
+    const k = key(id, date);
+    setDone(d => ({ ...d, [k]: true }));
     hap.ok();
     try {
       await api.post('/presences', { joueur_id: id, date, statut: 'present' });
-    } catch {
-      setDay(null);
+    } catch (e) {
+      setDone(d => ({ ...d, [k]: false }));
       hap.err();
-      Alert.alert('Erreur', 'Impossible de valider la présence.');
+      tell('Erreur',errMsg(e, 'Impossible de valider la présence.'));
     }
   };
 
   const checkIn = () => {
-    if (me) send(me);
-    else setPick(true);
+    if (liens.length === 1) send(liens[0].joueur_id);
+    else if (liens.length > 1) setPick(true);
   };
 
-  const pick = async ({ id }: Joueur) => {
-    await setMe(id);
-    setPick(false);
-    send(id);
+  return {
+    isDone,
+    nbDone: liens.filter(l => isDone(l.joueur_id)).length,
+    isPick,
+    checkIn,
+    send,
+    closePick: () => setPick(false),
   };
-
-  return { isDone: day === today(), isPick, checkIn, pick, closePick: () => setPick(false) };
 }

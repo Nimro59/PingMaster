@@ -6,14 +6,17 @@ import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
 import { Screen } from '@/components/ui/Screen';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
-import { useChat } from '@/hooks/useChat';
+import { MAX_MSG, useChat } from '@/hooks/useChat';
 import type { Message } from '@/types';
 import { ago } from '@/utils/fmt';
 
 type BubbleProps = { m: Message; isMe: boolean; isFirst: boolean };
 
+// Messages written before accounts existed, or by deleted accounts, have no author id: their name groups them.
+const who = (m?: Message) => m?.auteur_id ?? m?.auteur;
+
 export default function ChatScreen() {
-  const { club, msgs, draft, setDraft, send, isReady, err, pseudo } = useChat();
+  const { club, msgs, draft, setDraft, send, isReady, err, meId } = useChat();
   const ref = useRef<FlatList<Message>>(null);
   const toEnd = () => ref.current?.scrollToEnd({ animated: true });
 
@@ -34,7 +37,11 @@ export default function ChatScreen() {
           data={msgs}
           keyExtractor={m => m.id.toString()}
           renderItem={({ item, index }) => (
-            <Bubble m={item} isMe={item.auteur === pseudo} isFirst={msgs[index - 1]?.auteur !== item.auteur} />
+            <Bubble
+              m={item}
+              isMe={item.auteur_id !== null && item.auteur_id === meId}
+              isFirst={who(msgs[index - 1]) !== who(item)}
+            />
           )}
           contentContainerStyle={[s.list, !msgs.length && s.grow]}
           onContentSizeChange={toEnd}
@@ -48,6 +55,7 @@ export default function ChatScreen() {
             value={draft}
             onChangeText={setDraft}
             placeholder="Écrire un message…"
+            maxLength={MAX_MSG}
             wrapStyle={gs.fill}
             returnKeyType="send"
             submitBehavior="submit"

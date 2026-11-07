@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { BackHandler, FlatList, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { BracketView } from '@/components/tournoi/BracketView';
 import { CreateSheet } from '@/components/tournoi/CreateSheet';
@@ -12,9 +12,11 @@ import { Btn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
 import { Header } from '@/components/ui/Header';
+import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
-import { C, gs, sp, txt } from '@/constants/theme';
+import { gs, sp, txt } from '@/constants/theme';
+import { useSession } from '@/hooks/useSession';
 import { hasBye, played, poolKeys, poolMatchs, useTournoi, useTournois, type Tab } from '@/hooks/useTournoi';
 import type { Match, Tournoi } from '@/types';
 import { plural } from '@/utils/fmt';
@@ -28,30 +30,24 @@ const OFFLINE = {
 const NONE = {
   icon: 'trophy-outline',
   title: 'Aucun tournoi',
-  sub: 'Créez le premier tournoi du club avec le bouton +.',
+  sub: 'Les tournois du club apparaîtront ici.',
 } as const;
 
-const pull = (refreshing: boolean, onRefresh: () => void) => (
-  <RefreshControl
-    refreshing={refreshing}
-    onRefresh={onRefresh}
-    tintColor={C.primary}
-    colors={[C.primary]}
-    progressBackgroundColor={C.bgCard}
-  />
-);
+const ORGA_SUB = 'Créez le premier tournoi du club avec le bouton +.';
 
 export default function TournoiScreen() {
   const { list, isLoad, isReady, err, refresh, create, isSaving } = useTournois();
+  const { can } = useSession();
   const [sel, setSel] = useState<Tournoi | null>(null);
   const [isNew, setNew] = useState(false);
+  const isOrga = can('entraineur');
 
   const back = useCallback(() => {
     setSel(null);
     refresh(true);
   }, [refresh]);
 
-  if (sel) return <Detail key={sel.id} t={sel} onBack={back} />;
+  if (sel) return <Detail key={sel.id} t={sel} isOrga={isOrga} onBack={back} />;
 
   return (
     <Screen>
@@ -62,15 +58,21 @@ export default function TournoiScreen() {
         renderItem={({ item }) => <TournoiCard t={item} onPress={() => setSel(item)} />}
         contentContainerStyle={s.list}
         refreshControl={pull(isLoad, () => refresh())}
-        ListEmptyComponent={isReady ? <Empty {...(err ? OFFLINE : NONE)} /> : <Loader />}
+        ListEmptyComponent={
+          !isReady ? <Loader /> : err ? <Empty {...OFFLINE} /> : <Empty {...NONE} sub={isOrga ? ORGA_SUB : NONE.sub} />
+        }
       />
-      <Fab icon="add" a11y="Nouveau tournoi" onPress={() => setNew(true)} />
-      <CreateSheet visible={isNew} isLoad={isSaving} onClose={() => setNew(false)} onSubmit={create} />
+      {isOrga && (
+        <>
+          <Fab icon="add" a11y="Nouveau tournoi" onPress={() => setNew(true)} />
+          <CreateSheet visible={isNew} isLoad={isSaving} onClose={() => setNew(false)} onSubmit={create} />
+        </>
+      )}
     </Screen>
   );
 }
 
-function Detail({ t, onBack }: { t: Tournoi; onBack: () => void }) {
+function Detail({ t, isOrga, onBack }: { t: Tournoi; isOrga: boolean; onBack: () => void }) {
   const {
     status,
     tab,
@@ -128,6 +130,7 @@ function Detail({ t, onBack }: { t: Tournoi; onBack: () => void }) {
         <Inscrits
           parts={parts}
           isOpen={status === 'inscription'}
+          isOrga={isOrga}
           isAdd={busy === 'add'}
           isGen={busy === 'gen'}
           onMember={addMember}
@@ -145,7 +148,11 @@ function Detail({ t, onBack }: { t: Tournoi; onBack: () => void }) {
           data={poolKeys(poules)}
           keyExtractor={k => k}
           renderItem={({ item }) => (
-            <PoolCard letter={item} poule={poules[item]} onMatch={status === 'poules' ? openScore : undefined} />
+            <PoolCard
+              letter={item}
+              poule={poules[item]}
+              onMatch={isOrga && status === 'poules' ? openScore : undefined}
+            />
           )}
           contentContainerStyle={s.body}
           refreshControl={refresher}
@@ -156,13 +163,15 @@ function Detail({ t, onBack }: { t: Tournoi; onBack: () => void }) {
                 <Text style={[txt.caption, txt.num, s.mid]}>
                   {played(all)}/{all.length} matchs joués
                 </Text>
-                <Btn
-                  label="Générer le tableau final"
-                  icon="git-network-outline"
-                  size="lg"
-                  onPress={closePools}
-                  isLoad={busy === 'close'}
-                />
+                {isOrga && (
+                  <Btn
+                    label="Générer le tableau final"
+                    icon="git-network-outline"
+                    size="lg"
+                    onPress={closePools}
+                    isLoad={busy === 'close'}
+                  />
+                )}
               </View>
             ) : null
           }
@@ -172,7 +181,7 @@ function Detail({ t, onBack }: { t: Tournoi; onBack: () => void }) {
     if (poules.Tableau) {
       return (
         <ScrollView refreshControl={refresher} contentContainerStyle={s.bracket}>
-          <BracketView matchs={poules.Tableau.matchs} onMatch={openScore} />
+          <BracketView matchs={poules.Tableau.matchs} onMatch={isOrga ? openScore : undefined} />
         </ScrollView>
       );
     }

@@ -1,81 +1,57 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/ui/Avatar';
-import { Empty, Loader } from '@/components/ui/Empty';
-import { Input } from '@/components/ui/Input';
+import { Badge } from '@/components/ui/Badge';
+import { Btn } from '@/components/ui/Btn';
 import { Sheet } from '@/components/ui/Sheet';
-import { C, gs, rad, sp, txt } from '@/constants/theme';
-import { byName } from '@/hooks/usePlayers';
-import type { Joueur } from '@/types';
-import { fold } from '@/utils/fmt';
+import { C, gs, sp, txt } from '@/constants/theme';
+import type { Lien } from '@/types';
 
 type Props = {
   visible: boolean;
-  players: Joueur[];
-  isLoad: boolean;
-  onPick: (j: Joueur) => void;
+  liens: Lien[];
+  isDone: (joueurId: number) => boolean;
+  onCheck: (joueurId: number) => void;
   onClose: () => void;
 };
 
-export function IdentitySheet({ visible, players, isLoad, onPick, onClose }: Props) {
-  const [q, setQ] = useState('');
-
-  const hits = useMemo(() => {
-    const words = fold(q.trim()).split(/\s+/);
-    return players.filter(j => words.every(w => fold(`${j.nom} ${j.prenom}`).includes(w))).sort(byName);
-  }, [players, q]);
-
+export function IdentitySheet({ visible, liens, isDone, onCheck, onClose }: Props) {
   return (
-    <Sheet visible={visible} onClose={onClose} title="Identification" sub="Qui êtes-vous dans la liste ?" full>
-      <View style={[gs.row, s.warn]}>
-        <Ionicons name="alert-circle" size={18} color={C.danger} />
-        <Text style={s.warnTxt}>Cette action liera ce téléphone à ce joueur.</Text>
-      </View>
-      <Input
-        icon="search"
-        placeholder="Rechercher un joueur"
-        value={q}
-        onChangeText={setQ}
-        autoCorrect={false}
-        wrapStyle={s.search}
-      />
-      <FlatList
-        style={gs.fill}
-        data={hits}
-        keyExtractor={j => j.id.toString()}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        renderItem={({ item }) => <Row j={item} onPress={() => onPick(item)} />}
-        ListEmptyComponent={isLoad ? <Loader /> : <Empty icon="person-outline" title="Aucun joueur trouvé" />}
-      />
+    <Sheet visible={visible} onClose={onClose} title="Qui est là ?" sub="Pointe la présence de chaque licencié.">
+      <ScrollView style={s.list} bounces={false}>
+        {liens.map((l, i) => (
+          <Row key={l.id} l={l} isFirst={i === 0} isDone={isDone(l.joueur_id)} onPress={() => onCheck(l.joueur_id)} />
+        ))}
+      </ScrollView>
+      <Btn label="Terminer" variant="secondary" onPress={onClose} style={s.done} />
     </Sheet>
   );
 }
 
-function Row({ j, onPress }: { j: Joueur; onPress: () => void }) {
+type RowProps = { l: Lien; isFirst: boolean; isDone: boolean; onPress: () => void };
+
+function Row({ l, isFirst, isDone, onPress }: RowProps) {
+  const name = `${l.prenom} ${l.nom}`;
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={({ pressed }) => [gs.row, s.row, pressed && s.pressed]}
-    >
-      <Avatar name={`${j.prenom} ${j.nom}`} />
+    <View style={[gs.row, s.row, !isFirst && s.sep]}>
+      <Avatar name={name} />
       <View style={gs.fill}>
         <Text style={txt.body} numberOfLines={1}>
-          {j.nom} {j.prenom}
+          {name}
         </Text>
-        <Text style={[txt.sub, txt.num]}>{Math.round(j.points)} pts</Text>
+        <Text style={txt.sub}>{l.lien === 'moi' ? 'Moi' : 'Enfant'}</Text>
       </View>
-      <Ionicons name="chevron-forward" size={18} color={C.textMuted} />
-    </Pressable>
+      {isDone ? (
+        <Badge label="Présent" tone="success" icon="checkmark" />
+      ) : (
+        <Btn label="Je suis là" icon="finger-print" size="sm" onPress={onPress} />
+      )}
+    </View>
   );
 }
 
 const s = StyleSheet.create({
-  warn: { gap: sp.sm, padding: sp.md, marginBottom: sp.md, borderRadius: rad.md, backgroundColor: C.dangerMuted },
-  warnTxt: { flex: 1, color: C.danger, fontSize: 13, fontWeight: '600' },
-  search: { marginBottom: sp.sm },
-  row: { gap: sp.md, minHeight: 64, paddingHorizontal: sp.sm, borderRadius: rad.md },
-  pressed: { backgroundColor: C.bgCard },
+  list: { flexGrow: 0 },
+  row: { gap: sp.md, minHeight: 64, paddingVertical: sp.sm },
+  sep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
+  done: { marginTop: sp.md },
 });

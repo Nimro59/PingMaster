@@ -5,50 +5,90 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
+import type { IconName, Lien } from '@/types';
 import { dayLabel } from '@/utils/fmt';
 
 type Props = {
-  name?: string;
-  isLinked: boolean;
-  isDone: boolean;
+  liens: Lien[];
+  nbDone: number;
+  isPending: boolean;
   onPress: () => void;
+  onLink: () => void;
 };
 
-export function CheckInCard({ name, isLinked, isDone, onPress }: Props) {
-  const { fg, bg } = tone[isDone ? 'success' : 'primary'];
+const fullName = (l: Lien) => `${l.prenom} ${l.nom}`;
+
+export function CheckInCard({ liens, nbDone, isPending, onPress, onLink }: Props) {
+  const n = liens.length;
+
+  if (!n) {
+    return (
+      <Card elevated style={s.card}>
+        <Top
+          icon={isPending ? 'hourglass-outline' : 'link-outline'}
+          title={isPending ? 'Rattachement en attente' : 'Rattache ton compte à ta licence'}
+        />
+        <Text style={txt.sub}>
+          {isPending
+            ? 'Le bureau du club doit valider ta demande. Tu pourras ensuite pointer ta présence en un geste.'
+            : 'Indique qui tu es (et tes enfants licenciés) pour pointer ta présence à l’entraînement.'}
+        </Text>
+        <Btn
+          label={isPending ? 'Voir mes rattachements' : 'Rattacher ma licence'}
+          icon={isPending ? 'eye-outline' : 'link'}
+          variant={isPending ? 'secondary' : 'primary'}
+          size="lg"
+          onPress={onLink}
+        />
+      </Card>
+    );
+  }
+
+  const isDone = nbDone >= n;
+  const isMany = n > 1;
+
   return (
     <Card elevated style={[s.card, isDone && s.done]}>
-      <View style={[gs.row, s.top]}>
-        <View style={[s.icon, { backgroundColor: bg }]}>
-          <Ionicons name={isDone ? 'checkmark-circle' : 'finger-print'} size={26} color={fg} />
-        </View>
+      <Top
+        icon={isDone ? 'checkmark-circle' : 'finger-print'}
+        title={isDone ? (isMany ? 'Présences validées' : 'Présence validée') : 'Prêt pour l’entraînement ?'}
+        isDone={isDone}
+      />
+      <View style={[gs.row, s.who]}>
+        <Avatar name={isMany ? `${n}` : fullName(liens[0])} size={36} />
         <View style={gs.fill}>
-          <Text style={[txt.caption, { color: fg }]}>{dayLabel(new Date())}</Text>
-          <Text style={txt.h2}>{isDone ? 'Présence validée' : 'Prêt pour l’entraînement ?'}</Text>
+          <Text style={txt.body} numberOfLines={1}>
+            {isMany ? liens.map(l => l.prenom).join(', ') : fullName(liens[0])}
+          </Text>
+          <Text style={[txt.sub, txt.num]}>
+            {isMany ? `${nbDone}/${n} pointés aujourd’hui` : liens[0].lien === 'moi' ? 'Ta licence' : 'Ton enfant'}
+          </Text>
         </View>
       </View>
-      {isLinked ? (
-        <View style={[gs.row, s.who]}>
-          <Avatar name={name ?? '?'} size={36} />
-          <View style={gs.fill}>
-            <Text style={txt.body} numberOfLines={1}>
-              {name ?? 'Joueur lié'}
-            </Text>
-            <Text style={txt.sub}>Lié à ce téléphone</Text>
-          </View>
-        </View>
-      ) : (
-        <Text style={txt.sub}>Identifiez-vous une seule fois : ce téléphone sera lié à votre profil.</Text>
-      )}
       {isDone ? (
         <Animated.View entering={ZoomIn.springify().damping(14)} style={[gs.row, s.ok]}>
           <Ionicons name="checkmark-circle" size={20} color={C.success} />
           <Text style={s.okTxt}>Bon entraînement !</Text>
         </Animated.View>
       ) : (
-        <Btn label="Je suis présent" icon="finger-print" size="lg" onPress={onPress} />
+        <Btn label="Je suis là" icon="finger-print" size="lg" onPress={onPress} />
       )}
     </Card>
+  );
+}
+
+function Top({ icon, title, isDone }: { icon: IconName; title: string; isDone?: boolean }) {
+  const { fg, bg } = tone[isDone ? 'success' : 'primary'];
+  return (
+    <View style={[gs.row, s.top]}>
+      <View style={[s.icon, { backgroundColor: bg }]}>
+        <Ionicons name={icon} size={26} color={fg} />
+      </View>
+      <View style={gs.fill}>
+        <Text style={[txt.caption, { color: fg }]}>{dayLabel(new Date())}</Text>
+        <Text style={txt.h2}>{title}</Text>
+      </View>
+    </View>
   );
 }
 

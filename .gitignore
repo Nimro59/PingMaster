@@ -52,3 +52,6 @@ venv/
 
 # --- DONNÉES ET SCRIPTS LOCAUX (jamais sur GitHub) ---
 src/backend/donnees_locales/
+
+# --- FIREBASE (notifications Android) ---
+src/mobile-app/google-services.json

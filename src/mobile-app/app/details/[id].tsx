@@ -1,13 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Header } from '@/components/ui/Header';
+import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { C, gs, rad, sp, tone, txt, type Tone } from '@/constants/theme';
 import { useHisto } from '@/hooks/useHisto';
@@ -56,15 +57,7 @@ export default function PlayerScreen() {
       ) : (
         <ScrollView
           contentContainerStyle={s.body}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefresh}
-              onRefresh={refresh}
-              tintColor={C.primary}
-              colors={[C.primary]}
-              progressBackgroundColor={C.bgCard}
-            />
-          }
+          refreshControl={pull(isRefresh, refresh)}
         >
           <View style={s.grid}>
             {toStats(histo.stats).map(st => (

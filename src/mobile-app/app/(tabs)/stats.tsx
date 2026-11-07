@@ -1,17 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { FlatList, Keyboard, ListRenderItemInfo, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Keyboard, ListRenderItemInfo, StyleSheet, Text, View } from 'react-native';
 import { PlayerRow, rowLayout } from '@/components/club/PlayerRow';
 import { Podium } from '@/components/club/Podium';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Header } from '@/components/ui/Header';
-import { Input } from '@/components/ui/Input';
+import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
+import { SearchInput } from '@/components/ui/SearchInput';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { C, gs, sp, tone, txt, type Tone } from '@/constants/theme';
+import { useSession } from '@/hooks/useSession';
 import { assidTone, useStats, type Ranked, type Tri } from '@/hooks/useStats';
 import type { IconName, Joueur } from '@/types';
 
@@ -22,6 +24,7 @@ const TRIS: SegOpt<Tri>[] = [
 
 export default function StatsScreen() {
   const router = useRouter();
+  const { can } = useSession();
   const [q, setQ] = useState('');
   const [tri, setTri] = useState<Tri>('pts');
   const { rows, top, total, avg, isReady, err, isRefresh, refresh } = useStats(tri, q);
@@ -51,18 +54,10 @@ export default function StatsScreen() {
           t={avg === null ? undefined : assidTone(avg)}
         />
       </View>
-      <Input
-        icon="search"
+      <SearchInput
         placeholder="Rechercher un joueur"
         value={q}
         onChangeText={setQ}
-        autoCorrect={false}
-        returnKeyType="search"
-        right={
-          isSearch ? (
-            <IconBtn icon="close" size={32} color={C.textSub} label="Effacer la recherche" onPress={() => setQ('')} />
-          ) : null
-        }
       />
       <Segmented opts={TRIS} value={tri} onChange={setTri} />
       {!isSearch && top.length > 0 && <Podium top={top} tri={tri} onPress={open} />}
@@ -98,7 +93,11 @@ export default function StatsScreen() {
       <Header
         caption="Club"
         title="Classement"
-        right={<IconBtn icon="create-outline" label="Saisir un match" onPress={() => router.push('/match')} />}
+        right={
+          can('entraineur') ? (
+            <IconBtn icon="create-outline" label="Saisir un match" onPress={() => router.push('/match')} />
+          ) : undefined
+        }
       />
       <FlatList
         data={rows}
@@ -110,15 +109,7 @@ export default function StatsScreen() {
         contentContainerStyle={s.list}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefresh}
-            onRefresh={refresh}
-            tintColor={C.primary}
-            colors={[C.primary]}
-            progressBackgroundColor={C.bgCard}
-          />
-        }
+        refreshControl={pull(isRefresh, refresh)}
       />
     </Screen>
   );

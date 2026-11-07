@@ -2,7 +2,7 @@
   "expo": {
     "name": "PingMaster",
     "slug": "pingmaster",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -28,13 +28,27 @@
     "plugins": [
       "expo-router",
       "expo-font",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#3B82F6"
+        }
+      ]
     ],
     "extra": {
       "router": {},
       "eas": {
         "projectId": "55b83377-e55c-41cd-8dc6-c69d58fe4aba"
       }
+    },
+    "scheme": "pingmaster",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/55b83377-e55c-41cd-8dc6-c69d58fe4aba"
     }
   }
 }
