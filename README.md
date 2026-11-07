@@ -1,110 +1,128 @@
 # 🏓 PingMaster
 
-**PingMaster** est une application mobile complète dédiée à la gestion des clubs de tennis de table. Elle centralise le suivi des joueurs, l'organisation des compétitions internes, la gestion de l'assiduité aux entraînements et la communication interne au sein d'une interface mobile moderne.
+**PingMaster** est une application mobile gratuite qui réunit, dans un seul outil, la vie quotidienne d'un club de tennis de table : annonces et agenda, pointage des présences, classement interne, organisation de tournois internes, scores en direct et messagerie.
+
+Projet personnel conçu et développé par un joueur licencié et juge-arbitre, à partir des besoins concrets d'un club amateur.
+
+| | |
+| :--- | :--- |
+| **Version** | 1.1.0 (octobre 2026) |
+| **Plateformes** | Android (build EAS) · iOS et web via Expo |
+| **Statut** | Version fonctionnelle, en développement actif |
 
 ---
 
-## ✨ Fonctionnalités Principales
+## Fonctionnalités
 
-* **Organisation de Tournois Internes :**
-  * Gestion des inscriptions (membres du club et joueurs invités externes).
-  * Répartition équilibrée en poules via l'algorithme du serpentin (*Snake Seeding*) basé sur les points initiaux.
-  * Génération automatique de l'ordre des rencontres en phase de poules (*Round-Robin*).
-  * Génération du tableau à élimination directe avec calcul de la puissance de 2 supérieure et attribution automatique des exemptés (*Byes*).
-  * Saisie rapide des scores en bord de table avec retour haptique (`ScoreModal`).
-* **Suivi des Présences & Statistiques :**
-  * Pointage rapide des joueurs lors des séances d'entraînement.
-  * Classement interne dynamique du club et suivi du taux d'assiduité.
-* **Vie du Club & Communication :**
-  * Fil d'actualités et annonces officielles du bureau ou des entraîneurs.
-  * Calendrier des événements (entraînements, journées de championnat, tournois).
-  * Messagerie interne temps réel segmentée par salon ou par poule.
-k
----
-
-## 🏗️ Architecture & Stack Technique
-
-Le projet repose sur une architecture client-serveur découplée, conçue pour fonctionner aussi bien en environnement de développement local (SQLite) qu'en production cloud (Render + Neon PostgreSQL).
-
-| Couche | Technologies | Hébergement / Distribution |
+| Domaine | Fonctionnalités | Statut |
 | :--- | :--- | :--- |
-| **Frontend Mobile** | React Native, Expo Router, TypeScript, Reanimated | Compilation native `.apk` via **EAS Build** & mises à jour **OTA** |
-| **Backend API** | Python 3, FastAPI, Uvicorn, Pydantic | Web Service sur **Render** |
-| **Base de Données** | PostgreSQL (Prod) / SQLite3 (Dev) | **Neon.tech** (Serverless PostgreSQL) |
+| **Vie du club** | Fil d'annonces (« vestiaire »), agenda des entraînements, matchs et réunions | Disponible |
+| **Présences** | Pointage « Je suis là » par le joueur, appel manuel par l'encadrement, taux d'assiduité | Disponible |
+| **Classement interne** | Saisie de matchs libres, calcul des points selon le barème FFTT, profil et courbe de progression | Disponible |
+| **Tournois internes** | Inscriptions (membres et invités), poules de 3-4 par serpentin, rencontres round-robin, classement de poule selon les règles FFTT, tableau final avec têtes de série et exempts, qualification automatique jusqu'à la finale | Disponible |
+| **Direct** | Diffusion du score d'un match (points, sets, service) suivie en temps réel par les autres membres | Disponible |
+| **Messagerie** | Salon de discussion par club | Disponible |
+| **Studio maillot** | Personnalisation visuelle d'un maillot (couleurs, nom, numéro) | Prototype |
+| **Données FFTT** | Récupération automatique des classements et résultats officiels via l'API fédérale Smartping | En attente d'accès |
 
 ---
 
-## 📂 Arborescence du Projet
+## Architecture
+
+| Couche | Technologies | Hébergement |
+| :--- | :--- | :--- |
+| **Application mobile** | React Native 0.81, Expo SDK 54, Expo Router, TypeScript | Build Android via **EAS Build** |
+| **API REST** | Python 3, FastAPI, Pydantic, Uvicorn | Service web **Render** |
+| **Base de données** | PostgreSQL (production) / SQLite (développement) | **Neon.tech** |
+
+Le moteur de base de données est choisi automatiquement : PostgreSQL si la variable `DATABASE_URL` est définie, SQLite (`src/backend/pingpong.db`) sinon.
 
 ```
 PingMaster/
 ├── README.md
-├── .gitignore
-├── docs/                                  # Documentation technique détaillée
-│   ├── architecture_bdd.md                # Schéma relationnel et wrapper SQL
-│   ├── algorithme_tournoi.md              # Logique Snake Seeding, Poules et Tableau final
-│   ├── api_endpoints.md                   # Référence des routes REST FastAPI
-│   └── ui_design_system.md                # Charte graphique, composants et workflow EAS
+├── docs/                      Documentation (voir docs/README.md)
 └── src/
-    ├── backend/                           # Serveur API Python
-    │   ├── api.py                         # Point d'entrée FastAPI et routes métier
-    │   ├── database.py                    # Connexion hybride SQLite/PostgreSQL et schéma
-    │   └── requirements.txt               # Dépendances Python de production
-    └── mobile-app/                        # Application React Native (Expo)
-        ├── app.json                       # Configuration Expo et EAS
-        ├── babel.config.js                # Configuration Babel / Hermes
-        ├── package.json                   # Dépendances Node.js
-        ├── constants/                     # Thème graphique (theme.ts) et configuration API
-        ├── hooks/                         # Hooks personnalisés (useApi, useTournoi)
-        ├── components/                    # Composants UI atomiques et composants métier
-        └── app/                           # Écrans et navigation par onglets (Expo Router)
+    ├── backend/               API Python
+    │   ├── api.py             Routes FastAPI et règles métier
+    │   ├── database.py        Connexion SQLite / PostgreSQL, schéma et migrations
+    │   ├── tests/             Scénario de test de l'API
+    │   └── requirements.txt   Dépendances Python
+    └── mobile-app/            Application React Native (Expo)
+        ├── app/               Écrans (Expo Router)
+        ├── components/        Composants d'interface (ui/, tournoi/, club/)
+        ├── constants/         Design system (theme.ts) et configuration (config.ts)
+        ├── hooks/             Logique et appels à l'API
+        ├── types/             Types TypeScript partagés
+        └── utils/             Formatage et retour haptique
 ```
-📚 Documentation Technique
-Pour approfondir le fonctionnement interne de l'application, consultez les guides dédiés dans le dossier docs/ :
 
-Architecture & Base de Données : Fonctionnement du PostgresWrapper, gestion des transactions et structure des tables SQL.
+---
 
-Algorithmes de Tournoi : Explication mathématique et algorithmique du Snake Seeding, du Round-Robin et de l'arbre final.
+## Documentation
 
-Référence API REST : Liste des endpoints FastAPI, paramètres attendus et formats de réponse JSON.
+| Document | Contenu |
+| :--- | :--- |
+| [Architecture et base de données](docs/architecture_bdd.md) | Connexion hybride SQLite / PostgreSQL, migrations, schéma des tables, données personnelles, limites connues |
+| [Algorithmes de tournoi](docs/algorithme_tournoi.md) | Nombre de poules, serpentin, round-robin, classement de poule, tableau final et exempts |
+| [Référence de l'API REST](docs/api_endpoints.md) | Toutes les routes, formats de requête et de réponse, barème de points |
+| [Design system et application mobile](docs/ui_design_system.md) | Écrans, couleurs, typographie, composants, build EAS |
 
-Design System & Frontend : Architecture des composants React Native, tokens de couleurs et procédures de déploiement EAS.
+La documentation interactive de l'API est aussi disponible sur la route `/docs` du serveur.
 
-🚀 Installation & Lancement en Local
-Prérequis
-Python 3.10+
+---
 
-Node.js 18+ & npm
+## Installation en local
 
-Application Expo Go sur mobile ou un émulateur Android
+### Prérequis
 
-1. Démarrer le Backend (FastAPI)
+* Python 3.10 ou plus
+* Node.js 18 ou plus et npm
+* L'application **Expo Go** sur un téléphone, ou un émulateur Android
 
+### 1. Démarrer l'API
+
+```bash
 cd src/backend
 python -m venv venv
-# Activation sous Windows :
-venv\Scripts\activate
-# Activation sous Linux / macOS :
-source venv/bin/active
+venv\Scripts\activate            # Windows
+source venv/bin/activate         # Linux / macOS
 
 pip install -r requirements.txt
 uvicorn api:app --host 0.0.0.0 --port 8000 --reload
+```
 
-Note : Sans variable d'environnement DATABASE_URL définie, le serveur crée et utilise automatiquement une base locale pingpong.db (SQLite).
+Sans variable `DATABASE_URL`, l'API crée et utilise la base locale SQLite `pingpong.db`. La documentation interactive est alors accessible sur `http://localhost:8000/docs`.
 
-2. Démarrer le Frontend (React Native / Expo)
+### 2. Démarrer l'application mobile
 
+```bash
 cd src/mobile-app
 npm install
 npx expo start
+```
 
-Note : Pour tester sur le réseau local, renseignez l'adresse IP locale de votre machine (http://192.168.X.X:8000) dans src/mobile-app/constants/config.ts.
+Pour utiliser l'API locale depuis un téléphone, remplacer l'URL de `src/mobile-app/constants/config.ts` par l'adresse IP de l'ordinateur sur le réseau local (`http://192.168.X.X:8000`).
 
-👤 Auteur
-Gabriel MORIN
+### 3. Vérifications
 
-Étudiant en Licence Informatique Générale — CNAM Chalon-sur-Saône
+```bash
+# API : scénario de test complet (base SQLite temporaire, plus de 1 100 vérifications)
+cd src/backend
+pip install httpx
+python tests/test_api.py
 
-Technicien Support Utilisateur en alternance — Comeca France Chatenoy-le-Royal
+# Application mobile : typage et lint
+cd ../mobile-app
+npx tsc --noEmit
+npx expo lint
+```
 
-Arbitre Régional (AR) & Juge Arbitre 1er degré (JA1) — FFTT
+---
+
+## Auteur
+
+**Gabriel MORIN**
+
+* Étudiant en Licence Informatique Générale — CNAM, Chalon-sur-Saône
+* Technicien support utilisateur en alternance — Comeca France, Châtenoy-le-Royal
+* Arbitre régional (AR) et juge-arbitre 1er degré (JA1) — FFTT

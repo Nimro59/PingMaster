@@ -59,7 +59,7 @@ export default function MatchScreen() {
               onPress={onSub}
               style={s.cta}
             />
-            <Text style={[txt.sub, s.hint]}>Les points FFTT des deux joueurs seront mis à jour.</Text>
+            <Text style={[txt.sub, s.hint]}>Le classement interne des deux joueurs sera mis à jour (barème FFTT).</Text>
           </ScrollView>
         </KeyboardAvoidingView>
       )}

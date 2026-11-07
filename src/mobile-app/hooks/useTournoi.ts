@@ -14,8 +14,8 @@ type Act = 'create' | 'add' | 'gen' | 'close' | 'score';
 type Entry = { joueur_id: number; points: number } | { nom_invite: string; points: number };
 
 export const BYE = 'Exempté';
-const TAB_OF: Record<Statut, Tab> = { inscription: 'inscrits', poules: 'poules', tableau: 'tableau' };
-const ROUNDS = ['1/8', '1/4', '1/2', 'Finale'];
+const TAB_OF: Record<Statut, Tab> = { inscription: 'inscrits', poules: 'poules', tableau: 'tableau', termine: 'tableau' };
+const ROUNDS = ['1/64', '1/32', '1/16', '1/8', '1/4', '1/2', 'Finale'];
 
 export const isDone = (m: Match) => !!m.termine;
 export const hasBye = (m: Match) => m.j1 === BYE || m.j2 === BYE;

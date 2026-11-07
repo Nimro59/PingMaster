@@ -2,14 +2,16 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { POLL } from '@/constants/config';
 import { api, errMsg } from '@/hooks/useApi';
+import { usePlayers } from '@/hooks/usePlayers';
 import { useProfile } from '@/hooks/useProfile';
 import type { Message } from '@/types';
 import { hap } from '@/utils/hap';
 
-const PSEUDO = 'Gabriel';
-
 export function useChat() {
-  const { club, activeId } = useProfile();
+  const { club, activeId, me } = useProfile();
+  const { list } = usePlayers();
+  const moi = list.find(j => j.id === me);
+  const pseudo = moi ? `${moi.prenom} ${moi.nom}` : 'Membre';
   const clubId = activeId ?? 1;
   const [msgs, setMsgs] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
@@ -44,7 +46,7 @@ export function useChat() {
     const contenu = draft;
     setDraft('');
     try {
-      await api.post('/chat', { club_id: clubId, auteur: PSEUDO, contenu });
+      await api.post('/chat', { club_id: clubId, auteur: pseudo, contenu });
       hap.tap();
       fetchMsgs();
     } catch {
@@ -53,5 +55,5 @@ export function useChat() {
     }
   };
 
-  return { club, msgs, draft, setDraft, send, isReady, err, pseudo: PSEUDO };
+  return { club, msgs, draft, setDraft, send, isReady, err, pseudo };
 }

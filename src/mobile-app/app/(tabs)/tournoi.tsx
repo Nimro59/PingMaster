@@ -115,7 +115,7 @@ function Detail({ t, onBack }: { t: Tournoi; onBack: () => void }) {
   const opts: SegOpt<Tab>[] = [
     { key: 'inscrits', label: 'Inscrits', count: parts?.length },
     { key: 'poules', label: 'Poules', disabled: status === 'inscription' },
-    { key: 'tableau', label: 'Tableau', disabled: status !== 'tableau' },
+    { key: 'tableau', label: 'Tableau', disabled: status !== 'tableau' && status !== 'termine' },
   ];
 
   const refresher = pull(isRefresh, reload);

@@ -23,7 +23,7 @@ export function CreateSheet({ visible, isLoad, onClose, onSubmit }: Props) {
   };
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="Nouveau tournoi" sub="Une poule sera créée par table.">
+    <Sheet visible={visible} onClose={onClose} title="Nouveau tournoi" sub="Poules de 3 ou 4 joueurs générées automatiquement.">
       <View style={s.form}>
         <Input
           label="Nom"

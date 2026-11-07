@@ -42,3 +42,13 @@ pingpong.db
 Thumbs.db
 .vscode/
 .idea/
+
+# --- DEMANDE API FFTT (coordonnées personnelles) ---
+docs/demande-api-fftt-2026/
+
+# --- ENVIRONNEMENTS PYTHON (à tous les niveaux) ---
+.venv/
+venv/
+
+# --- DONNÉES ET SCRIPTS LOCAUX (jamais sur GitHub) ---
+src/backend/donnees_locales/

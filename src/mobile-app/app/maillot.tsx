@@ -29,7 +29,7 @@ export default function MaillotScreen() {
 
   const onSave = () => {
     hap.ok();
-    Alert.alert('Sauvegardé !', 'Ton design a été enregistré dans la galerie du club.');
+    Alert.alert('Design prêt !', 'La sauvegarde dans la galerie du club arrivera dans une prochaine version.');
   };
 
   return (
@@ -69,7 +69,7 @@ export default function MaillotScreen() {
               />
             </View>
           </View>
-          <Btn label="Enregistrer le design" icon="save-outline" size="lg" onPress={onSave} />
+          <Btn label="Valider le design" icon="checkmark-circle-outline" size="lg" onPress={onSave} />
         </Card>
       </ScrollView>
     </Screen>

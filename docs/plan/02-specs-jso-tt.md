@@ -1,0 +1,314 @@
+# PingMaster — Version J.S. Ouroux TT
+
+Spécifications de la version « club unique », à réaliser lot par lot avec Claude Code.
+Prérequis : `docs/plan/01-remise-en-ordre.md` terminé (correctifs du 28/10 en prod, dépôt nettoyé).
+
+---
+
+## 1. Objectif et principes
+
+**Objectif** : une application que **tout le club J.S. Ouroux TT** utilise chaque semaine — joueurs, parents des jeunes,
+capitaines, entraîneurs, bureau — pour les entraînements, le championnat par équipes, les tournois internes et la vie du club.
+L'ouverture aux autres clubs viendra après.
+
+**Club** (à saisir dans l'écran d'administration au premier lancement, pas en dur dans le code) :
+
+| Champ | Valeur |
+| :--- | :--- |
+| Nom | J.S. Ouroux TT |
+| N° d'affiliation FFTT | 02710041 *(relevé sur un annuaire en ligne, à confirmer)* |
+| Salle | Salle G. Dangin, complexe communal, 25 rue Gaillard, 71370 Ouroux-sur-Saône |
+
+**Principes**
+
+1. **Tout en base, rien d'important dans le téléphone** : rôles, clubs, identité passent par le compte, plus par `AsyncStorage`.
+2. **Un club, mais un modèle prêt pour plusieurs** : chaque table « club » porte `club_id` (valeur 1). Aucun sélecteur de club dans l'interface.
+3. **Gratuit** pour le club : Render (API), Neon (base), Expo/EAS (builds, push), GitHub Actions (tâches planifiées).
+4. **Un seul nouvel APK** au lot 1 (tous les modules natifs d'un coup), puis tout le reste en `eas update`.
+5. **Aucune donnée simulée en production** (plus de faux matchs WTT, plus de clubs de démonstration).
+6. **RGPD dès le départ** : données minimales, consentements, suppression de compte, vigilance sur les mineurs.
+7. **Chaque lot se termine par** : tests backend à jour, `tsc` et `lint` OK, doc `docs/` mise à jour, APK ou `eas update` livré.
+
+---
+
+## 2. Rôles et droits
+
+Un compte a **un rôle de base** ; être capitaine se règle **par équipe** ; un compte peut être relié à **plusieurs licenciés** (un parent et ses enfants).
+
+| Action | Membre | Entraîneur | Bureau | Admin |
+| :--- | :---: | :---: | :---: | :---: |
+| Lire annonces, agenda, équipes, résultats, tournois | ✓ | ✓ | ✓ | ✓ |
+| Pointer sa présence / celle de ses enfants, donner ses dispos | ✓ | ✓ | ✓ | ✓ |
+| Écrire dans la messagerie (canaux autorisés) | ✓ | ✓ | ✓ | ✓ |
+| Corriger les présences, annuler une séance, notes de séance | | ✓ | ✓ | ✓ |
+| Publier une annonce, créer un événement | | ✓ | ✓ | ✓ |
+| Organiser un tournoi interne | | ✓ | ✓ | ✓ |
+| Gérer équipes et calendrier du championnat | | | ✓ | ✓ |
+| Composer une équipe, saisir un résultat | capitaine de l'équipe | | ✓ | ✓ |
+| Importer les licenciés, valider les rattachements | | | ✓ | ✓ |
+| Gérer les comptes, rôles, code club, réglages du club | | | | ✓ |
+
+Premier admin : le compte inscrit avec l'e-mail défini dans la variable Render `ADMIN_EMAIL` devient admin automatiquement.
+
+---
+
+## 3. Lots, dans l'ordre de réalisation
+
+| Lot | Contenu | Nouvel APK ? |
+| :---: | :--- | :---: |
+| 1 | Socle club unique, comptes et rôles, restructuration du backend | **Oui** (le seul) |
+| 2 | Licenciés : import de fichier, fiches joueurs | Non |
+| 3 | Notifications push (infrastructure + premiers déclencheurs) | Non |
+| 4 | Entraînements et présences | Non |
+| 5 | Championnat par équipes | Non |
+| 6 | Tournoi interne complet | Non |
+| 7 | Vie du club (compléments) | Non |
+| 8 | Accès iPhone (version web) et diffusion au club | Non |
+
+---
+
+### Lot 1 — Socle club unique, comptes et rôles
+
+**But** : chaque membre a un compte rattaché à J.S. Ouroux TT ; le serveur connaît qui fait quoi.
+
+**Backend — restructuration**
+
+- `api.py` reste le point d'entrée (la commande Render ne change pas) mais n'inclut plus que des routeurs :
+  `routers/auth.py`, `club.py`, `joueurs.py`, `presences.py`, `vestiaire.py`, `evenements.py`, `tournois.py`, `chat.py`, `lives.py`.
+- Migrations versionnées : table `schema_version` + liste numérotée de migrations appliquées une seule fois (remplace la liste `MIGRATIONS` tentée à chaque démarrage).
+- Dépendances : `PyJWT`, `bcrypt` (ou `argon2-cffi`), `python-multipart` (formulaires), `openpyxl` (lot 2).
+- Variables Render : `JWT_SECRET`, `ADMIN_EMAIL`.
+
+**Données**
+
+| Table | Colonnes principales |
+| :--- | :--- |
+| `club` | id, nom, numero_affiliation, ville, salle_nom, salle_adresse, code_invitation_hash, cree_le |
+| `utilisateurs` | id, club_id, email (unique), mdp_hash, prenom, nom, role (`membre`/`entraineur`/`bureau`/`admin`), actif, cree_le, derniere_connexion |
+| `utilisateur_joueurs` | utilisateur_id, joueur_id, lien (`moi`/`enfant`), statut (`en_attente`/`valide`) |
+| `joueurs` (existante) | + club_id, actif, sexe, categorie, type_licence (`traditionnelle`/`promotionnelle`/`loisir`) |
+| toutes les tables « club » | + `club_id INTEGER DEFAULT 1` (posts, evenements, presences, tournois, messages, matchs…) |
+
+**API**
+
+| Route | Rôle |
+| :--- | :--- |
+| `POST /auth/inscription` | e-mail, mot de passe, prénom, nom, **code club** → compte `membre` |
+| `POST /auth/connexion` | renvoie un jeton JWT (durée 30 jours) |
+| `GET /moi` | profil, rôle, licenciés rattachés, équipes |
+| `POST /moi/joueurs` | demander le rattachement à un ou plusieurs licenciés (soi, ses enfants) |
+| `DELETE /moi` | supprimer son compte (et ses données personnelles) |
+| `GET /admin/utilisateurs`, `PATCH /admin/utilisateurs/{id}` | lister, changer le rôle, désactiver |
+| `POST /admin/rattachements/{id}/valider` | valider ou refuser un rattachement |
+| `POST /admin/utilisateurs/{id}/mdp-temporaire` | réinitialiser un mot de passe oublié |
+| `GET/PUT /admin/club`, `POST /admin/club/code` | réglages du club, nouveau code d'invitation |
+
+Toutes les routes existantes passent derrière l'authentification ; celles qui écrivent vérifient le rôle (tableau du §2).
+Limiter les tentatives de connexion (par exemple 10 par quart d'heure et par adresse IP).
+
+**Application**
+
+- Écrans : Bienvenue (connexion / inscription avec code club), « Qui es-tu ? » (choisir son nom, ajouter ses enfants),
+  Réglages → Mon compte (déconnexion, suppression), Réglages → Administration (membres, rôles, rattachements en attente, code club, infos du club).
+- `useApi.ts` ajoute l'en-tête `Authorization` ; une réponse 401 renvoie à l'écran de connexion.
+- Jeton stocké avec `expo-secure-store` (repli `localStorage` sur la version web).
+- **À supprimer** : `ClubSheet`, le sélecteur de club, la liste `DEMO`, `ADMIN_CODE = 'PING'`, les clés `mesClubs`, `activeClubId`, `isAdmin`, `monJoueurId`.
+- Écran « Confidentialité » : données collectées, finalités, contact, suppression du compte.
+
+**Modules natifs à installer dans ce lot** (un seul APK) :
+`expo-secure-store`, `expo-notifications`, `expo-device`, `expo-document-picker`, `expo-updates` (si pas fait à l'étape 8 du guide).
+
+**Critères d'acceptation**
+
+- [ ] Sans jeton, toute route (sauf `/`, `/auth/*`) répond 401 ; un membre qui tente de publier une annonce reçoit 403.
+- [ ] Un mauvais code club est refusé ; le code peut être changé par l'admin.
+- [ ] Un parent rattaché à deux enfants peut pointer et donner des dispos pour chacun.
+- [ ] Plus aucune donnée de rôle ou de club dans `AsyncStorage`.
+- [ ] Tests : inscription, connexion, droits par rôle, rattachement, suppression de compte.
+
+---
+
+### Lot 2 — Licenciés : import et fiches joueurs
+
+**But** : la liste des joueurs du club vient d'un fichier, sans saisie à la main (en attendant l'API FFTT).
+
+- **Import** (bureau/admin) : fichier CSV ou Excel (export SPID ou tableur du secrétaire), choisi avec `expo-document-picker`.
+  - Reconnaissance souple des colonnes : licence, nom, prénom, sexe, catégorie, points ou classement, type de licence.
+  - CSV : séparateur `;` ou `,`, encodage UTF-8 ou Windows-1252.
+  - `POST /admin/licencies/import?simulation=true` → aperçu : nouveaux, modifiés, absents du fichier, lignes en erreur.
+  - Confirmation → application : création/mise à jour par numéro de licence ; les absents passent `actif = false` (jamais supprimés).
+  - Le fichier n'est **pas** conservé sur le serveur.
+- **Historique des points** : table `points_historique` (joueur_id, date, points, source `import`/`fftt`), alimentée à chaque import.
+- **Non-licenciés** (loisirs, essais, parents) : ajout manuel par le bureau, `type_licence = loisir`.
+- **Fiche joueur** : catégorie, points actuels, progression par phase (graphique), équipe(s), assiduité, tournois joués.
+- **Classement du club** par points + « meilleure progression » de la phase.
+- Retirer `importer_joueurs.py` de l'usage (il reste dans `donnees_locales/`, hors Git).
+
+**Critères** : import d'un fichier de 60 lignes en moins de 10 s ; ré-import du même fichier = 0 modification ; tests du parseur (CSV `;`, CSV `,`, XLSX, colonnes manquantes).
+
+---
+
+### Lot 3 — Notifications push
+
+**But** : prévenir les bonnes personnes au bon moment, sans qu'elles aient à ouvrir l'app.
+
+- **Infrastructure**
+  - `expo-notifications` ; projet Firebase (gratuit) et clé FCM v1 déposée dans les identifiants EAS (`eas credentials`).
+  - Tables `appareils` (utilisateur_id, expo_token, plateforme, actif, maj_le) et `preferences_notif` (utilisateur_id, categorie, active).
+  - Service backend `notifier(utilisateurs, titre, corps, lien)` via l'API Expo Push (envois groupés par 100 ; jeton invalide → `actif = false`).
+  - Appui sur une notification → ouverture de l'écran concerné (lien Expo Router).
+- **Tâches planifiées gratuites** : un workflow GitHub Actions quotidien (par exemple 18 h) appelle `POST /taches/quotidiennes`
+  avec un en-tête secret (`TASKS_TOKEN`, stocké dans les secrets GitHub et dans Render). Il réveille aussi le serveur.
+- **Déclencheurs de ce lot** : annonce marquée importante, nouveau message (canal suivi, mention `@`), événement créé, modifié ou annulé.
+- **Réglages → Notifications** : activer ou couper chaque catégorie.
+
+**Critères** : un membre reçoit l'annonce importante en moins d'une minute ; couper une catégorie stoppe ses envois ; aucune notification aux comptes désactivés.
+
+---
+
+### Lot 4 — Entraînements et présences
+
+**But** : savoir qui vient, sans faire l'appel, et suivre l'assiduité.
+
+| Table | Colonnes principales |
+| :--- | :--- |
+| `groupes` | id, club_id, nom (ex. Jeunes, Adultes compétition, Loisirs) |
+| `joueur_groupes` | joueur_id, groupe_id |
+| `creneaux` | id, groupe_id, jour_semaine, heure_debut, heure_fin, lieu, entraineur_id, saison, actif |
+| `seances` | id, creneau_id (vide si séance ponctuelle), date, heure_debut, statut (`prevue`/`annulee`), motif_annulation, notes |
+| `presences` (refondue) | seance_id, joueur_id, statut (`present`/`absent_prevenu`/`absent`/`blesse`), motif, pointe_par, pointe_le |
+
+- Séances générées automatiquement à partir des créneaux (8 semaines à l'avance) ; fermetures en lot (vacances, salle indisponible).
+- **Pointage « Je suis là »** : seulement pour les séances du jour de ses groupes, de 30 min avant à 2 h après le début ; un parent pointe pour ses enfants.
+- **Absence prévenue** avant la séance, avec motif (blessure, malade, école/travail, indisponible, autre + texte).
+- **Vue entraîneur** : présents, absents prévenus, sans réponse ; corrections ; notes de séance (contenu travaillé).
+- **Annulation d'une séance** → notification au groupe.
+- **Stats** : taux par joueur (saison, 30 derniers jours), évolution mensuelle, par groupe, répartition des motifs ; export CSV pour le bureau.
+- Migration : reprendre les présences existantes (table actuelle `presences` par date) dans des séances ponctuelles.
+
+**Critères** : pointer est impossible hors fenêtre ; les stats d'un joueur ne comptent que les séances de ses groupes ; tests de génération des séances.
+
+---
+
+### Lot 5 — Championnat par équipes
+
+**But** : le cœur de la vie du club — dispos, compositions, convocations, déplacements, résultats.
+
+| Table | Colonnes principales |
+| :--- | :--- |
+| `saisons` / `phases` | libellé (2026-2027), phase 1 ou 2, dates |
+| `equipes` | id, phase_id, numero (Ouroux 1, 2…), division (ex. R3, D1…), poule, nb_joueurs (configurable), capitaine_id |
+| `equipe_joueurs` | equipe_id, joueur_id, titulaire |
+| `rencontres` | id, equipe_id, journee, date, heure, domicile, adversaire, lieu, adresse, statut (`prevue`/`reportee`/`jouee`), score_pour, score_contre, compte_rendu |
+| `disponibilites` | rencontre_id, joueur_id, statut (`dispo`/`indispo`/`incertain`), commentaire, maj_le |
+| `compositions` | rencontre_id, joueur_id, position, statut (`convoque`/`confirme`/`decline`) |
+| `covoiturages` / `passagers` | rencontre_id, conducteur_id, places, heure et lieu de rendez-vous ; passagers inscrits |
+
+**Parcours**
+
+1. Le bureau saisit les équipes et le calendrier de la phase (formulaire, ou import CSV).
+2. Chaque joueur donne ses dispos pour toutes les journées en un écran ; rappels push à J-7 et J-3 pour ceux qui n'ont pas répondu.
+3. Le capitaine voit le tableau des dispos de son équipe **et** des joueurs disponibles des autres équipes ; il compose.
+4. Publication de la compo → notification aux convoqués, qui confirment ou déclinent ; le capitaine est prévenu d'un refus.
+5. Jour J : adresse avec lien d'itinéraire, covoiturage, rappel la veille.
+6. Le capitaine saisit le score (et un compte rendu) → publication automatique « Résultats du week-end » dans les annonces, une fois toutes les équipes saisies.
+7. Classement de poule : saisi à la main en attendant les données FFTT.
+
+**Contrôles réglementaires** (avertissements au capitaine, jamais de blocage) : joueur « brûlé », nombre de mutés et d'étrangers,
+joueur déjà aligné le même jour dans une autre équipe. **Règles exactes à valider par Gabriel (JA1) sur les règlements sportifs FFTT et régionaux en vigueur**,
+puis paramétrées dans une table de règles plutôt qu'écrites en dur.
+
+**Officiels** : liste des arbitres et juges-arbitres du club ; désignation pour les rencontres à domicile si nécessaire.
+
+**Écran** : nouvel onglet « Équipes » (mes équipes, prochaine rencontre, dispos à donner, résultats).
+
+**Critères** : une journée complète (dispos → compo → convocation → résultat) se fait entièrement dans l'app ; tests des contrôles réglementaires sur des cas types.
+
+---
+
+### Lot 6 — Tournoi interne complet
+
+**Déjà fait (28/10)** : poules de 3-4, mini-classement FFTT, tableau avec têtes de série et exempts, qualification et passage au tour suivant automatiques, statut « terminé ».
+
+**À ajouter**
+
+1. **Tableau à places intégral** (option) : les perdants continuent dans des tableaux de classement (3-4, 5-8, 9-16…) ; **chaque participant obtient une place finale**.
+2. **Consolante** (option) pour les non-qualifiés des poules.
+3. **Formats** : simple ou double (paires) ; 3 ou 5 manches gagnantes ; tournoi **à handicap** (points d'avance selon l'écart de points, barème réglable).
+4. **Gestion des tables** : file des matchs prêts (deux joueurs libres), attribution automatique de la prochaine table libre, écran « Appel des matchs » (Table 3 : A contre B), table libérée à la saisie du score, arbitre proposé (usage du club, réglable).
+5. **Inscriptions** par les membres eux-mêmes jusqu'à la clôture ; invités ajoutés par l'organisateur.
+6. **Scores par manche** (11-8, 9-11…) en option, pour départager aux manches puis aux points.
+7. **Fin de tournoi** : classement final, publication automatique dans les annonces, palmarès et historique des tournois.
+8. Un match de tableau peut être diffusé en direct (scoreboard).
+
+**Critères** : un tournoi de 14 joueurs en mode « tous classés » donne 14 places distinctes ; tests sur 3 à 40 joueurs, avec et sans exempts.
+
+---
+
+### Lot 7 — Vie du club : ce qui rend l'app indispensable
+
+Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** = si le temps le permet.
+
+| Prio | Fonction | Détail |
+| :---: | :--- | :--- |
+| P1 | Accueil « Aujourd'hui » | Prochaine séance + bouton pointer, prochaine rencontre de mon équipe + ma dispo, annonces non lues, « à faire » (dispo à donner, convocation à confirmer) |
+| P1 | Agenda du club | AG, repas, galette, stages, portes ouvertes ; réponse « je viens » (+ accompagnants) ; rappel ; export vers le calendrier du téléphone (.ics) |
+| P1 | Messagerie par canaux | Canaux automatiques : Général, un par équipe, Entraîneurs, Bureau, Parents des jeunes ; messages épinglés ; mentions `@` |
+| P1 | Annonces améliorées | Catégories (bureau, sportif, jeunes), épinglage, « importante » = push |
+| P1 | Confidentialité et droit à l'image | Consentements, en particulier pour les photos de mineurs |
+| P2 | Calculateur de points FFTT | « Si je bats X / si je perds contre Y » avec le barème déjà codé ; remplace la saisie de matchs libres qui modifiait les points |
+| P2 | Scoreboard du club | Lives enregistrés en base (plus en mémoire), liés à une rencontre ou un tournoi ; suppression des matchs WTT simulés |
+| P2 | Annuaire des membres | Sur consentement : téléphone visible, pour le covoiturage |
+| P2 | Documents du club | Règlement intérieur, horaires, tarifs, formulaires de licence, questionnaire de santé, autorisation parentale (liens ou PDF) |
+| P2 | Suivi administratif (bureau) | Licence renouvelée, cotisation réglée, dossier complet ; rappels. Uniquement des statuts, aucun document médical stocké |
+| P2 | Photos dans les annonces | Stockage externe gratuit à choisir (par exemple Cloudinary ou Supabase Storage) |
+| P3 | Tenue du club | Catalogue, tailles, flocage, récapitulatif de commande pour le bureau ; le créateur de maillot actuel sert d'aperçu |
+| P3 | Salle et matériel | Créneaux libres, prêt de matériel, signalement (table abîmée, balles) |
+| P3 | Sondages rapides | Date d'un repas, choix d'un créneau |
+| P3 | Nouveautés de l'app | Écran « Quoi de neuf » après chaque mise à jour |
+
+---
+
+### Lot 8 — Accès iPhone et diffusion au club
+
+- **Version web** (`npx expo export -p web`) hébergée gratuitement (site statique Render, Netlify ou GitHub Pages) : les membres sur iPhone l'utilisent dans Safari et l'ajoutent à l'écran d'accueil.
+  Adaptations : stockage du jeton dans le navigateur ; notifications push limitées sur iPhone (prévoir le rappel par e-mail plus tard si besoin).
+- **Diffusion Android** : lien d'installation EAS interne et QR code, avec une fiche « Installer PingMaster » (autoriser l'installation, première connexion avec le code club).
+- **Lancement au club** : comptes du bureau et des entraîneurs créés en premier ; import des licenciés ; présentation en début de séance.
+- Le Play Store attendra l'ouverture aux autres clubs.
+
+---
+
+## 4. Qualité et exploitation (au fil des lots)
+
+- **Intégration continue** : workflow GitHub Actions (gratuit) qui lance `tests/test_api.py`, `tsc` et `lint` à chaque push.
+- **Sauvegardes** : export JSON/CSV des données du club depuis l'administration (gardé par le bureau, jamais dans Git) ; vérifier la durée de restauration offerte par l'offre gratuite de Neon.
+- **Render gratuit** : mise en veille après 15 min, environ 50 s au réveil. L'appel quotidien du lot 3 réveille le serveur ; un réveil avant les créneaux d'entraînement est possible si besoin.
+- **Version** affichée dans Réglages, `CHANGELOG.md` tenu à jour.
+- **Docs** : `docs/architecture_bdd.md` et `docs/api_endpoints.md` mis à jour à chaque lot.
+
+---
+
+## 5. Ce qui disparaît de la version club
+
+| Élément actuel | Remplacé par |
+| :--- | :--- |
+| Sélecteur de club, liste `DEMO`, ajout de club | Le club unique, défini côté serveur |
+| `ADMIN_CODE = 'PING'`, clés `AsyncStorage` de rôle et d'identité | Compte, rôle et rattachements en base (lot 1) |
+| Matchs WTT simulés | Rien tant qu'aucune source officielle libre n'existe |
+| `match.tsx` (match libre qui change les points) | Calculateur de points (lot 7) |
+| Valeurs par défaut « Mon Club » | Nom du club issu de la table `club` |
+| `importer_joueurs.py` | Import de fichier dans l'app (lot 2) |
+
+---
+
+## 6. Points à trancher par Gabriel
+
+- [ ] Rattachement d'un compte à un licencié : validé par le bureau (proposé) ou automatique ?
+- [ ] Qui est bureau, entraîneur, capitaine au démarrage ?
+- [ ] Quel export de licenciés est disponible (SPID, tableur du secrétaire) ? Fournir un exemple **anonymisé** pour calibrer l'import.
+- [ ] Règles de brûlage, mutés et étrangers applicables aux divisions des équipes du club en 2026-2027.
+- [ ] Groupes et créneaux d'entraînement réels du club.
+- [ ] Photos dans l'app dès le lot 7 ou plus tard ?
+- [ ] Hébergeur de la version web.
+- [ ] Données FFTT (si l'API est accordée) : les CGU excluent les « espaces réservés » ; décider si ces écrans restent visibles sans compte, ou faire valider le fonctionnement par la FFTT.

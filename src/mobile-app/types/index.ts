@@ -38,7 +38,7 @@ export type Evenement = {
   description?: string | null;
 };
 
-export type Statut = 'inscription' | 'poules' | 'tableau';
+export type Statut = 'inscription' | 'poules' | 'tableau' | 'termine';
 
 export type Tournoi = {
   id: number;
@@ -52,6 +52,7 @@ export type Participant = {
   id: number;
   nom: string;
   points: number;
+  rang?: number;
 };
 
 export type Match = {

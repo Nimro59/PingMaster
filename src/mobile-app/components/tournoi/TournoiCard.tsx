@@ -12,6 +12,7 @@ const LOOK: Record<Statut, Look> = {
   inscription: { label: 'Inscriptions', tone: 'accent' },
   poules: { label: 'Poules', tone: 'live', pulse: true },
   tableau: { label: 'Tableau final', tone: 'success' },
+  termine: { label: 'Terminé', tone: 'muted' },
 };
 
 const look = (status: Statut): Look => LOOK[status] ?? { label: status, tone: 'muted' };
