@@ -3,6 +3,8 @@
 Guide à suivre **dans l'ordre**, une seule fois, avant d'attaquer la version J.S. Ouroux TT.
 Toutes les commandes sont pour **PowerShell** (terminal de VS Code), depuis Windows.
 
+> **Mise à jour du 07/11/2026** : les étapes 2, 3 et 4.1 à 4.3 sont faites. Pour les étapes restantes (1, 4.4, 5 à 8), suivre `04-mise-en-service-lot1.md`, qui les remet dans le bon ordre avec le lot 1.
+
 Durée estimée : 1 h 30 à 2 h, build de l'APK compris.
 
 ---

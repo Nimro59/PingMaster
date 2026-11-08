@@ -7,7 +7,7 @@ Application mobile de gestion de club de tennis de table, développée par Gabri
 Le multi-club n'est **pas** exposé dans l'interface, mais le modèle de données reste prêt pour l'accueillir plus tard.
 
 - Plan de travail : `docs/plan/02-specs-jso-tt.md` (specs par lots) et `docs/plan/03-prompts-claude-code.md`.
-- Remise en ordre Git / prod (à faire une fois avant le lot 1) : `docs/plan/01-remise-en-ordre.md`.
+- Remise en ordre Git / prod : `docs/plan/01-remise-en-ordre.md` ; ce qu'il reste à faire à Gabriel (mise en service du lot 1, purge de l'historique) : `docs/plan/04-mise-en-service-lot1.md`.
 
 ## Structure
 
