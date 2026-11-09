@@ -43,6 +43,12 @@ Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : 
 - `expo-updates` configuré (canal `preview`, `runtimeVersion` = version de l'app) ;
   `google-services.json` (Firebase) gardé hors Git via `app.config.js`.
 
+### Correctifs après mise en service (2026-11-09, par `eas update`, sans nouvel APK)
+- `babel.config.js` ramené à la configuration Expo standard. Le plugin `class-properties` (mode loose) ajouté en mai
+  transformait une annotation de type de React Native 0.81 (`Event.NONE`) en affectation, et toute requête réseau
+  échouait sous Hermes (« Cannot assign to read-only property 'NONE' »).
+- « Problème de connexion » indique désormais la cause technique de l'échec.
+
 ### À configurer avant le déploiement
 - Render : `JWT_SECRET` (32 caractères aléatoires ou plus), `ADMIN_EMAIL` (ton adresse), en plus de `DATABASE_URL`.
 - Firebase : `google-services.json` à fournir **avant** le build de l'APK (voir lot 3), sinon les notifications

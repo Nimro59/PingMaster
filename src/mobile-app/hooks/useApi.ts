@@ -28,16 +28,33 @@ const detailOf = (data: unknown, status: number) => {
   return status === 422 ? 'Données invalides.' : `Erreur ${status}`;
 };
 
+// fetch only says "Network request failed" on Android; a bare XHR keeps the native cause in responseText.
+const probe = () =>
+  new Promise<string>(done => {
+    const x = new XMLHttpRequest();
+    x.onload = () => done(`test : HTTP ${x.status}`);
+    x.onerror = () => done(`test : ${x.responseText || 'échec sans détail'}`);
+    x.ontimeout = () => done('test : délai dépassé');
+    x.timeout = 20000;
+    x.open('GET', `${API_URL}/`);
+    x.send();
+  });
+
 export async function req<T>(path: string, { method = 'GET', body }: Opt = {}): Promise<T> {
   const sent = token;
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (sent) headers.Authorization = `Bearer ${sent}`;
-  const res = await fetch(`${API_URL}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    throw fail(`Problème de connexion (${e instanceof Error ? e.message : String(e)} ; ${await probe()}).`, 0);
+  }
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     // A 401 on a request signed with a token that is still current means the session is over.
@@ -58,8 +75,10 @@ export const api = {
   del: <T = unknown>(path: string, body?: unknown) => req<T>(path, { method: 'DELETE', body }),
 };
 
-export const errMsg = (e: unknown, fallback = 'Problème de connexion.') =>
-  e instanceof Error && 'isApi' in e ? e.message : fallback;
+export const errMsg = (e: unknown, fallback = 'Problème de connexion.') => {
+  if (!(e instanceof Error)) return fallback;
+  return 'isApi' in e ? e.message : `${fallback} (${e.message})`;
+};
 
 export const errStatus = (e: unknown) =>
   e instanceof Error && 'status' in e && typeof e.status === 'number' ? e.status : null;
