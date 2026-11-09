@@ -112,7 +112,7 @@ const CAT: Record<string, { label: string; group: CatGroup }> = {
 };
 
 export const CAT_CODES = [
-  ...['P', 'B1', 'B2', 'M1', 'M2', 'C1', 'C2', 'J1', 'J2', 'J3', 'S'],
+  ...['P', 'B1', 'B2', 'M1', 'M2', 'C1', 'C2', 'J1', 'J2', 'J3', 'J4', 'S'],
   ...Array.from({ length: 11 }, (_, i) => `V${40 + 5 * i}`),
 ];
 

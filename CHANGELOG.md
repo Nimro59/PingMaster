@@ -2,6 +2,13 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.3.1] — Catégorie Junior 4 — 2026-11-09
+
+- Catégorie `J4` (Junior 4) ajoutée : choix dans la fiche d'un licencié, lecture de « J4 » / « Junior 4 » à l'import,
+  déduction depuis l'année de naissance (18 ans atteints dans l'année où commence la saison : `J4` au lieu de `S`).
+  Un `J4` est traité comme un mineur pour la visibilité de l'assiduité (il peut n'avoir que 17 ans en début de saison).
+- API 1.3.1 ; application mise à jour par `eas update` (pas de nouvel APK).
+
 ## [1.3.0] — Lot 2 : licenciés, import et fiches joueurs — 2026-11-09
 
 **Pas de nouvel APK.** L'API passe en 1.3.0 ; l'application reste en 1.2.0 (`app.json`, `runtimeVersion`) et reçoit

@@ -68,10 +68,11 @@ def cle(texte) -> str:
 # ---------------------------------------------------------------------------
 # Catégories d'âge (codes courts stockés dans joueurs.categorie)
 # ---------------------------------------------------------------------------
-JEUNES = ("B1", "B2", "M1", "M2", "C1", "C2", "J1", "J2", "J3")
+JEUNES = ("B1", "B2", "M1", "M2", "C1", "C2", "J1", "J2", "J3", "J4")
 CATEGORIES: Dict[str, str] = {
     "P": "Poussin", "B1": "Benjamin 1", "B2": "Benjamin 2", "M1": "Minime 1", "M2": "Minime 2",
-    "C1": "Cadet 1", "C2": "Cadet 2", "J1": "Junior 1", "J2": "Junior 2", "J3": "Junior 3", "S": "Senior",
+    "C1": "Cadet 1", "C2": "Cadet 2", "J1": "Junior 1", "J2": "Junior 2", "J3": "Junior 3",
+    "J4": "Junior 4", "S": "Senior",
     **{f"V{a}": f"Vétéran {a}" for a in range(40, 95, 5)},
 }
 _CATEGORIES: Dict[str, str] = {}
@@ -92,13 +93,14 @@ def categorie_age(age: int) -> Optional[str]:
         return None
     if age < 9:
         return "P"
-    if age < 18:
+    if age < 19:
         return JEUNES[age - 9]
     return "S" if age < 40 else f"V{min(90, age // 5 * 5)}"
 
 
 def est_mineur(categorie: Optional[str]) -> bool:
-    """Jeune (poussin à junior) ou catégorie inconnue, par prudence."""
+    """Jeune (poussin à junior 4) ou catégorie inconnue, par prudence : un J4 n'a ses 18 ans
+    qu'au cours de l'année où commence la saison."""
     code = normaliser_categorie(categorie)
     return code is None or code[0] in "PBMCJ"
 

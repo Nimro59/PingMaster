@@ -3,7 +3,7 @@
 | | |
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (barème des points, catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import) |
-| **Version** | 1.3.0 |
+| **Version** | 1.3.1 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
 | **Dernière mise à jour** | 9 novembre 2026 (lot 2) |
@@ -56,7 +56,7 @@ Une seule règle, `comptes.Regard`, décide de ce qu'un compte voit des joueurs,
 | :--- | :---: | :---: | :---: | :---: |
 | Nom, prénom, sexe, catégorie, points, classement, progression, tournois | ✓ | ✓ | ✓ | ✓ |
 | Assiduité d'un adulte (catégorie `S` ou `V40` à `V90`) | ✓ | ✓ | ✓ | ✓ |
-| Assiduité d'un mineur (`P` à `J3`) ou d'un joueur de catégorie inconnue | ✗ | ✓ | ✓ | ✓ |
+| Assiduité d'un mineur (`P` à `J4`) ou d'un joueur de catégorie inconnue | ✗ | ✓ | ✓ | ✓ |
 | Numéro et type de licence (`licence`, `type_licence`) | ✗ | ✓ | ✗ | ✓ |
 | Fiche d'un joueur inactif | ✗ | ✓ | ✗ | ✓ |
 
@@ -98,7 +98,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.3.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.3.1", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 

@@ -1,6 +1,6 @@
 # Documentation de PingMaster
 
-Index des documents du projet, du plus général au plus technique. Dernière mise à jour : 9 novembre 2026 (API 1.3.0, application 1.2.0 mise à jour par `eas update` ; lot 2 : licenciés, import et fiches joueurs).
+Index des documents du projet, du plus général au plus technique. Dernière mise à jour : 9 novembre 2026 (API 1.3.1, application 1.2.0 mise à jour par `eas update` ; lot 2 : licenciés, import et fiches joueurs).
 
 ## Présentation du projet
 

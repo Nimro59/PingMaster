@@ -276,7 +276,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.3.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.3.1", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -1292,16 +1292,16 @@ ok(c.erreurs == [{"ligne": 2, "motif": "Nom ou prénom trop long (100 caractère
 
 # --- Règles FFTT : catégories, sexe, types, mineurs, phases, classement, progression
 ok([fftt.normaliser_categorie(v) for v in ("Poussin", "BENJAMIN 1", "minime2", "Cadet 2", "Junior 3", "Sénior", "Vétéran 40",
-                                           "V 85", "Vétérans 90", "B1", "J4", "Vétéran 95", "", None)]
-   == ["P", "B1", "M2", "C2", "J3", "S", "V40", "V85", "V90", "B1", None, None, None, None], "catégories : codes et libellés")
-ok([fftt.categorie_age(a) for a in (3, 8, 9, 17, 18, 39, 40, 44, 45, 97)]
-   == [None, "P", "B1", "J3", "S", "S", "V40", "V40", "V45", "V90"], "catégorie d'après l'âge")
+                                           "V 85", "Vétérans 90", "B1", "J4", "Junior 4", "Vétéran 95", "", None)]
+   == ["P", "B1", "M2", "C2", "J3", "S", "V40", "V85", "V90", "B1", "J4", "J4", None, None, None], "catégories : codes et libellés")
+ok([fftt.categorie_age(a) for a in (3, 8, 9, 17, 18, 19, 39, 40, 44, 45, 97)]
+   == [None, "P", "B1", "J3", "J4", "S", "S", "V40", "V40", "V45", "V90"], "catégorie d'après l'âge")
 ok([fftt.normaliser_sexe(v) for v in ("H", "M", "Homme", "Masculin", "G", "Garçon", "M.", "F", "Femme", "Féminin", "Fille",
                                       "Mme", "Mlle", "X")] == ["M"] * 7 + ["F"] * 6 + [None], "sexe")
 ok([fftt.normaliser_type(v) for v in ("Compétition", "competition", "Traditionnelle", "T", "Loisir", "Promotionnelle", "P",
                                       "Dirigeant", "non_licencie")] == ["competition"] * 4 + ["loisir"] * 3 + [None, None],
    "type de licence : competition / loisir, rien d'autre")
-ok(all(fftt.est_mineur(v) for v in ("P", "B1", "M2", "C1", "J3", "Junior 3", None, "", "Inconnue")), "mineurs (et inconnus)")
+ok(all(fftt.est_mineur(v) for v in ("P", "B1", "M2", "C1", "J3", "J4", "Junior 4", None, "", "Inconnue")), "mineurs (et inconnus)")
 ok(not any(fftt.est_mineur(v) for v in ("S", "Senior", "V40", "Vétéran 85", "V90")), "adultes")
 ok(fftt.phase_de(date(2026, 6, 30)) == (2025, 2, date(2026, 1, 1), date(2026, 6, 30)), "30/06 : phase 2 de 2025/2026")
 ok(fftt.phase_de(date(2026, 7, 1)) == (2026, 1, date(2026, 7, 1), date(2026, 12, 31)), "01/07 : phase 1 de 2026/2027")
