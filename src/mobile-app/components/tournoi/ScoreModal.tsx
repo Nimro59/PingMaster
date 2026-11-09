@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn, usePress } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Sheet } from '@/components/ui/Sheet';
-import { C, gs, rad, sp, txt } from '@/constants/theme';
+import { C, gs, motion, rad, sp, txt } from '@/constants/theme';
 import type { Match } from '@/types';
 import { hap } from '@/utils/hap';
 
@@ -120,7 +120,10 @@ function Num({ v, isWin }: { v: number; isWin: boolean }) {
   const scale = useSharedValue(1);
 
   useEffect(() => {
-    scale.value = withSequence(withTiming(1.12, { duration: 90 }), withSpring(1, { damping: 12, stiffness: 260 }));
+    scale.value = withSequence(
+      withTiming(1.08, { duration: motion.fast, easing: motion.out }),
+      withTiming(1, { duration: motion.base, easing: motion.inOut }),
+    );
   }, [v, scale]);
 
   const bump = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));

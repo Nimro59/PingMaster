@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, View } from '
 import Animated, { SlideInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { IconBtn } from '@/components/ui/Btn';
-import { C, gs, rad, sp, txt } from '@/constants/theme';
+import { C, gs, motion, rad, sp, txt } from '@/constants/theme';
 
 type Props = {
   visible: boolean;
@@ -21,7 +21,7 @@ export function Sheet({ visible, onClose, title, sub, full, children }: Props) {
       <KeyboardAvoidingView style={s.root} behavior="padding">
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Fermer" />
         <Animated.View
-          entering={SlideInDown.springify().damping(20).stiffness(180)}
+          entering={SlideInDown.duration(motion.slow).easing(motion.out)}
           style={[s.sheet, full && s.full, { paddingBottom: bottom + sp.lg }]}
         >
           <View style={s.grab} />

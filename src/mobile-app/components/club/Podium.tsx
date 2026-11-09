@@ -4,7 +4,7 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Avatar } from '@/components/ui/Avatar';
 import { usePress } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
-import { gs, rad, sp, tone, txt, type Tone } from '@/constants/theme';
+import { gs, motion, rad, sp, tone, txt, type Tone } from '@/constants/theme';
 import type { Ranked, Tri } from '@/hooks/useStats';
 import { deltaLabel, ptsLabel } from '@/utils/fmt';
 
@@ -54,7 +54,7 @@ function Step({ p, place, tri, onPress }: StepProps) {
   const val = valOf(p, tri);
 
   return (
-    <Animated.View entering={FadeInDown.delay(place * 90).springify().damping(16)} style={gs.fill}>
+    <Animated.View entering={FadeInDown.delay(place * 80).duration(motion.slow).easing(motion.out)} style={gs.fill}>
       <Animated.View style={press.style}>
         <Pressable
           onPress={() => onPress(p)}

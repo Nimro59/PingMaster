@@ -1,10 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, { ZoomIn } from 'react-native-reanimated';
+import Animated, { Keyframe } from 'react-native-reanimated';
 import { Avatar } from '@/components/ui/Avatar';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
-import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
+import { C, gs, motion, rad, sp, tone, txt } from '@/constants/theme';
 import type { IconName, Lien } from '@/types';
 import { dayLabel } from '@/utils/fmt';
 
@@ -15,6 +15,11 @@ type Props = {
   onPress: () => void;
   onLink: () => void;
 };
+
+const POP = new Keyframe({
+  0: { opacity: 0, transform: [{ scale: 0.9 }] },
+  100: { opacity: 1, transform: [{ scale: 1 }], easing: motion.out },
+}).duration(motion.base);
 
 const fullName = (l: Lien) => `${l.prenom} ${l.nom}`;
 
@@ -66,7 +71,7 @@ export function CheckInCard({ liens, nbDone, isPending, onPress, onLink }: Props
         </View>
       </View>
       {isDone ? (
-        <Animated.View entering={ZoomIn.springify().damping(14)} style={[gs.row, s.ok]}>
+        <Animated.View entering={POP} style={[gs.row, s.ok]}>
           <Ionicons name="checkmark-circle" size={20} color={C.success} />
           <Text style={s.okTxt}>Bon entraînement !</Text>
         </Animated.View>

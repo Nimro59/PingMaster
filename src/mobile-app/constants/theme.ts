@@ -1,4 +1,5 @@
 import { StyleSheet } from 'react-native';
+import { Easing } from 'react-native-reanimated';
 
 export const C = {
   bgMain: '#090D16',
@@ -40,6 +41,15 @@ export const sp = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as c
 export const rad = { sm: 8, md: 12, lg: 16, full: 999 } as const;
 
 export const hit = { top: 10, bottom: 10, left: 10, right: 10 };
+
+// Eased timings only: springs overshoot and wobble. `out` decelerates (entries, presses), `inOut` for loops.
+export const motion = {
+  fast: 120,
+  base: 220,
+  slow: 320,
+  out: Easing.bezier(0.2, 0, 0, 1),
+  inOut: Easing.bezier(0.4, 0, 0.2, 1),
+} as const;
 
 export const txt = StyleSheet.create({
   title: { color: C.textMain, fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -0.5 },

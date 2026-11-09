@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LayoutChangeEvent, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
-import { C, rad } from '@/constants/theme';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { C, motion, rad } from '@/constants/theme';
 import { hap } from '@/utils/hap';
 
 export type SegOpt<K extends string> = { key: K; label: string; count?: number; disabled?: boolean };
@@ -24,7 +24,7 @@ export function Segmented<K extends string>({ opts, value, onChange, style }: Pr
 
   useEffect(() => {
     if (!segW) return;
-    x.value = isSet.current ? withSpring(idx * segW, { damping: 20, stiffness: 240 }) : idx * segW;
+    x.value = isSet.current ? withTiming(idx * segW, { duration: motion.base, easing: motion.out }) : idx * segW;
     isSet.current = true;
   }, [idx, segW, x]);
 

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
-import { C, hit, rad, sp } from '@/constants/theme';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { C, hit, motion, rad, sp } from '@/constants/theme';
 import type { IconName } from '@/types';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -33,10 +33,10 @@ export function usePress(to = 0.97) {
   return {
     style,
     onPressIn: () => {
-      scale.value = withTiming(to, { duration: 90 });
+      scale.value = withTiming(to, { duration: motion.fast, easing: motion.out });
     },
     onPressOut: () => {
-      scale.value = withSpring(1, { damping: 14, stiffness: 260 });
+      scale.value = withTiming(1, { duration: motion.base, easing: motion.out });
     },
   };
 }
@@ -99,7 +99,7 @@ export function IconBtn({
   selected,
   style,
 }: IconProps) {
-  const press = usePress(0.9);
+  const press = usePress(0.94);
   return (
     <Animated.View style={[press.style, style]}>
       <Pressable

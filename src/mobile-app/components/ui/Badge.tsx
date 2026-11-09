@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect } from 'react';
 import { StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
-import { rad, sp, tone, type Tone } from '@/constants/theme';
+import { motion, rad, sp, tone, type Tone } from '@/constants/theme';
 import type { IconName } from '@/types';
 
 type Props = {
@@ -30,7 +30,7 @@ export function Dot({ color, pulse, size = 8 }: { color: string; pulse?: boolean
   const o = useSharedValue(1);
 
   useEffect(() => {
-    o.value = pulse ? withRepeat(withTiming(0.25, { duration: 700 }), -1, true) : 1;
+    o.value = pulse ? withRepeat(withTiming(0.3, { duration: 900, easing: motion.inOut }), -1, true) : 1;
   }, [pulse, o]);
 
   const style = useAnimatedStyle(() => ({ opacity: o.value }));
