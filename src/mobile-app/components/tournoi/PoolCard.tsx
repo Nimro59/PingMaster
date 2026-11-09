@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { played, standings, tours } from '@/hooks/useTournoi';
 import type { Match, Poule } from '@/types';
+import { ptsLabel } from '@/utils/fmt';
 
 type Props = {
   letter: string;
@@ -49,7 +50,7 @@ export function PoolCard({ letter, poule, onMatch }: Props) {
             </Text>
             <Text style={[s.td, s.n, txt.num]}>{row.j}</Text>
             <Text style={[s.td, s.n, txt.num, row.v > 0 && s.v]}>{row.v}</Text>
-            <Text style={[s.td, s.pts, txt.num]}>{row.points}</Text>
+            <Text style={[s.td, s.pts, txt.num]}>{ptsLabel(row.points || null)}</Text>
           </View>
         ))}
       </View>

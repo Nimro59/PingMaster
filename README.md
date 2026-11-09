@@ -6,7 +6,7 @@ Projet personnel conçu et développé par un joueur licencié et juge-arbitre, 
 
 | | |
 | :--- | :--- |
-| **Version** | 1.2.0 (novembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
+| **Version** | API 1.3.0, application 1.2.0 mise à jour par `eas update` (novembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
 | **Plateformes** | Android (build EAS) · iOS et web via Expo |
 | **Statut** | Version fonctionnelle, en développement actif |
 
@@ -19,7 +19,8 @@ Projet personnel conçu et développé par un joueur licencié et juge-arbitre, 
 | **Comptes et rôles** | Inscription avec le code du club, connexion, rôles membre / entraîneur / bureau / admin, rattachement du compte à son licencié et à ceux de ses enfants (validé par le bureau), administration des membres, suppression du compte | Disponible |
 | **Vie du club** | Fil d'annonces (« vestiaire »), agenda des entraînements, matchs et réunions | Disponible |
 | **Présences** | Pointage « Je suis là » par le joueur, appel manuel par l'encadrement, taux d'assiduité | Disponible |
-| **Classement interne** | Saisie de matchs libres, calcul des points selon le barème FFTT, profil et courbe de progression | Disponible |
+| **Licenciés** | Import du fichier des licenciés du club par le bureau (.xlsx ou CSV, aperçu avant toute modification), ajout des non-licenciés, joueurs absents du fichier passés inactifs sans être supprimés, historique des points | Disponible |
+| **Classement du club** | Classement par points du dernier import, progression de la phase, assiduité, filtres sexe et catégorie ; fiche joueur avec graphique des points par phase ; numéros de licence et assiduité des mineurs visibles seulement des personnes concernées | Disponible |
 | **Tournois internes** | Inscriptions (membres et invités), poules de 3-4 par serpentin, rencontres round-robin, classement de poule selon les règles FFTT, tableau final avec têtes de série et exempts, qualification automatique jusqu'à la finale | Disponible |
 | **Direct** | Diffusion du score d'un match (points, sets, service) suivie en temps réel par les autres membres | Disponible |
 | **Messagerie** | Salon de discussion du club | Disponible |
@@ -33,7 +34,7 @@ Projet personnel conçu et développé par un joueur licencié et juge-arbitre, 
 | Couche | Technologies | Hébergement |
 | :--- | :--- | :--- |
 | **Application mobile** | React Native 0.81, Expo SDK 54, Expo Router, TypeScript | Build Android via **EAS Build** |
-| **API REST** | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt | Service web **Render** |
+| **API REST** | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt, openpyxl (avec defusedxml) | Service web **Render** |
 | **Base de données** | PostgreSQL (production) / SQLite (développement) | **Neon.tech** |
 
 Le moteur de base de données est choisi automatiquement : PostgreSQL si la variable `DATABASE_URL` est définie, SQLite (`src/backend/pingpong.db`) sinon.
@@ -46,11 +47,12 @@ PingMaster/
 └── src/
     ├── backend/               API Python
     │   ├── api.py             Point d'entrée FastAPI : assemble les routeurs
-    │   ├── routers/           Routes par domaine (auth, club, joueurs, presences, vestiaire,
-    │   │                      evenements, tournois, chat, lives)
+    │   ├── routers/           Routes par domaine (auth, club, joueurs, licencies, presences,
+    │   │                      vestiaire, evenements, tournois, chat, lives)
     │   ├── securite.py        Mots de passe, jetons JWT, rôles, limitation des tentatives
-    │   ├── comptes.py         Profil « Moi », club, rattachements aux licenciés
-    │   ├── fftt.py            Barème FFTT des points
+    │   ├── comptes.py         Profil « Moi », club, rattachements, visibilité des fiches des joueurs
+    │   ├── fftt.py            Barème FFTT des points, catégories, types de licence, phases
+    │   ├── import_licencies.py  Lecture du fichier des licenciés (xlsx, CSV) et aperçu de l'import
     │   ├── database.py        Connexion SQLite / PostgreSQL, schéma et migrations versionnées
     │   ├── tests/             Scénario de test de l'API
     │   └── requirements.txt   Dépendances Python
@@ -117,12 +119,12 @@ npm install
 npx expo start
 ```
 
-Pour utiliser l'API locale depuis un téléphone, remplacer l'URL de `src/mobile-app/constants/config.ts` par l'adresse IP de l'ordinateur sur le réseau local (`http://192.168.X.X:8000`).
+L'application utilise l'API de production (`src/mobile-app/constants/config.ts`). Pour essayer l'API locale, définir **en développement** la variable `EXPO_PUBLIC_API_URL` avant `npx expo start` : `http://localhost:8000` pour la version web, l'adresse IP de l'ordinateur sur le réseau local (`http://192.168.X.X:8000`) pour un téléphone. Elle est ignorée hors développement : un `eas update` embarque toujours l'adresse de production.
 
 ### 3. Vérifications
 
 ```bash
-# API : scénario de test complet (plus de 1 600 vérifications), sur une base NEUVE
+# API : scénario de test complet (près de 2 000 vérifications), sur une base NEUVE
 cd src/backend
 pip install httpx
 python tests/test_api.py           # SQLite : base temporaire créée pour l'occasion

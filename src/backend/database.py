@@ -12,7 +12,7 @@ from typing import List, Optional, Set, Tuple
 
 try:
     import psycopg2
-    from psycopg2.extras import DictCursor
+    from psycopg2.extras import DictCursor, execute_batch
 except ImportError:  # développement local sans pilote PostgreSQL installé
     psycopg2 = None
 
@@ -70,17 +70,25 @@ class _Curseur:
         self._c = wrapper.conn.cursor(cursor_factory=DictCursor)
 
     def execute(self, query, vars=None):
+        self._lancer(query, lambda c, q: c.execute(q, vars))
+
+    def executemany(self, query, seq):
+        """Envoi groupé : jusqu'à 1 000 instructions par aller-retour réseau."""
+        seq = list(seq)
+        self._lancer(query, lambda c, q: execute_batch(c, q, seq, page_size=1000))
+
+    def _lancer(self, query, envoyer):
         # « % » littéral échappé avant de convertir les marqueurs de paramètres
         query = query.replace("%", "%%").replace("?", "%s")
         if self._c.connection is not self._w.conn:
             self._c = self._w.conn.cursor(cursor_factory=DictCursor)
         try:
-            self._c.execute(query, vars)
+            envoyer(self._c, query)
         except (psycopg2.OperationalError, psycopg2.InterfaceError):
             if not self._w.remplacer():
                 raise
             self._c = self._w.conn.cursor(cursor_factory=DictCursor)
-            self._c.execute(query, vars)
+            envoyer(self._c, query)
         self._w.reprise = False
 
     def __getattr__(self, nom):
@@ -159,6 +167,14 @@ def insert(cursor, query, params=()):
         return cursor.fetchone()[0]
     cursor.execute(query, params)
     return cursor.lastrowid
+
+
+def verrou_club(cursor, club_id: int):
+    """PostgreSQL : jusqu'à la fin de la transaction, les autres écritures sur les joueurs du club (import,
+    modifications à la main, matchs) attendent. À prendre avant de lire les joueurs, toujours en premier
+    (aucun interblocage). Sans objet sous SQLite (développement)."""
+    if IS_PG:
+        cursor.execute("SELECT id FROM club WHERE id = ? FOR UPDATE", (club_id,))
 
 
 def rows(cursor) -> List[dict]:
@@ -370,9 +386,46 @@ def _comptes(cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_club ON messages(club_id, id)")
 
 
+def _licencies(cursor):
+    """Lot 2 : historique des points, journal des imports, vocabulaire du type de licence."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    reel = "DOUBLE PRECISION" if IS_PG else "REAL"
+    ajouter_colonne(cursor, "joueurs", "maj_le TEXT")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS points_historique (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        joueur_id INTEGER NOT NULL REFERENCES joueurs(id),
+        date TEXT NOT NULL,
+        points {reel} NOT NULL,
+        source TEXT NOT NULL DEFAULT 'import'
+    )""")
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_ph_jour ON points_historique(joueur_id, date, source)")
+    # Ni nom de fichier ni contenu ; pas de clé étrangère vers utilisateurs (compte supprimable)
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS imports (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        utilisateur_id INTEGER,
+        date TEXT NOT NULL,
+        lignes INTEGER DEFAULT 0,
+        nouveaux INTEGER DEFAULT 0,
+        modifies INTEGER DEFAULT 0,
+        rapproches INTEGER DEFAULT 0,
+        reactives INTEGER DEFAULT 0,
+        desactives INTEGER DEFAULT 0,
+        erreurs INTEGER DEFAULT 0,
+        cree_le TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
+    cursor.execute("UPDATE joueurs SET licence = NULL WHERE TRIM(licence) = ''")
+    # Une seule instruction : l'ancien « loisir » (sans licence) ne doit pas être confondu avec le nouveau
+    cursor.execute("""UPDATE joueurs SET type_licence = CASE type_licence
+        WHEN 'loisir' THEN 'non_licencie' WHEN 'promotionnelle' THEN 'loisir' ELSE 'competition' END
+        WHERE type_licence IN ('loisir', 'promotionnelle', 'traditionnelle')""")
+
+
 MIGRATIONS = [
     (1, "socle", _socle),
     (2, "comptes", _comptes),
+    (3, "licencies", _licencies),
 ]
 
 

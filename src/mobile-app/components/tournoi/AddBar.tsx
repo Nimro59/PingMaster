@@ -12,6 +12,7 @@ import { usePlayers } from '@/hooks/usePlayers';
 import { useSession } from '@/hooks/useSession';
 import { freePlayers } from '@/hooks/useTournoi';
 import type { Joueur, Participant } from '@/types';
+import { ptsLabel } from '@/utils/fmt';
 
 type Mode = 'membre' | 'invite';
 
@@ -110,7 +111,7 @@ function SelfBar({ parts, isLoad, onMember }: Pick<Props, 'parts' | 'isLoad' | '
   // The links are the source; the club list only brings the points (an inactive licencié is missing from it).
   const free = useMemo(() => {
     const byId = new Map(list.map(j => [j.id, j]));
-    const mine = liens.map(l => byId.get(l.joueur_id) ?? { id: l.joueur_id, prenom: l.prenom, nom: l.nom, points: 0 });
+    const mine = liens.map(l => byId.get(l.joueur_id) ?? { id: l.joueur_id, prenom: l.prenom, nom: l.nom, points: null });
     return freePlayers(mine, parts);
   }, [liens, list, parts]);
 
@@ -160,7 +161,7 @@ function SelfBar({ parts, isLoad, onMember }: Pick<Props, 'parts' | 'isLoad' | '
             <Text style={txt.body} numberOfLines={1}>
               {j.prenom} {j.nom}
             </Text>
-            <Text style={[txt.sub, txt.num]}>{Math.round(j.points)} pts</Text>
+            <Text style={[txt.sub, txt.num]}>{ptsLabel(j.points, true)}</Text>
           </View>
           <Btn label="Inscrire" icon="person-add" size="sm" isLoad={isLoad} onPress={() => onMember(j)} />
         </View>

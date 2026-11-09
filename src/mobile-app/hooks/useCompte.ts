@@ -79,7 +79,7 @@ export function useQui(q: string) {
   const mine = useMemo(() => moi?.joueurs ?? [], [moi]);
   const hasMoi = mine.some(l => l.lien === 'moi' && isOpen(l));
   const rows = useMemo(
-    () => search([...list].sort(byName), q, j => `${j.nom} ${j.prenom} ${j.licence ?? ''}`),
+    () => search([...list].sort(byName), q, j => `${j.nom} ${j.prenom}`),
     [list, q],
   );
 

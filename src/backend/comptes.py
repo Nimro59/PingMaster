@@ -1,7 +1,9 @@
-"""Lecture des comptes : club, rattachements aux licenciés, profil « Moi »."""
-from typing import Dict, List, Optional
+"""Lecture des comptes : club, rattachements aux licenciés, profil « Moi », ce qu'un compte voit des fiches."""
+from typing import Dict, FrozenSet, List, NamedTuple, Optional
 
 from database import one, rows
+from fftt import est_mineur
+from securite import a_le_role
 
 _CHAMPS = "id, nom, numero_affiliation, ville, salle_nom, salle_adresse"
 
@@ -68,3 +70,34 @@ def joueurs_rattaches(cursor, utilisateur_id: int) -> set:
         (utilisateur_id,),
     )
     return {r[0] for r in cursor.fetchall()}
+
+
+class Regard(NamedTuple):
+    """Ce qu'un compte voit des fiches des joueurs (RGPD, mineurs) : la règle de toutes les routes.
+
+    - n° et type de licence : bureau et admin, soi et ses enfants rattachés ;
+    - assiduité d'un mineur ou d'une catégorie inconnue : encadrement, soi et ses enfants ;
+    - fiche d'un joueur inactif : bureau et admin, soi et ses enfants.
+    Un champ caché est retiré de la réponse (clé absente), jamais mis à vide.
+    """
+    bureau: bool
+    encadrant: bool
+    proches: FrozenSet[int]
+
+    def voit_fiche(self, j: dict) -> bool:
+        return bool(j["actif"]) or self.bureau or j["id"] in self.proches
+
+    def voit_assiduite(self, j: dict) -> bool:
+        return self.encadrant or j["id"] in self.proches or not est_mineur(j.get("categorie"))
+
+    def filtrer(self, j: dict) -> dict:
+        caches = set()
+        if not (self.bureau or j["id"] in self.proches):
+            caches |= {"licence", "type_licence"}
+        if not self.voit_assiduite(j):
+            caches.add("assiduite")
+        return {k: v for k, v in j.items() if k not in caches}
+
+
+def regard(cursor, u: dict) -> Regard:
+    return Regard(a_le_role(u, "bureau"), a_le_role(u, "entraineur"), frozenset(joueurs_rattaches(cursor, u["id"])))

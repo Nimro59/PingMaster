@@ -2,11 +2,11 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements), `src/backend/fftt.py` (barème des points) |
-| **Version** | 1.2.0 |
+| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (barème des points, catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import) |
+| **Version** | 1.3.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
-| **Dernière mise à jour** | 7 novembre 2026 |
+| **Dernière mise à jour** | 9 novembre 2026 (lot 2) |
 
 ## Sommaire
 
@@ -14,13 +14,14 @@
 2. [Service](#2-service)
 3. [Comptes et authentification](#3-comptes-et-authentification)
 4. [Club et administration](#4-club-et-administration)
-5. [Joueurs et classement interne](#5-joueurs-et-classement-interne)
-6. [Présences et assiduité](#6-présences-et-assiduité)
-7. [Vie du club : vestiaire et agenda](#7-vie-du-club--vestiaire-et-agenda)
-8. [Messagerie](#8-messagerie)
-9. [Tournois internes](#9-tournois-internes)
-10. [Scores en direct](#10-scores-en-direct)
-11. [Correspondance écrans de l'application ↔ routes](#11-correspondance-écrans-de-lapplication--routes)
+5. [Joueurs, classement et fiches](#5-joueurs-classement-et-fiches)
+6. [Licenciés : import et gestion (bureau)](#6-licenciés--import-et-gestion-bureau)
+7. [Présences et assiduité](#7-présences-et-assiduité)
+8. [Vie du club : vestiaire et agenda](#8-vie-du-club--vestiaire-et-agenda)
+9. [Messagerie](#9-messagerie)
+10. [Tournois internes](#10-tournois-internes)
+11. [Scores en direct](#11-scores-en-direct)
+12. [Correspondance écrans de l'application ↔ routes](#12-correspondance-écrans-de-lapplication--routes)
 
 ---
 
@@ -28,7 +29,7 @@
 
 ### Format
 
-Toutes les requêtes et réponses sont en JSON (`Content-Type: application/json`). Les booléens sont de vrais booléens JSON (`true` / `false`).
+Toutes les requêtes et réponses sont en JSON (`Content-Type: application/json`), sauf l'envoi du fichier d'import (`multipart/form-data`, §6). Les booléens sont de vrais booléens JSON (`true` / `false`).
 
 ### Authentification
 
@@ -47,19 +48,42 @@ Un compte a un rôle, dans cet ordre : `membre` < `entraineur` < `bureau` < `adm
 
 Chaque compte appartient à un club (`club_id`, toujours `1` aujourd'hui : l'application ne sert que le club J.S. Ouroux TT). Toutes les lectures sont **filtrées sur le club du compte** et toute ligne créée reçoit **son `club_id`**. Aucune route ne prend de `club_id` en paramètre.
 
+### Visibilité des données des joueurs
+
+Une seule règle, `comptes.Regard`, décide de ce qu'un compte voit des joueurs, sur **toutes** les routes qui en renvoient. Les **proches** d'un compte sont les joueurs qui lui sont rattachés avec le statut `valide` (lui-même, ses enfants).
+
+| Donnée | Autres membres | Soi et ses enfants rattachés | Entraîneur | Bureau, admin |
+| :--- | :---: | :---: | :---: | :---: |
+| Nom, prénom, sexe, catégorie, points, classement, progression, tournois | ✓ | ✓ | ✓ | ✓ |
+| Assiduité d'un adulte (catégorie `S` ou `V40` à `V90`) | ✓ | ✓ | ✓ | ✓ |
+| Assiduité d'un mineur (`P` à `J3`) ou d'un joueur de catégorie inconnue | ✗ | ✓ | ✓ | ✓ |
+| Numéro et type de licence (`licence`, `type_licence`) | ✗ | ✓ | ✗ | ✓ |
+| Fiche d'un joueur inactif | ✗ | ✓ | ✗ | ✓ |
+
+* **Un champ masqué est une clé absente** de l'objet JSON, jamais `null`. `null` garde son sens : valeur inconnue (ex. `"assiduite": null` = jamais pointé).
+* `GET /joueurs` et `GET /joueur/{nom}` : `licence` et `type_licence` absents pour les autres membres. Avant le lot 2, ces routes renvoyaient les numéros de licence à tous les comptes.
+* `GET /classement` : `assiduite` absente selon la règle (cette réponse ne contient ni licence ni type).
+* `GET /joueurs/{id}` : les trois règles ; un joueur inactif non visible répond `404`.
+* `GET /stats/assiduite` : un joueur dont l'assiduité ou la fiche est masquée est **retiré de la liste**.
+* `GET /joueur/{id}/historique` : un joueur inactif non visible répond `404`.
+* Les routes réservées au bureau (`/admin/licencies…`, `/admin/rattachements`) montrent tout.
+
 ### Erreurs
 
 Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que l'application affiche directement.
 
 | Code | Signification |
 | :--- | :--- |
-| `400` | Requête incohérente (score à égalité, licence déjà existante, code club invalide, mot de passe actuel incorrect…) |
+| `400` | Requête incohérente (score à égalité, licence déjà existante, code club invalide, mot de passe actuel incorrect, fichier d'import refusé…) |
 | `401` | Uniquement : jeton absent / invalide / expiré / périmé, compte inconnu ou désactivé derrière un jeton, ou échec de connexion (`POST /auth/connexion`) |
 | `403` | Rôle insuffisant ou action non autorisée (ex. pointer pour un licencié non rattaché, modifier le direct d'un autre membre), mot de passe temporaire à changer, compte désactivé à la connexion |
-| `404` | Ressource introuvable (joueur, tournoi, match, compte, rattachement) — y compris une ressource d'un autre club |
-| `409` | Conflit (e-mail déjà utilisé, inscriptions closes, licencié déjà rattaché, dernier administrateur, pointage déjà corrigé par l'encadrement…) |
-| `422` | Corps de requête invalide (champ manquant, mauvais type, longueur) — validation automatique Pydantic |
+| `404` | Ressource introuvable (joueur, tournoi, match, compte, rattachement) — y compris une ressource d'un autre club, ou la fiche d'un joueur inactif non visible |
+| `409` | Conflit (e-mail déjà utilisé, inscriptions closes, licencié déjà rattaché, dernier administrateur, pointage déjà corrigé par l'encadrement, aperçu d'import périmé, homonyme à confirmer, match d'un joueur sans points…) |
+| `411` | Import : taille de l'envoi inconnue (§6) |
+| `413` | Import : fichier trop volumineux (§6) |
+| `422` | Corps de requête invalide (champ manquant, mauvais type, longueur, ancienne valeur de `type_licence`) — validation automatique Pydantic |
 | `429` | Trop de tentatives de connexion ou de code club (voir §3) |
+| `500` | Erreur inattendue. Import : « Import interrompu : rien n'a été modifié. » |
 
 ### Dates
 
@@ -74,7 +98,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.2.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.3.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 
@@ -137,7 +161,7 @@ Après **10 échecs en 15 minutes** sur l'un des deux (mauvaise connexion ; mauv
 
 **`DELETE /moi/joueurs/{lien_id}`** — retire un rattachement du compte (`404` s'il n'appartient pas au compte).
 
-**`DELETE /moi`** (suppression du compte, RGPD) — mauvais mot de passe : `400` ; dernier administrateur actif : `409` « Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte. ». Effets : rattachements du compte supprimés, annonces et messages du compte anonymisés (`auteur` = « Ancien membre », `auteur_id` = `null`), compte supprimé. Les fiches licenciés (`joueurs`) sont conservées. L'e-mail peut ensuite servir à une nouvelle inscription.
+**`DELETE /moi`** (suppression du compte, RGPD) — mauvais mot de passe : `400` ; dernier administrateur actif : `409` « Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte. ». Effets : rattachements du compte supprimés, annonces et messages du compte anonymisés (`auteur` = « Ancien membre », `auteur_id` = `null`), auteur de ses imports de licenciés mis à `null` (`imports.utilisateur_id`), compte supprimé. Les fiches licenciés (`joueurs`) sont conservées. L'e-mail peut ensuite servir à une nouvelle inscription.
 
 ---
 
@@ -169,17 +193,83 @@ Rattachement = { id, utilisateur_id, utilisateur: "Prénom Nom", email, joueur_i
 
 ---
 
-## 5. Joueurs et classement interne
+## 5. Joueurs, classement et fiches
 
 | Méthode | Route | Rôle | Description | Corps / paramètres |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/joueurs` | membre | Licenciés **actifs** du club, triés par points décroissants. Champs : `id`, `licence`, `nom`, `prenom`, `points`, `club`, `sexe`, `categorie`, `type_licence`, `actif`. | — |
-| `GET` | `/joueur/{nom}` | membre | Recherche d'un licencié actif du club par nom (insensible à la casse, correspondance partielle). Mêmes champs. | `nom` dans l'URL |
-| `POST` | `/joueur/ajouter` | bureau | Ajoute un licencié au club. Licence facultative mais unique. `club` vaut par défaut le nom du club (table `club`). | `{"licence": "7114492", "nom": "MORIN", "prenom": "Gabriel", "points": 620, "sexe"?: "M", "categorie"?: "S", "type_licence"?: "traditionnelle"}` (`type_licence` : `traditionnelle`, `promotionnelle` ou `loisir`) |
-| `POST` | `/match` | entraineur | Enregistre un match libre (amical) entre deux licenciés actifs du club et met à jour leur **classement interne** selon le barème FFTT. | `{"nom_gagnant": "MORIN", "prenom_gagnant": "Gabriel", "nom_perdant": "MARTIN", "prenom_perdant": "Hugo"}` |
-| `GET` | `/joueur/{id}/historique` | membre | Statistiques d'un licencié du club à partir de ses matchs libres : bilan, taux de victoire, meilleure performance, plus grosse contre-performance et courbe de progression. | `id` dans l'URL |
+| `GET` | `/joueurs` | membre | Joueurs **actifs** du club, par points décroissants (**sans points en dernier**), puis par nom : `Joueur[]`. | — |
+| `GET` | `/joueur/{nom}` | membre | Premier joueur actif du club dont le nom contient `nom` (sans tenir compte de la casse) : `Joueur`. Aucun : `404`. | `nom` dans l'URL |
+| `GET` | `/classement` | membre | Classement du club en une seule requête : joueurs actifs avec classement, progression de la phase en cours et assiduité. Même ordre que `GET /joueurs` (puis prénom). | — |
+| `GET` | `/joueurs/{id}` | membre | Fiche d'un joueur : `Fiche`. `404` « Joueur introuvable » : autre club, ou joueur inactif non visible (§1). | `id` dans l'URL |
+| `POST` | `/joueur/ajouter` | bureau | Ajoute un joueur au club. Licence facultative mais unique (`400` « Cette licence existe déjà. ») ; vide = `null`. `points` : 500 par défaut. `club` vaut par défaut le nom du club (table `club`). `sexe` et `categorie` sont enregistrés tels quels, sans contrôle (contrairement à `POST /admin/licencies`, §6). | `{"licence": "1234567", "nom": "DUPONT", "prenom": "Léa", "points": 620, "sexe"?: "F", "categorie"?: "B2", "type_licence"?: "competition"}` (`type_licence` : `competition`, `loisir` ou `non_licencie` ; une ancienne valeur comme `traditionnelle` donne `422`) |
+| `POST` | `/match` | entraineur | Enregistre un match libre (amical) entre deux joueurs actifs du club et modifie leurs points selon le barème FFTT. Joueur sans points : `409` « Joueur sans points (non classé) : match non enregistré. », rien n'est modifié. N'écrit pas dans l'historique des points. | `{"nom_gagnant": "DUPONT", "prenom_gagnant": "Léa", "nom_perdant": "MARTIN", "prenom_perdant": "Hugo"}` |
+| `GET` | `/joueur/{id}/historique` | membre | Statistiques d'un joueur du club à partir de ses matchs libres : bilan, taux de victoire, meilleure performance, plus grosse contre-performance et courbe. Joueur inactif non visible : `404` « Joueur inconnu ». | `id` dans l'URL |
 
-> **Classement interne ≠ points officiels.** Les points modifiés par `POST /match` sont ceux de la base PingMaster. Ils servent à animer la vie du club (matchs amicaux, défis) et n'ont aucune valeur officielle : seuls les résultats de compétitions homologuées font évoluer les points FFTT d'un licencié.
+### Types renvoyés
+
+```text
+Joueur     = { id, licence?: str|null, nom, prenom, points: float|null, club, sexe: "M"|"F"|null,
+               categorie: str|null, type_licence?: "competition"|"loisir"|"non_licencie"|null, actif: bool }
+Phase      = { saison: int, numero: 1|2, debut: "AAAA-MM-JJ", fin: "AAAA-MM-JJ" }
+Assiduite  = { total: int, present: int, pourcentage: int }
+Classe     = { id, nom, prenom, points: float|null, categorie: str|null, sexe: "M"|"F"|null, classe: bool,
+               clt: int|null, progression: float|null, depuis: "AAAA-MM-JJ"|null, assiduite?: Assiduite|null }
+Classement = { phase: Phase, maj: "AAAA-MM-JJ"|null, joueurs: Classe[] }
+Fiche      = Joueur + { classe, clt, progression, depuis, rang: int|null, phase: Phase,
+               phases: [{ saison, numero, points, delta: float|null }], historique: [{ date, points }],
+               assiduite?: Assiduite|null, tournois: [{ id, nom, date, status }], equipes: [] }
+```
+
+`?` : clé absente quand le compte ne voit pas la donnée (§1).
+
+* **`points`** : `null` = non classé (import sans colonne de points, non-licencié) ; l'application affiche « NC ». Arrondis à 2 décimales.
+* **`classe`** : `true` si le joueur est actif, a des points, et n'a ni licence `loisir` ni le type `non_licencie` (type inconnu accepté). Sinon `clt`, `progression`, `depuis` et `rang` valent `null`. Les joueurs non classés restent dans la liste (tri par assiduité).
+* **`clt`** : classement affiché, centaines de points, 5 au minimum (`max(5, points // 100)`).
+* **Phases** : phase 1 du 1er juillet au 31 décembre, phase 2 du 1er janvier au 30 juin (`fftt.DEBUT_PHASES`). `saison` = année de début (2026 pour 2026-2027). La date du jour est prise en UTC.
+* **`progression`** = points actuels − points de référence. Référence : dernière valeur de l'historique **avant** le début de la phase ; à défaut, première valeur **dans** la phase (premier import en cours de phase). `depuis` = date de cette référence : quand elle tombe dans la phase, l'application affiche « depuis le JJ/MM ». Sans historique : `null`.
+* **`maj`** : date du dernier import appliqué (`null` avant le premier).
+* **`rang`** (fiche) : 1 + nombre de joueurs classés actifs ayant strictement plus de points (ex æquo au même rang).
+* **`phases`** (fiche) : dernière valeur connue de chaque phase, les 8 plus récentes, avec l'écart à la phase précédente (`delta`, `null` pour la toute première).
+* **`historique`** (fiche) : toutes les valeurs de `points_historique`, par date.
+* **`tournois`** (fiche) : tournois du club où le joueur est inscrit, du plus récent au plus ancien. `equipes` reste vide jusqu'au lot 5.
+* **`assiduite`** : `null` = jamais pointé ; clé absente = masquée (§1).
+
+Exemple de réponse de `GET /classement`, vue par un membre sans lien avec ces joueurs (l'assiduité de Léa, catégorie `B2`, est masquée) :
+
+```json
+{
+  "phase": { "saison": 2026, "numero": 1, "debut": "2026-07-01", "fin": "2026-12-31" },
+  "maj": "2026-11-09",
+  "joueurs": [
+    { "id": 4, "nom": "MARTIN", "prenom": "Hugo", "points": 718.0, "categorie": "V40", "sexe": "M",
+      "classe": true, "clt": 7, "progression": 18.0, "depuis": "2026-06-15",
+      "assiduite": { "total": 12, "present": 10, "pourcentage": 83 } },
+    { "id": 7, "nom": "DUPONT", "prenom": "Léa", "points": 612.0, "categorie": "B2", "sexe": "F",
+      "classe": true, "clt": 6, "progression": 0.0, "depuis": "2026-11-09" },
+    { "id": 12, "nom": "PETIT", "prenom": "Zoé", "points": null, "categorie": "S", "sexe": "F",
+      "classe": false, "clt": null, "progression": null, "depuis": null, "assiduite": null }
+  ]
+}
+```
+
+Exemple de réponse de `GET /joueurs/4`, vue par le même membre (ni `licence` ni `type_licence`) :
+
+```json
+{
+  "id": 4, "nom": "MARTIN", "prenom": "Hugo", "points": 718.0, "club": "J.S. Ouroux TT", "sexe": "M",
+  "categorie": "V40", "actif": true,
+  "classe": true, "clt": 7, "progression": 18.0, "depuis": "2026-06-15", "rang": 1,
+  "phase": { "saison": 2026, "numero": 1, "debut": "2026-07-01", "fin": "2026-12-31" },
+  "phases": [ { "saison": 2025, "numero": 2, "points": 700.0, "delta": null },
+              { "saison": 2026, "numero": 1, "points": 718.0, "delta": 18.0 } ],
+  "historique": [ { "date": "2026-06-15", "points": 700.0 }, { "date": "2026-11-09", "points": 718.0 } ],
+  "assiduite": { "total": 12, "present": 10, "pourcentage": 83 },
+  "tournois": [ { "id": 2, "nom": "Tournoi d'automne", "date": "2026-10-18 14:00:00", "status": "termine" } ],
+  "equipes": []
+}
+```
+
+> **Points de la fiche et matchs libres.** Les points d'un joueur sont ceux du dernier import (le tableur du club). `POST /match` les modifie selon le barème, sans aucune valeur officielle : seuls les résultats de compétitions homologuées font évoluer les points FFTT, et le prochain import qui donne des points remplace ceux des matchs libres. Le bouton « Saisir un match » est retiré de l'application au lot 2 ; la route reste jusqu'au calculateur de points (lot 7).
 
 **Barème appliqué** (grille FFTT, coefficient 1). Une victoire est « normale » si le vainqueur avait autant ou plus de points que le perdant, « anormale » (performance) dans le cas contraire.
 
@@ -201,7 +291,7 @@ Exemple de réponse de `POST /match` (620 pts bat 696 pts : écart de 76, victoi
 {
   "message": "Match enregistré avec succès !",
   "details": {
-    "gagnant": "Gabriel MORIN (620.0 -> 628.0)",
+    "gagnant": "Léa DUPONT (620.0 -> 628.0)",
     "perdant": "Hugo MARTIN (696.0 -> 689.0)",
     "points_echanges": 8.0,
     "points_perdus": 7.0
@@ -220,12 +310,128 @@ Exemple de réponse de `GET /joueur/1/historique` :
 
 ---
 
-## 6. Présences et assiduité
+## 6. Licenciés : import et gestion (bureau)
+
+Routes de `routers/licencies.py` ; lecture des fichiers et calcul de l'aperçu dans `import_licencies.py` (sans base de données). Toutes exigent le rôle `bureau` (ou `admin`).
+
+| Méthode | Route | Corps / paramètres | Réponse |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/admin/licencies/import` | `multipart/form-data`, champ `fichier` ; paramètres d'URL `simulation` (`true` par défaut), `empreinte`, `refuser` (répétable : `refuser=12&refuser=15`) | `Apercu` |
+| `GET` | `/admin/licencies` | — | `{ dernier_import: Import\|null, sans_categorie: int, licencies: Licencie[] }` |
+| `POST` | `/admin/licencies` | `{"nom": "DUPONT", "prenom": "Léa", "sexe"?: "F", "categorie"?: "B2", "forcer"?: false}` | `Licencie` |
+| `PATCH` | `/admin/licencies/{id}` | `{"nom"?, "prenom"?, "sexe"?, "categorie"?, "actif"?: bool}` | `Licencie` |
+
+```text
+Licencie = { id, licence: str|null, nom, prenom, points: float|null, sexe: "M"|"F"|null, categorie: str|null,
+             type_licence: "competition"|"loisir"|"non_licencie"|null, actif: bool, maj_le: "AAAA-MM-JJ"|null }
+Import   = { id, date, lignes, nouveaux, modifies, rapproches, reactives, desactives, erreurs, par: "Prénom Nom"|null }
+Apercu   = { simulation: bool, date: "AAAA-MM-JJ", empreinte: str, fichier: Fichier, resume: Resume,
+             nouveaux: Nouveau[], modifies: Maj[], rapproches: Maj[], absents: Absent[],
+             erreurs: Motif[], avertissements: Motif[], import_id?: int }
+Fichier  = { format: "xlsx"|"csv", encodage: str|null, separateur: ";"|","|null, ligne_entete: int, lignes: int,
+             colonnes: { <champ>: "intitulé lu" }, ignorees: ["intitulé"] }
+Resume   = { nouveaux, modifies, rapproches, reactives, absents, inchanges, erreurs, historique }
+Nouveau  = { ligne, licence, nom, prenom, sexe, categorie, type_licence, points }
+Maj      = { id, ligne, nom, prenom, changements: { <champ>: [avant, après] } }
+Absent   = { id, nom, prenom, licence }
+Motif    = { ligne: int|null, motif: str }
+```
+
+* `ligne` : numéro de la ligne dans le fichier (celui d'Excel) ; `null` pour un avertissement qui concerne tout le fichier.
+* `fichier.colonnes` : rôle reconnu → intitulé lu (ou « Colonne F » sans intitulé). Rôles : `licence`, `nom`, `prenom`, `sexe`, `categorie`, `points`, `classement`, `type_licence`, `naissance`. `fichier.ignorees` : colonnes remplies **non importées**. `fichier.lignes` : lignes de données lues.
+* `changements` : champs parmi `licence`, `nom`, `prenom`, `sexe`, `categorie`, `type_licence`, `points`, `actif`.
+* `resume.reactives` : modifiés ou rapprochés qui étaient inactifs. `resume.absents` : joueurs qui passeront inactifs. `resume.historique` : lignes d'historique de points à écrire.
+* `Import.par` : `null` si le compte auteur a été supprimé.
+
+### Import en deux temps
+
+Le serveur ne garde aucun état entre les deux appels, et le fichier n'est jamais écrit sur disque ni conservé.
+
+1. **Aperçu** : `POST /admin/licencies/import?simulation=true` avec le fichier. Rien n'est écrit. La réponse contient `empreinte`.
+2. **Application** : le même fichier est renvoyé avec `simulation=false&empreinte=<empreinte de l'aperçu>`, et `refuser=<id>` pour chaque rapprochement refusé. L'API recalcule l'empreinte : si le fichier ou les joueurs du club ont changé depuis l'aperçu, `409` « Les licenciés ont changé depuis l'aperçu : relance l'aperçu. » et rien n'est écrit. Sinon tout est écrit en **une seule transaction** (envois groupés), une ligne est ajoutée au journal `imports`, et la réponse est l'aperçu appliqué, avec `import_id`.
+
+L'empreinte (32 caractères hexadécimaux) condense le fichier, l'état des joueurs du club et la liste des joueurs qui ont déjà un historique. Ni la date ni les refus n'y entrent. Sous PostgreSQL, l'application verrouille le club (`SELECT … FOR UPDATE`) : un import ou une modification simultanés attendent, puis trouvent une empreinte périmée.
+
+### Lecture du fichier
+
+| Règle | Détail |
+| :--- | :--- |
+| Formats | `.xlsx` (première feuille) et CSV, reconnus par le **contenu**, pas par l'extension. Ancien `.xls` ou classeur protégé : `400` « … enregistre-le en .xlsx (sans mot de passe) ou en CSV. » |
+| CSV | UTF-8 avec ou sans BOM, sinon Windows-1252 (Excel français). Séparateur `;` ou `,` : celui qui reconnaît le plus d'intitulés (`;` à égalité). |
+| Ligne d'en-tête | Cherchée dans les 15 premières lignes : celle qui reconnaît le plus d'intitulés (2 au moins). Les lignes de titre au-dessus sont ignorées. |
+| Colonnes | Intitulés comparés sans accents, casse, espaces ni ponctuation : licence (`N° licence`, `Licence`, `Numéro`…), nom, prénom, sexe (`Sexe`, `Civilité`…), catégorie, points (`Points`, `Pts`, `Points mensuels`, `Points licence`…), classement (`Clt`), type de licence (`Type`…), date de naissance. **Licence, nom et prénom sont obligatoires** (`400` sinon). Une colonne « licence » remplie de `Compétition` / `Loisir` est lue comme le type. Repli : une colonne sans intitulé reconnu, dont 90 % des cases ont 5 à 9 chiffres presque tous différents, est prise pour la licence (avertissement). |
+| Licence | Texte de 4 à 9 chiffres ; `0712345` et `712345` désignent le même joueur. |
+| Points | `1 234,5` accepté ; vide, `NC` ou `-` = pas de valeur ; hors 100 à 4 000 : avertissement, champ ignoré. Sans points mais avec un classement (5 à 40) : points estimés à `classement × 100`, avec avertissement, jamais dans l'historique ; des points connus de même classement sont gardés. |
+| Catégorie | Code (`B2`, `S`, `V45`…) ou libellé (`Benjamin 2`, `Vétéran 45`…), enregistrée en code court. À défaut, déduite de l'année de naissance (âge atteint dans l'année où commence la saison) ; la date de naissance n'est **jamais enregistrée**. |
+| Sexe, type | Sexe `M` / `F` (depuis `H`, `Homme`, `M.`, `F`, `Femme`, `Mme`, `Mlle`…). Type : `Compétition` (ou `Traditionnelle`) → `competition`, `Loisir` (ou `Promotionnelle`) → `loisir`. |
+| Valeur invalide d'un champ secondaire | Avertissement avec le numéro de ligne : **seul ce champ est ignoré**, la ligne reste importée. |
+| Ligne en erreur | Licence manquante ou invalide, licence déjà présente plus haut (« Licence déjà présente ligne N. »), nom ou prénom manquant ou de plus de 100 caractères, homonymes (voir plus bas). La ligne est ignorée. |
+| Avertissements généraux | Licence reconnue d'après le contenu ; pas de colonne de points (les nouveaux joueurs restent sans points) ; points estimés ; pas de colonne de catégorie (assiduité masquée aux autres membres) ; plus de 30 % de licenciés actifs passeraient inactifs. Aucun ne bloque l'import. |
+| Limites | 1 000 000 octets, 2 000 lignes de données, 60 colonnes. Classeur : 200 éléments et 20 Mo décompressés au plus, comptés pendant la lecture (anti « bombe zip ») ; compressions d'Excel seulement ; 100 000 lignes de feuille parcourues au plus, vides comprises ; XML lu avec `defusedxml`. |
+| Messages | Aucun message ni journal du serveur ne reprend une valeur du fichier : numéro de ligne et motif seulement. |
+
+### Rattachement de chaque ligne à un joueur
+
+1. **Par numéro de licence** (seulement un vrai numéro FFTT, 4 à 9 chiffres) : le joueur est mis à jour (`modifies`) et réactivé s'il était inactif ; sans aucun changement, il compte dans `inchanges`.
+2. Sinon, **par nom et prénom** (sans accents, casse ni ponctuation) avec un joueur **sans numéro FFTT** : non-licencié, essai, ancienne fiche dont la licence n'est pas un numéro FFTT. Il garde son identifiant, ses présences et ses rattachements, et reçoit la licence (`rapproches`). Refusable avec `refuser=<id>` : la ligne devient alors un nouveau joueur.
+3. Sinon, **nouveau joueur** (`nouveaux`), avec les points du fichier ou sans points.
+4. **Homonymes** (plusieurs fiches sans numéro FFTT portent ce nom, ou une seule mais plusieurs lignes du fichier, hors licences déjà connues, portent ce nom) : ligne en erreur, rien n'est rapproché. Sans aucune fiche à ce nom, des lignes homonymes deviennent simplement des nouveaux joueurs.
+5. **Absents** : un joueur actif qui a une licence, hors `non_licencie`, dont la licence ne figure **nulle part** dans le fichier (lignes en erreur comprises) passe inactif, jamais supprimé. Les fiches rapprochées ou visées par une ligne d'homonymes ne le sont jamais. Les joueurs sans licence ne sont jamais touchés.
+6. **Une case vide ou invalide n'efface jamais** une valeur existante : réimporter le même fichier donne 0 modification et aucune ligne d'historique. Le nom et le prénom viennent toujours du fichier. Un `non_licencie` rapproché prend le type du fichier, sinon `null`.
+7. **Historique des points** : une ligne par joueur et par jour, quand les points viennent d'une vraie colonne de points et que le joueur est nouveau, que ses points changent ou qu'il n'a pas encore d'historique.
+
+### Erreurs propres à l'import
+
+| Code | Cas |
+| :--- | :--- |
+| `400` | Fichier refusé en entier (vide, format, encodage, en-tête ou colonnes obligatoires introuvables, trop de lignes ou de colonnes, classeur trop gros une fois décompressé…) ; `empreinte` manquante avec `simulation=false`. |
+| `409` | Empreinte périmée (« relance l'aperçu ») ; numéro de licence déjà utilisé au moment d'écrire (« Import annulé : … Relance l'aperçu. »). Rien n'est écrit. |
+| `411` | En-tête `Content-Length` absent, ou `Transfer-Encoding` présent : taille de l'envoi inconnue. |
+| `413` | « Fichier trop volumineux (1 Mo au maximum). » : envoi de plus de 1 Mio (1 048 576 octets), annoncé ou réellement reçu, ou fichier de plus de 1 000 000 octets. |
+| `422` | Champ `fichier` absent. |
+| `500` | « Import interrompu : rien n'a été modifié. » |
+
+`411` et le `413` d'un envoi de plus de 1 Mio viennent d'un middleware (`LimiteEnvoi`) qui répond **avant** de lire le corps, donc avant la vérification du jeton : au-delà de 1 Mio, le serveur écrirait le fichier reçu dans un fichier temporaire sur disque. Un fichier de 1 000 001 octets à 1 Mio est refusé (`413`) après la vérification du jeton, à la lecture.
+
+Exemple de réponse d'un aperçu (fichier inventé de trois lignes de données, sans colonne de catégorie) :
+
+```json
+{
+  "simulation": true,
+  "date": "2026-11-09",
+  "empreinte": "3f9c0a7e5b2d4c18a6e1f0b9d8c7a6e5",
+  "fichier": { "format": "csv", "encodage": "utf-8", "separateur": ";", "ligne_entete": 1, "lignes": 3,
+               "colonnes": { "licence": "N° licence", "nom": "Nom", "prenom": "Prénom", "points": "Points" },
+               "ignorees": ["Téléphone"] },
+  "resume": { "nouveaux": 1, "modifies": 1, "rapproches": 0, "reactives": 0, "absents": 1, "inchanges": 0,
+              "erreurs": 1, "historique": 2 },
+  "nouveaux": [ { "ligne": 2, "licence": "1234567", "nom": "DUPONT", "prenom": "Léa", "sexe": null,
+                  "categorie": null, "type_licence": null, "points": 612.0 } ],
+  "modifies": [ { "id": 4, "ligne": 3, "nom": "MARTIN", "prenom": "Hugo", "changements": { "points": [700.0, 718.0] } } ],
+  "rapproches": [],
+  "absents": [ { "id": 9, "nom": "PETIT", "prenom": "Zoé", "licence": "7654321" } ],
+  "erreurs": [ { "ligne": 4, "motif": "Numéro de licence manquant." } ],
+  "avertissements": [
+    { "ligne": null, "motif": "1 licencié passerait inactif (50 %) : vérifie que le fichier est complet et de la saison en cours." },
+    { "ligne": null, "motif": "Pas de colonne de catégorie : l'assiduité de ces joueurs reste masquée aux autres membres." }
+  ]
+}
+```
+
+### Liste, ajout et modification à la main
+
+* **`GET /admin/licencies`** : tous les joueurs du club, **inactifs compris**, triés par nom puis prénom ; `dernier_import` (`null` avant le premier) ; `sans_categorie` = nombre de joueurs actifs sans catégorie (leur assiduité reste masquée aux autres membres).
+* **`POST /admin/licencies`** : ajout d'une personne sans licence (parent, essai) : `type_licence = non_licencie`, ni licence ni points. `nom` et `prenom` : 1 à 100 caractères, espaces en trop retirés. `sexe` (`F`, `M`, `Femme`…) et `categorie` (code ou libellé) sont contrôlés et normalisés, sinon `400` « Sexe non reconnu (F ou M). » ou « Catégorie inconnue (ex. B2, S, V45). ». Si un joueur du club porte déjà ce nom (sans tenir compte des accents ni de la casse) : `409` « Un joueur porte déjà ce nom : confirme pour créer un homonyme. » ; renvoyer avec `"forcer": true` pour le créer.
+* **`PATCH /admin/licencies/{id}`** : seuls les champs envoyés changent. `sexe` et `categorie` sont contrôlés comme ci-dessus (`null` ou `""` les efface). `actif` désactive ou réactive le joueur. `nom` et `prenom` ne se modifient que pour un joueur sans numéro FFTT, sinon `409` « Fiche tenue par l'import : corrige le fichier puis réimporte. ». La licence et le type ne changent que par l'import. `maj_le` n'est mis à jour que si quelque chose change. Joueur d'un autre club : `404`.
+
+---
+
+## 7. Présences et assiduité
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/presences` | membre (voir règle) | Pointe un licencié pour une séance. Un seul pointage par licencié et par jour : un nouvel envoi met à jour le statut existant. | `{"joueur_id": 1, "date": "2026-10-28", "statut": "present"}` (`statut` : `present` par défaut, ou `absent` ; autre valeur ou date invalide : `422`) |
-| `GET` | `/stats/assiduite` | membre | Taux de présence par licencié du club (séances pointées, présences, pourcentage). | — |
+| `GET` | `/stats/assiduite` | membre | Taux de présence des joueurs du club pointés au moins une fois (séances pointées, présences, pourcentage), du plus présent au moins présent. Toutes les séances comptent, sans filtre de saison. Les joueurs que le compte ne voit pas sont retirés de la liste : mineur ou catégorie inconnue (sauf encadrement et proches), joueur inactif (sauf bureau et proches), voir §1. | — |
 
 **Règle de pointage** :
 
@@ -239,12 +445,12 @@ Licencié inconnu du club : `404`.
 Exemple de réponse de `GET /stats/assiduite` :
 
 ```json
-[ { "joueur_id": 1, "nom": "Gabriel MORIN", "total": 12, "present": 10, "pourcentage": 83 } ]
+[ { "joueur_id": 1, "nom": "Hugo MARTIN", "total": 12, "present": 10, "pourcentage": 83 } ]
 ```
 
 ---
 
-## 7. Vie du club : vestiaire et agenda
+## 8. Vie du club : vestiaire et agenda
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
@@ -257,7 +463,7 @@ Types d'événements utilisés par l'application : `entrainement`, `match`, `reu
 
 ---
 
-## 8. Messagerie
+## 9. Messagerie
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
@@ -268,7 +474,7 @@ Types d'événements utilisés par l'application : `entrainement`, `match`, `reu
 
 ---
 
-## 9. Tournois internes
+## 10. Tournois internes
 
 Cycle de vie d'un tournoi : `inscription` → `poules` → `tableau` → `termine`. Le détail des algorithmes est décrit dans [algorithme_tournoi.md](algorithme_tournoi.md). Un tournoi inexistant ou d'un autre club répond `404` sur toutes les routes.
 
@@ -285,7 +491,7 @@ Cycle de vie d'un tournoi : `inscription` → `poules` → `tableau` → `termin
 
 **Règle d'inscription** : un `membre` n'inscrit que des licenciés rattachés à son compte avec le statut `valide` (lui-même, ses enfants) et jamais d'invité ; sinon `403` « Tu ne peux inscrire que toi ou tes enfants rattachés. ». À partir d'`entraineur`, toute inscription est possible.
 
-**Points de départ** (placement en poule et têtes de série) : pour un licencié, ce sont les points de sa fiche (`joueurs.points`, arrondis à l'entier), quel que soit le demandeur ; le champ `points` envoyé n'est utilisé que pour un invité (500 par défaut).
+**Points de départ** (placement en poule et têtes de série) : pour un licencié, ce sont les points de sa fiche (`joueurs.points`, arrondis à l'entier ; `0` pour un joueur sans points), quel que soit le demandeur ; le champ `points` envoyé n'est utilisé que pour un invité (500 par défaut).
 
 Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules) :
 
@@ -316,12 +522,12 @@ Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules)
 
 ---
 
-## 10. Scores en direct
+## 11. Scores en direct
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/lives` | membre | Matchs du club diffusés en direct (`club`) et bloc international (`wtt`). | — |
-| `POST` | `/lives/update` | membre (voir règle) | Crée ou met à jour un match en direct (points, sets, service). | `{"match_id": "abc", "joueur1": "Gabriel", "joueur2": "Hugo", "score1": 7, "score2": 5, "set1": 1, "set2": 0, "service": 1}` (`match_id` 1 à 64 caractères, `joueur1` / `joueur2` 80 au plus, `service` 1 ou 2) |
+| `POST` | `/lives/update` | membre (voir règle) | Crée ou met à jour un match en direct (points, sets, service). | `{"match_id": "abc", "joueur1": "Léa", "joueur2": "Hugo", "score1": 7, "score2": 5, "set1": 1, "set2": 0, "service": 1}` (`match_id` 1 à 64 caractères, `joueur1` / `joueur2` 80 au plus, `service` 1 ou 2) |
 | `DELETE` | `/lives/{match_id}` | membre (voir règle) | Arrête la diffusion d'un match. | — |
 
 * **Règle** : le compte qui a démarré un direct le met à jour et l'arrête ; un autre `membre` reçoit `403` « Ce direct est tenu par un autre membre. ». À partir d'`entraineur`, on peut modifier ou arrêter n'importe quel direct (le direct reste à son compte d'origine). Les réponses de `GET /lives` ne contiennent pas ce compte.
@@ -332,22 +538,22 @@ Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules)
 
 ---
 
-## 11. Correspondance écrans de l'application ↔ routes
+## 12. Correspondance écrans de l'application ↔ routes
 
 | Écran / composant mobile | Hook | Routes appelées |
 | :--- | :--- | :--- |
 | Bienvenue (connexion, inscription) et session | `useSession` | `POST /auth/connexion`, `POST /auth/inscription`, `GET /moi` |
 | « Qui es-tu ? » et Réglages → Mon compte | `useCompte` | `GET /joueurs`, `POST /moi/joueurs`, `DELETE /moi/joueurs/{id}`, `PATCH /moi`, `DELETE /moi` |
 | Changement de mot de passe | `useMdp` | `POST /moi/mdp` |
-| Réglages → Administration | `useAdmin` | `GET/PATCH /admin/utilisateurs…`, `POST …/mdp-temporaire`, `GET /admin/rattachements`, `POST …/valider`, `GET/PUT /admin/club`, `POST /admin/club/code` |
+| Réglages → Administration (Liens, Membres, Club) | `useAdmin` | `GET/PATCH /admin/utilisateurs…`, `POST …/mdp-temporaire`, `GET /admin/rattachements`, `POST …/valider`, `GET/PUT /admin/club`, `POST /admin/club/code` |
+| Réglages → Administration → Licenciés (liste, import, ajout, modification) | `useLicencies`, `useImport` | `GET /admin/licencies`, `POST /admin/licencies/import`, `POST /admin/licencies`, `PATCH /admin/licencies/{id}` |
 | Accueil (actualités, agenda) | `useFeed` | `GET/POST /vestiaire`, `GET/POST /evenements` |
-| Accueil (pointage « Je suis là ») et appel manuel | `useCheckIn`, `useAppel` | `POST /presences` |
-| Stats (classement, assiduité) | `usePlayers`, `useStats` | `GET /joueurs`, `GET /stats/assiduite` |
-| Profil joueur | `useHisto` | `GET /joueur/{id}/historique` |
-| Saisir un match | `useMatchForm` | `GET /joueurs`, `POST /match` |
-| Tournoi | `useTournoi` | toutes les routes `/tournois…` |
+| Accueil (pointage « Je suis là ») et appel manuel | `useCheckIn`, `useAppel` | `GET /joueurs`, `POST /presences` |
+| Stats (classement du club) | `useStats` | `GET /classement` |
+| Fiche joueur | `useFiche` | `GET /joueurs/{id}` |
+| Tournoi | `useTournoi`, `usePlayers` | toutes les routes `/tournois…`, `GET /joueurs` (ajout d'un inscrit) |
 | Discussion | `useChat` | `GET /chat`, `POST /chat` |
 | Live & arbitrage | `useLive` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` |
 | Indicateur serveur | `useServer` | `GET /` |
 
-Toutes ces routes, sauf `GET /` et `/auth/*`, sont appelées avec l'en-tête `Authorization` ajouté par `useApi.ts`.
+Toutes ces routes, sauf `GET /` et `/auth/*`, sont appelées avec l'en-tête `Authorization` ajouté par `useApi.ts` ; l'envoi du fichier d'import passe par `api.send` (`FormData`, sans `Content-Type` imposé : la plateforme ajoute la limite multipart). Depuis le lot 2, l'application n'appelle plus `POST /match` (bouton « Saisir un match » retiré) ni `GET /joueur/{id}/historique` (ancien écran Profil joueur remplacé par la fiche) : ces routes restent jusqu'au lot 7. Elle n'appelle plus non plus `GET /stats/assiduite` (le classement passe par `GET /classement`), qui reste disponible ; `GET /joueur/{nom}` n'est appelée par aucun écran.

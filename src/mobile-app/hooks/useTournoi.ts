@@ -157,7 +157,7 @@ export function useTournoi(init: Tournoi) {
   const addGuest = async (nom: string, pts: string) =>
     !!nom && register({ nom_invite: nom, points: parseInt(pts) });
 
-  const addMember = (j: Joueur) => register({ joueur_id: j.id, points: Math.round(j.points) });
+  const addMember = (j: Joueur) => register({ joueur_id: j.id, points: Math.round(j.points ?? 0) });
 
   const launch = () =>
     confirm('Lancement','Verrouiller les inscriptions et générer les poules ?', 'Générer', () =>

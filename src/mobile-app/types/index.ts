@@ -3,24 +3,223 @@ import type { ComponentProps } from 'react';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
+export type TypeLicence = 'competition' | 'loisir' | 'non_licencie';
+
+// A field hidden by the server (licence for other members, attendance of a minor) is an absent key, never null.
 export type Joueur = {
   id: number;
   nom: string;
   prenom: string;
-  points: number;
+  points: number | null;
   club?: string | null;
   licence?: string | null;
   sexe?: string | null;
   categorie?: string | null;
-  type_licence?: 'traditionnelle' | 'promotionnelle' | 'loisir' | null;
+  type_licence?: TypeLicence | null;
   actif?: boolean;
 };
 
-export type Assiduite = {
-  nom: string;
+export type Assid = {
   total: number;
   present: number;
   pourcentage: number;
+};
+
+export type Licencie = {
+  id: number;
+  licence: string | null;
+  nom: string;
+  prenom: string;
+  points: number | null;
+  sexe: string | null;
+  categorie: string | null;
+  type_licence: TypeLicence | null;
+  actif: boolean;
+  maj_le: string | null;
+};
+
+export type DernierImport = {
+  id: number;
+  date: string;
+  lignes: number;
+  nouveaux: number;
+  modifies: number;
+  rapproches: number;
+  reactives: number;
+  desactives: number;
+  erreurs: number;
+  par: string | null;
+};
+
+export type Licencies = {
+  licencies: Licencie[];
+  dernier_import: DernierImport | null;
+  sans_categorie: number;
+};
+
+export type NonLicencie = {
+  nom: string;
+  prenom: string;
+  sexe?: string | null;
+  categorie?: string | null;
+  forcer?: boolean;
+};
+
+export type LicencieModif = {
+  nom?: string;
+  prenom?: string;
+  sexe?: string | null;
+  categorie?: string | null;
+  actif?: boolean;
+};
+
+export type ChampLu =
+  | 'licence'
+  | 'nom'
+  | 'prenom'
+  | 'sexe'
+  | 'categorie'
+  | 'points'
+  | 'classement'
+  | 'type_licence'
+  | 'naissance';
+
+export type ImportFichier = {
+  format: 'xlsx' | 'csv';
+  encodage: string | null;
+  separateur: ';' | ',' | null;
+  ligne_entete: number;
+  lignes: number;
+  colonnes: Partial<Record<ChampLu, string>>;
+  ignorees: string[];
+};
+
+export type ImportResume = {
+  nouveaux: number;
+  modifies: number;
+  rapproches: number;
+  reactives: number;
+  absents: number;
+  inchanges: number;
+  erreurs: number;
+  historique: number;
+};
+
+export type ImportNouveau = {
+  ligne: number;
+  licence: string;
+  nom: string;
+  prenom: string;
+  sexe: string | null;
+  categorie: string | null;
+  type_licence: Exclude<TypeLicence, 'non_licencie'> | null;
+  points: number | null;
+};
+
+type Etat = Pick<Licencie, 'licence' | 'nom' | 'prenom' | 'sexe' | 'categorie' | 'type_licence' | 'points' | 'actif'>;
+
+export type Changements = { [K in keyof Etat]?: [Etat[K], Etat[K]] };
+
+export type ImportMaj = {
+  id: number;
+  ligne: number;
+  nom: string;
+  prenom: string;
+  changements: Changements;
+};
+
+export type ImportAbsent = {
+  id: number;
+  nom: string;
+  prenom: string;
+  licence: string;
+};
+
+export type ImportErreur = { ligne: number; motif: string };
+
+export type ImportAvert = { ligne: number | null; motif: string };
+
+export type ImportApercu = {
+  simulation: boolean;
+  date: string;
+  empreinte: string;
+  fichier: ImportFichier;
+  resume: ImportResume;
+  nouveaux: ImportNouveau[];
+  modifies: ImportMaj[];
+  rapproches: ImportMaj[];
+  absents: ImportAbsent[];
+  erreurs: ImportErreur[];
+  avertissements: ImportAvert[];
+  import_id?: number;
+};
+
+export type Phase = {
+  saison: number;
+  numero: number;
+  debut: string;
+  fin: string;
+};
+
+export type Sportif = {
+  classe: boolean;
+  clt: number | null;
+  progression: number | null;
+  depuis: string | null;
+};
+
+export type ClassementJoueur = Sportif & {
+  id: number;
+  nom: string;
+  prenom: string;
+  points: number | null;
+  categorie: string | null;
+  sexe: string | null;
+  assiduite?: Assid | null;
+};
+
+export type Classement = {
+  phase: Phase;
+  maj: string | null;
+  joueurs: ClassementJoueur[];
+};
+
+export type PhasePoints = {
+  saison: number;
+  numero: number;
+  points: number;
+  delta: number | null;
+};
+
+export type PointsPt = { date: string; points: number };
+
+export type Equipe = { id: number; nom: string };
+
+export type FicheTournoi = {
+  id: number;
+  nom: string;
+  date: string | null;
+  status: Statut;
+};
+
+export type Fiche = Sportif & {
+  id: number;
+  nom: string;
+  prenom: string;
+  points: number | null;
+  club: string | null;
+  licence?: string | null;
+  type_licence?: TypeLicence | null;
+  sexe: string | null;
+  categorie: string | null;
+  actif: boolean;
+  rang: number | null;
+  phase: Phase;
+  phases: PhasePoints[];
+  historique: PointsPt[];
+  assiduite?: Assid | null;
+  tournois: FicheTournoi[];
+  equipes: Equipe[];
 };
 
 export type Post = {
@@ -105,18 +304,6 @@ export type LiveWtt = {
   statut: string;
 };
 
-export type Historique = {
-  stats: {
-    total_matchs: number;
-    victoires: number;
-    defaites: number;
-    ratio: number;
-    best_perf: number;
-    worst_contre: number;
-  };
-  courbe: { match: string; points: number }[];
-};
-
 export type Role = 'membre' | 'entraineur' | 'bureau' | 'admin';
 
 export type ClubInfo = {
@@ -146,7 +333,7 @@ export type Moi = {
   doit_changer_mdp: boolean;
   club: ClubInfo;
   joueurs: Lien[];
-  equipes: { id: number; nom: string }[];
+  equipes: Equipe[];
 };
 
 export type Session = { jeton: string; utilisateur: Moi };

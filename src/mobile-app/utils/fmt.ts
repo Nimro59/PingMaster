@@ -1,3 +1,5 @@
+import type { Phase, TypeLicence } from '@/types';
+
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const JOURS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
 
@@ -15,7 +17,7 @@ export function search<T>(list: T[], q: string, key: (x: T) => string) {
   });
 }
 
-export const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
+export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n > 1 ? many : word}`;
 
 export const today = () => new Date().toISOString().split('T')[0];
 
@@ -60,3 +62,69 @@ export function dateLabel(s?: string | null) {
 export const dayLabel = (d: Date) => `${JOURS[d.getDay()]} ${d.getDate()} ${MOIS[d.getMonth()]}`;
 
 export const monthShort = (d: Date) => MOIS[d.getMonth()].replace('.', '').toUpperCase();
+
+export function ddmm(s?: string | null) {
+  const m = s?.match(/^\d{4}-(\d{2})-(\d{2})/);
+  return m ? `${m[2]}/${m[1]}` : s ?? '';
+}
+
+export function dmy(s?: string | null) {
+  const m = s?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : s ?? '';
+}
+
+export const stamp = (d: Date) =>
+  `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+export const ptsLabel = (p?: number | null, unit = false) =>
+  p == null ? 'NC' : `${Math.round(p)}${unit ? ' pts' : ''}`;
+
+export const cltLabel = (c?: number | null) => (c == null ? 'NC' : String(c));
+
+export function deltaLabel(d?: number | null) {
+  if (d == null) return '—';
+  const r = Math.round(d);
+  return r > 0 ? `+${r}` : String(r || 0);
+}
+
+// The progression reference falls inside the phase when the first import came during it.
+export const sinceLabel = (depuis: string | null, phase: Phase) =>
+  depuis && depuis >= phase.debut ? `depuis le ${ddmm(depuis)}` : null;
+
+export const TYPE_LABEL: Record<TypeLicence, string> = {
+  competition: 'Compétition',
+  loisir: 'Loisir',
+  non_licencie: 'Non licencié',
+};
+
+export const SEXE_LABEL: Record<string, string> = { F: 'Femme', M: 'Homme' };
+
+export type CatGroup = 'jeunes' | 'seniors' | 'veterans';
+
+const CAT: Record<string, { label: string; group: CatGroup }> = {
+  P: { label: 'Poussin', group: 'jeunes' },
+  B: { label: 'Benjamin', group: 'jeunes' },
+  M: { label: 'Minime', group: 'jeunes' },
+  C: { label: 'Cadet', group: 'jeunes' },
+  J: { label: 'Junior', group: 'jeunes' },
+  S: { label: 'Senior', group: 'seniors' },
+  V: { label: 'Vétéran', group: 'veterans' },
+};
+
+export const CAT_CODES = [
+  ...['P', 'B1', 'B2', 'M1', 'M2', 'C1', 'C2', 'J1', 'J2', 'J3', 'S'],
+  ...Array.from({ length: 11 }, (_, i) => `V${40 + 5 * i}`),
+];
+
+const catOf = (c?: string | null) => c?.match(/^([PBMCJSV])(\d*)$/);
+
+export function catLabel(c?: string | null) {
+  if (!c) return null;
+  const m = catOf(c);
+  return m ? `${CAT[m[1]].label}${m[2] ? ` ${m[2]}` : ''}` : c;
+}
+
+export const catGroup = (c?: string | null) => {
+  const m = catOf(c);
+  return m ? CAT[m[1]].group : null;
+};

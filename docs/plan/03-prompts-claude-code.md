@@ -45,7 +45,7 @@ Ajoute JWT_SECRET et ADMIN_EMAIL à la liste des variables à créer sur Render 
 
 **Lot 2**
 ```text
-Précisions : je te fournis un exemple de fichier ANONYMISÉ dans src/backend/donnees_locales/exemple_import.csv (dossier ignoré par Git).
+Précisions : je te fournis un exemple de fichier ANONYMISÉ dans src/backend/donnees_locales/exemple_import.xlsx (dossier ignoré par Git).
 Le vrai fichier ne doit jamais être commité ni conservé par le serveur après l'import.
 ```
 

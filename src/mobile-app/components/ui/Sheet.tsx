@@ -29,7 +29,7 @@ export function Sheet({ visible, onClose, title, sub, full, children }: Props) {
             <View style={[gs.row, s.head]}>
               <View style={gs.fill}>
                 <Text style={txt.h2}>{title}</Text>
-                {!!sub && <Text style={[txt.sub, s.sub]}>{sub}</Text>}
+                {!!sub && <Text style={[txt.sub, txt.num, s.sub]}>{sub}</Text>}
               </View>
               <IconBtn icon="close" size={36} onPress={onClose} label="Fermer" />
             </View>

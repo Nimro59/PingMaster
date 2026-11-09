@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
+import * as Updates from 'expo-updates';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AppelSheet } from '@/components/club/AppelSheet';
@@ -13,8 +14,15 @@ import { Screen } from '@/components/ui/Screen';
 import { Toggle } from '@/components/ui/Toggle';
 import { C, gs, sp, txt } from '@/constants/theme';
 import { useSession } from '@/hooks/useSession';
+import { stamp } from '@/utils/fmt';
 
 const VERSION = Constants.expoConfig?.version ?? '';
+
+// Only an update downloaded with `eas update` is dated: the bundle shipped in the APK has an id too.
+const MAJ =
+  !Updates.isEmbeddedLaunch && Updates.updateId && Updates.createdAt
+    ? `${stamp(Updates.createdAt)} · ${Updates.updateId.slice(0, 8)}`
+    : 'version intégrée';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -103,14 +111,17 @@ export default function SettingsScreen() {
                 icon="key-outline"
                 t="live"
                 label="Administration"
-                sub="Membres, rôles, rattachements, code club"
+                sub={can('admin') ? 'Licenciés, rattachements, membres, code club' : 'Licenciés et rattachements'}
                 onPress={() => router.push('/admin')}
               />
             )}
           </Group>
         )}
 
-        <Text style={[s.foot, txt.num]}>PingMaster v{VERSION}</Text>
+        <View style={s.about}>
+          <Text style={[s.foot, txt.num]}>PingMaster v{VERSION}</Text>
+          <Text style={[s.foot, txt.num]}>Mise à jour : {MAJ}</Text>
+        </View>
       </ScrollView>
 
       <AppelSheet visible={isAppelOpen} onClose={() => setAppelOpen(false)} />
@@ -123,5 +134,6 @@ const s = StyleSheet.create({
   hero: { gap: sp.md },
   who: { gap: sp.xxs },
   role: { marginTop: sp.xs },
+  about: { gap: sp.xxs },
   foot: { color: C.textMuted, fontSize: 12, textAlign: 'center' },
 });

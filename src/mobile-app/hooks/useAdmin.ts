@@ -15,7 +15,7 @@ export type MdpTmp = { id: number; mdp: string };
 
 export const MIN_CODE = 6;
 
-function useLoad(path: string | null, run: (silent?: boolean) => Promise<void>) {
+export function useLoad(path: string | null, run: (silent?: boolean) => Promise<void>) {
   useFocusEffect(
     useCallback(() => {
       if (path) run(true);

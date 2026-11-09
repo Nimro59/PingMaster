@@ -20,7 +20,7 @@ export const setOnDeny = (cb: (() => void) | null) => {
   onDeny = cb;
 };
 
-const fail = (msg: string, status: number) => Object.assign(new Error(msg), { isApi: true, status });
+export const fail = (msg: string, status: number) => Object.assign(new Error(msg), { isApi: true, status });
 
 const detailOf = (data: unknown, status: number) => {
   const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null;
@@ -42,15 +42,17 @@ const probe = () =>
 
 export async function req<T>(path: string, { method = 'GET', body }: Opt = {}): Promise<T> {
   const sent = token;
+  const isForm = body instanceof FormData;
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  // A FormData gets its Content-Type (with the multipart boundary) from the platform.
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
   if (sent) headers.Authorization = `Bearer ${sent}`;
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
   } catch (e) {
     throw fail(`Problème de connexion (${e instanceof Error ? e.message : String(e)} ; ${await probe()}).`, 0);
@@ -73,6 +75,7 @@ export const api = {
   put: <T = unknown>(path: string, body?: unknown) => req<T>(path, { method: 'PUT', body }),
   patch: <T = unknown>(path: string, body?: unknown) => req<T>(path, { method: 'PATCH', body }),
   del: <T = unknown>(path: string, body?: unknown) => req<T>(path, { method: 'DELETE', body }),
+  send: <T = unknown>(path: string, form: FormData) => req<T>(path, { method: 'POST', body: form }),
 };
 
 export const errMsg = (e: unknown, fallback = 'Problème de connexion.') => {

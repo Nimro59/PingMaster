@@ -2,9 +2,9 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements) |
+| **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés) |
 | **Moteurs** | PostgreSQL en production (Neon.tech) · SQLite en développement local |
-| **Dernière mise à jour** | 7 novembre 2026 |
+| **Dernière mise à jour** | 9 novembre 2026 (lot 2, migration 3) |
 
 ## Sommaire
 
@@ -32,7 +32,7 @@ flowchart LR
 | Couche | Rôle | Technologies | Hébergement |
 | :--- | :--- | :--- | :--- |
 | Application mobile | Interface utilisateur, saisie, affichage | React Native 0.81, Expo SDK 54, Expo Router, TypeScript | Application Android générée avec EAS Build (Expo Application Services) |
-| API | Comptes et droits, règles métier (tournois, barème de points, statistiques), accès aux données | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt | Service web Render |
+| API | Comptes et droits, règles métier (tournois, barème de points, import des licenciés, statistiques), accès aux données | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt, openpyxl (lecture xlsx, avec defusedxml) | Service web Render |
 | Base de données | Stockage persistant | PostgreSQL (production), SQLite (local) | Neon.tech (PostgreSQL serverless) |
 
 L'application mobile ne communique **qu'avec l'API** : elle n'a jamais d'accès direct à la base de données.
@@ -60,6 +60,10 @@ Les lignes renvoyées par la base sont converties en dictionnaires avant d'être
 
 Les booléens (`termine`) sont toujours passés en paramètre (`True` / `False`) et jamais écrits en dur (`= 1`), car PostgreSQL refuse de comparer un `BOOLEAN` à un entier. Les indicateurs ajoutés au lot 1 (`actif`, `doit_changer_mdp`) sont au contraire des colonnes `INTEGER` valant `0` / `1` sur les deux moteurs : on leur passe toujours des entiers Python, jamais `True` / `False`. L'API les convertit en vrais booléens JSON.
 
+`joueurs.points` est un `REAL`, donc en simple précision sous PostgreSQL : `612.37` y revient en `612.3699951171875`. L'API arrondit toujours les points à 2 décimales (`fftt.arrondi`). La table `points_historique` (lot 2) utilise `DOUBLE PRECISION` pour ne pas avoir ce défaut.
+
+**Envois groupés et verrou (lot 2).** Le curseur PostgreSQL accepte `executemany` : les instructions partent par paquets de 1 000 (`execute_batch`), avec la même reconnexion que `execute`. L'import des licenciés écrit ainsi en un nombre fixe de requêtes. `verrou_club(cursor, club_id)` pose sous PostgreSQL un `SELECT … FOR UPDATE` sur la ligne du club, jusqu'à la fin de la transaction. Il est pris en premier par l'application d'un import, `POST` et `PATCH /admin/licencies`, `POST /joueur/ajouter` et `POST /match` : ces écritures sur les joueurs passent l'une après l'autre. Sans objet sous SQLite (développement).
+
 **Réutilisation des connexions PostgreSQL.** Depuis le lot 1, une requête authentifiée lit d'abord le compte connecté, puis exécute la route : deux connexions. Ouvrir une connexion TLS vers Neon coûte bien plus cher qu'une requête SQL. `PostgresWrapper.close()` ne ferme donc pas la connexion : il annule toute transaction restée ouverte (`rollback()`) et la remet dans une petite réserve (8 connexions au plus), reprise par le prochain `get_db_connection()`. Une connexion inactive depuis plus de 10 secondes est vérifiée (`SELECT 1`) avant d'être reprise, et elle est fermée après 60 secondes d'inactivité (le serveur a pu la couper, par exemple pendant la mise en veille de Neon). Si le serveur a coupé une connexion reprise de la réserve (redémarrage de Neon, coupure réseau), sa première requête échoue : la connexion est alors remplacée par une neuve et la requête rejouée, **une seule fois et seulement avant toute requête réussie** sur cette connexion (aucune transaction en cours n'est perdue) ; une coupure en cours de transaction remonte en erreur. Fermer deux fois la même connexion est sans effet. Sous SQLite, rien ne change.
 
 ---
@@ -77,8 +81,9 @@ La fonction `initialiser_db()` est appelée au **démarrage de l'API** (gestionn
 | :---: | :--- | :--- |
 | 1 | `socle` | Schéma d'origine (`CREATE TABLE IF NOT EXISTS`) et anciennes mises à niveau (ajout de `joueurs.licence`, de `messages.club_id` / `messages.contenu`, de `matchs.points_perdus`, de `matchs_tournoi.ordre`, etc.). Ces dernières sont tentées une par une avec `rollback()` en cas d'échec (indispensable sous PostgreSQL, où la moindre erreur invalide toute la transaction en cours) : une base créée par une version antérieure de l'API arrive ainsi dans le même état qu'une base neuve. |
 | 2 | `comptes` | Lot 1 : tables `club` (créée avec **une ligne** : id `1`, nom `'Mon club'`, le vrai nom étant saisi dans l'écran d'administration), `utilisateurs` et `utilisateur_joueurs` ; colonnes `club_id INTEGER DEFAULT 1` sur `joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs` ; `actif INTEGER DEFAULT 1`, `sexe`, `categorie`, `type_licence` sur `joueurs` ; `auteur_id` sur `posts` et `messages` ; index `idx_uj_joueur` et `idx_messages_club`. Les lignes existantes reçoivent `club_id = 1` et `actif = 1` (valeurs par défaut). Les anciens messages dont `club_id` n'est pas `1` (l'ancienne application envoyait l'identifiant d'un club de démonstration : `2`, `Date.now()`…) ou est `NULL` sont rattachés au club 1 (`UPDATE messages SET club_id = 1`). Rien n'est supprimé ; aucune autre donnée n'est réécrite. |
+| 3 | `licencies` | Lot 2 : colonne `joueurs.maj_le` ; tables `points_historique` (index unique `idx_ph_jour`) et `imports` ; licences vides ou faites d'espaces remises à `NULL` ; vocabulaire de `type_licence` converti en une seule instruction (`traditionnelle` → `competition`, `promotionnelle` → `loisir`, ancien `loisir` → `non_licencie` ; voir §4). Ajouts seulement : rien n'est supprimé. |
 
-Une base de production antérieure au lot 1 (sans `schema_version`) passe donc par les migrations 1 puis 2 au premier démarrage, et `schema_version` contient ensuite `[1, 2]`. Une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). `tests/test_api.py` vérifie ce passage sur chaque moteur lorsqu'il démarre sur une base vide, y compris le rattachement au club 1 de messages d'autres `club_id` et sans `club_id`.
+La base de production, déjà en lot 1 (`[1, 2]`), ne reçoit que la migration 3 au premier démarrage de l'API 1.3.0. Une base plus ancienne (sans `schema_version`) passe par les migrations 1, 2 et 3. Dans les deux cas, `schema_version` contient ensuite `[1, 2, 3]`. Pour le lot 1, une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). Pour le lot 2, une nouvelle copie de cette base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 3 : `[1, 2, 3]`, mêmes comptages de lignes dans les 9 tables d'origine, licences conservées, `points_historique.points` en double précision. `tests/test_api.py` vérifie ces passages sur chaque moteur lorsqu'il démarre sur une base vide : base « socle » avec des données anciennes → migrations 1 et 2 (`[1, 2]`), puis joueurs écrits avec l'ancien vocabulaire → migration 3, lancée deux fois de suite (`[1, 2, 3]`, lignes conservées, licences vides à `NULL`, nouveau vocabulaire, rattachement au club 1 des messages d'autres `club_id` et sans `club_id`).
 
 Pour une nouvelle migration : ajouter `(N, "nom", fonction)` en fin de liste, sans jamais modifier une migration déjà livrée. Outils disponibles : `colonnes(cursor, table)` (noms des colonnes existantes) et `ajouter_colonne(cursor, table, "nom TYPE DEFAULT ...")` (sans effet si la colonne existe). Ne jamais écrire de « ? » littéral dans le texte SQL (converti en paramètre sous PostgreSQL).
 
@@ -99,6 +104,8 @@ erDiagram
     utilisateurs ||--o{ utilisateur_joueurs : "demande"
     joueurs ||--o{ utilisateur_joueurs : "est rattaché"
     joueurs ||--o{ presences : "pointe"
+    joueurs ||--o{ points_historique : "a pour historique"
+    utilisateurs |o..o{ imports : "applique (sans clé étrangère)"
     joueurs ||--o{ matchs : "gagne / perd"
     joueurs |o--o{ participants_tournoi : "s'inscrit"
     tournois ||--o{ participants_tournoi : "regroupe"
@@ -106,14 +113,14 @@ erDiagram
     participants_tournoi |o--o{ matchs_tournoi : "joue"
 ```
 
-Les données du club (`joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs`, `messages`) portent un `club_id` (valeur `1`) : toutes les lectures de l'API sont filtrées dessus et toute création reçoit le `club_id` du compte connecté. `participants_tournoi` et `matchs_tournoi` dépendent de leur tournoi. `posts.auteur_id` et `messages.auteur_id` désignent le compte auteur (sans clé étrangère : ils passent à `NULL` à la suppression du compte). Types indiqués sous la forme PostgreSQL / SQLite lorsqu'ils diffèrent.
+Les données du club (`joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs`, `messages`, `points_historique`, `imports`) portent un `club_id` (valeur `1`) : toutes les lectures de l'API sont filtrées dessus et toute création reçoit le `club_id` du compte connecté. `participants_tournoi` et `matchs_tournoi` dépendent de leur tournoi. `posts.auteur_id`, `messages.auteur_id` et `imports.utilisateur_id` désignent le compte auteur (sans clé étrangère : ils passent à `NULL` à la suppression du compte). Types indiqués sous la forme PostgreSQL / SQLite lorsqu'ils diffèrent.
 
 ### `schema_version` — migrations appliquées
 
 | Colonne | Type | Contraintes | Description |
 | :--- | :--- | :--- | :--- |
 | `version` | `INTEGER` | clé primaire | Numéro de migration |
-| `nom` | `TEXT` | `NOT NULL` | Nom de la migration (`socle`, `comptes`) |
+| `nom` | `TEXT` | `NOT NULL` | Nom de la migration (`socle`, `comptes`, `licencies`) |
 | `applique_le` | `TIMESTAMP` | défaut maintenant | Date d'application |
 
 ### `club` — le club (une seule ligne aujourd'hui)
@@ -166,16 +173,59 @@ Contrainte `UNIQUE (utilisateur_id, joueur_id)`. Règles appliquées par l'API :
 | Colonne | Type | Contraintes | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | `SERIAL` / `INTEGER` | clé primaire | Identifiant interne |
-| `licence` | `TEXT` | `UNIQUE`, facultatif | Numéro de licence FFTT |
+| `licence` | `TEXT` | `UNIQUE`, facultatif | Numéro de licence FFTT, toujours en texte. `NULL` si le joueur n'en a pas : une licence vide est enregistrée `NULL` (migration 3, import, ajout à la main) |
 | `nom` | `TEXT` | `NOT NULL` | Nom de famille |
 | `prenom` | `TEXT` | `NOT NULL` | Prénom |
-| `points` | `REAL` | défaut `500` | Classement interne (initialisé avec les points du joueur, puis modifié par les matchs libres) |
+| `points` | `REAL` | défaut `500` | Points du joueur : ceux du dernier import, éventuellement modifiés depuis par un match libre. **`NULL` = non classé** (import sans colonne de points, non-licencié). L'API écrit toujours une valeur explicite ; elle arrondit à 2 décimales (simple précision sous PostgreSQL, voir §2) |
 | `club` | `TEXT` | défaut `'Mon Club'` | Club d'appartenance (texte libre ; l'API y met par défaut le nom du club) |
 | `club_id` | `INTEGER` | défaut `1` | Club |
-| `actif` | `INTEGER` | défaut `1` | `0` = licencié masqué (n'apparaît plus dans `GET /joueurs`) |
-| `sexe` | `TEXT` | facultatif | |
-| `categorie` | `TEXT` | facultatif | Catégorie d'âge |
-| `type_licence` | `TEXT` | facultatif | `traditionnelle`, `promotionnelle` ou `loisir` |
+| `actif` | `INTEGER` | défaut `1` | `0` = joueur inactif : licencié absent du dernier import, ou désactivé par le bureau. Absent de `GET /joueurs` et `GET /classement` ; **jamais supprimé** (présences, tournois et rattachements y font référence) |
+| `sexe` | `TEXT` | facultatif | `M` ou `F` |
+| `categorie` | `TEXT` | facultatif | Catégorie d'âge en **code court** : `P`, `B1`, `B2`, `M1`, `M2`, `C1`, `C2`, `J1`, `J2`, `J3`, `S`, `V40`, `V45` … `V90` (libellés longs dans `fftt.CATEGORIES`). `NULL` = inconnue, traitée comme celle d'un mineur (§6) |
+| `type_licence` | `TEXT` | facultatif | `competition`, `loisir` ou `non_licencie` (tableau ci-dessous) ; `NULL` = inconnu |
+| `maj_le` | `TEXT` | facultatif | Date (`AAAA-MM-JJ`, UTC) de la dernière modification par un import ou par le bureau (migration 3) |
+
+**Vocabulaire de `type_licence`** (depuis la migration 3) :
+
+| Valeur | Sens | Classement par points | Valeurs reconnues à l'import | Ancienne valeur convertie |
+| :--- | :--- | :---: | :--- | :--- |
+| `competition` | Licence compétition | oui | `Compétition`, `Traditionnelle`, `T` | `traditionnelle` |
+| `loisir` | Licence loisir | non | `Loisir`, `Promotionnelle`, `P` | `promotionnelle` |
+| `non_licencie` | Personne sans licence (parent, essai), ajoutée à la main par le bureau | non | jamais importé | `loisir` |
+| `NULL` | Type inconnu | oui | — | — |
+
+La conversion se fait en une seule instruction `UPDATE … CASE`, pour que l'ancien `loisir` (sans licence) ne soit pas confondu avec le nouveau. Les autres valeurs ne sont pas touchées. Un joueur hors classement par points (`loisir`, `non_licencie` ou points `NULL`) reste dans les listes et dans le tri par assiduité. Un `non_licencie` rapproché par l'import prend le type du fichier, sinon `NULL`.
+
+### `points_historique` — historique des points (migration 3)
+
+| Colonne | Type | Contraintes | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `SERIAL` / `INTEGER` | clé primaire | |
+| `club_id` | `INTEGER` | défaut `1` | Club |
+| `joueur_id` | `INTEGER` | `NOT NULL`, → `joueurs(id)` | Joueur |
+| `date` | `TEXT` | `NOT NULL` | Jour de l'import (`AAAA-MM-JJ`, UTC) |
+| `points` | `DOUBLE PRECISION` / `REAL` | `NOT NULL` | Points à cette date |
+| `source` | `TEXT` | `NOT NULL`, défaut `'import'` | `import` ; `fftt` est réservé aux données fédérales (pas encore utilisé) |
+
+Index unique `idx_ph_jour (joueur_id, date, source)` : une ligne au plus par joueur, jour et source. Deux imports le même jour gardent une seule ligne, avec la dernière valeur (`ON CONFLICT … DO UPDATE`). Une ligne est écrite seulement quand les points viennent d'une vraie colonne de points du fichier (jamais des points estimés d'après le classement), et que le joueur est nouveau, que ses points changent ou qu'il n'a pas encore d'historique. Réimporter le même fichier n'écrit rien. Les matchs libres (`POST /match`) n'écrivent pas dans cette table.
+
+Cette table sert à la progression de la phase et au graphique de la fiche joueur. Phases : du 1er juillet au 31 décembre et du 1er janvier au 30 juin (`fftt.DEBUT_PHASES`).
+
+### `imports` — journal des imports de licenciés (migration 3)
+
+| Colonne | Type | Contraintes | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `SERIAL` / `INTEGER` | clé primaire | |
+| `club_id` | `INTEGER` | défaut `1` | Club |
+| `utilisateur_id` | `INTEGER` | facultatif | Compte qui a appliqué l'import. Sans clé étrangère : mis à `NULL` à la suppression du compte (`DELETE /moi`) |
+| `date` | `TEXT` | `NOT NULL` | Jour de l'import (`AAAA-MM-JJ`, UTC) |
+| `lignes` | `INTEGER` | défaut `0` | Lignes de données lues, lignes en erreur comprises |
+| `nouveaux` / `modifies` / `rapproches` / `reactives` | `INTEGER` | défaut `0` | Joueurs créés, mis à jour, rapprochés par le nom, réactivés |
+| `desactives` | `INTEGER` | défaut `0` | Licenciés absents du fichier, passés inactifs |
+| `erreurs` | `INTEGER` | défaut `0` | Lignes en erreur (ignorées) |
+| `cree_le` | `TIMESTAMP` | défaut maintenant | |
+
+Le journal ne contient **que des comptes** : ni nom de fichier, ni contenu, ni nom de joueur. Le fichier importé est lu en mémoire, jamais écrit sur disque ni conservé. Une ligne est ajoutée à chaque import appliqué, jamais lors d'un aperçu.
 
 ### `presences` — pointages aux séances
 
@@ -244,7 +294,7 @@ Contrainte `UNIQUE (utilisateur_id, joueur_id)`. Règles appliquées par l'API :
 | `tournoi_id` | `INTEGER` | → `tournois(id)` | Tournoi |
 | `joueur_id` | `INTEGER` | → `joueurs(id)`, facultatif | Renseigné pour un membre du club |
 | `nom_invite` | `TEXT` | facultatif | Renseigné pour un joueur extérieur |
-| `points_depart` | `INTEGER` | défaut `500` | Points servant au placement en poule : ceux de la fiche du licencié (arrondis), ou ceux saisis pour un invité |
+| `points_depart` | `INTEGER` | défaut `500` | Points servant au placement en poule : ceux de la fiche du licencié (arrondis ; `0` pour un licencié sans points, affiché « NC » dans l'application), ou ceux saisis pour un invité |
 | `poule` | `TEXT` | facultatif | Lettre de poule (`A`, `B`…) attribuée à la génération |
 
 ### `matchs_tournoi` — rencontres d'un tournoi
@@ -307,7 +357,9 @@ Variables d'environnement (Render) :
 | E-mail, prénom, nom, mot de passe haché, rôle | `utilisateurs` | Compte, connexion, droits dans l'application |
 | Date de consentement, dates de création et de dernière connexion | `utilisateurs` | Preuve du consentement, suivi des comptes inactifs |
 | Lien compte ↔ licencié (soi, ses enfants) | `utilisateur_joueurs` | Pointer et inscrire ses enfants ; validé par le bureau |
-| Nom, prénom, numéro de licence, points, sexe, catégorie, type de licence | `joueurs` | Identifier les licenciés, classement interne |
+| Nom, prénom, numéro de licence, points, sexe, catégorie, type de licence, date de dernière modification | `joueurs` | Identifier les licenciés, classement du club |
+| Points à chaque import | `points_historique` | Progression de la phase, graphique de la fiche joueur |
+| Comptes chiffrés de chaque import et compte auteur | `imports` | Suivi des imports par le bureau (« dernier import ») |
 | Présences aux séances | `presences` | Suivi de l'assiduité par l'encadrement |
 | Résultats de matchs libres et de tournois | `matchs`, `matchs_tournoi` | Statistiques et organisation sportive |
 | Messages et annonces | `messages`, `posts` | Communication interne |
@@ -316,8 +368,11 @@ Principes appliqués :
 
 * **Minimisation :** aucune adresse postale, date de naissance, coordonnée téléphonique ou donnée de santé n'est collectée.
 * **Consentement :** l'inscription exige l'acceptation de la politique de confidentialité (`consenti_le`).
-* **Suppression du compte** (`DELETE /moi`) : le compte et ses rattachements sont effacés ; ses annonces et messages restent visibles mais anonymisés (« Ancien membre », `auteur_id` à `NULL`). Les fiches licenciés, qui appartiennent au club, sont conservées.
+* **Suppression du compte** (`DELETE /moi`) : le compte et ses rattachements sont effacés ; ses annonces et messages restent visibles mais anonymisés (« Ancien membre », `auteur_id` à `NULL`) ; l'auteur de ses imports passe à `NULL`. Les fiches licenciés, qui appartiennent au club, sont conservées.
 * **Mineurs :** un enfant n'a pas besoin de compte : un parent rattache sa fiche licencié (lien `enfant`), après validation par le bureau.
+* **Visibilité des fiches** (`comptes.Regard`, une seule règle pour toutes les routes) : numéro et type de licence visibles seulement du bureau, de l'admin, du joueur et de ses parents rattachés ; assiduité d'un mineur (catégorie `P` à `J3`) ou de catégorie inconnue masquée aux autres membres (visible de l'encadrement et des proches) ; fiche d'un joueur inactif visible seulement du bureau, de l'admin et des proches. Un champ masqué est retiré de la réponse (clé absente). Détail : `api_endpoints.md`, §1.
+* **Fichier d'import :** lu en mémoire, jamais écrit sur disque ni conservé. Les colonnes non reconnues (adresse, téléphone, e-mail, certificat…) ne sont pas importées : l'aperçu les liste pour le montrer. La date de naissance sert seulement à calculer la catégorie, elle n'est jamais enregistrée. Les messages d'erreur et les journaux du serveur ne reprennent aucune valeur du fichier (numéro de ligne et motif seulement).
+* **Joueurs inactifs :** un licencié absent d'un import passe inactif, il n'est jamais supprimé (présences, tournois et rattachements y font référence). Leur anonymisation après **3 saisons sans licence** est prévue au lot 7.
 * **Secrets hors du code :** `DATABASE_URL`, `JWT_SECRET` et `ADMIN_EMAIL` sont des variables d'environnement ; les fichiers `.env` sont exclus du dépôt Git.
 * **Données FFTT (à venir) :** en cas d'accès à l'API fédérale Smartping, les données récupérées ne seront conservées qu'en cache, 24 heures au maximum, conformément aux conditions générales d'utilisation de la FFTT, et ne seront ni revendues, ni utilisées à des fins publicitaires.
 
@@ -327,7 +382,10 @@ Principes appliqués :
 
 | Sujet | Situation actuelle | Évolution prévue |
 | :--- | :--- | :--- |
-| Multi-club | Toutes les données portent `club_id = 1` et l'API filtre dessus, mais l'inscription rattache toujours au club 1 et aucun écran ne gère plusieurs clubs. | Choix du club à l'inscription (code club propre à chaque club) quand l'application s'ouvrira à d'autres clubs. |
+| Multi-club | Toutes les données portent `club_id = 1` et l'API filtre dessus, mais l'inscription rattache toujours au club 1 et aucun écran ne gère plusieurs clubs. `joueurs.licence` est unique sur toute la table (numéros FFTT nationaux). | Choix du club à l'inscription (code club propre à chaque club) quand l'application s'ouvrira à d'autres clubs ; unicité de la licence par club. |
+| Joueurs inactifs | Conservés sans limite de durée. | Anonymisation après 3 saisons sans licence (lot 7). |
+| Phases | Dates de début écrites dans `fftt.py` (1er juillet, 1er janvier). | Table des phases au lot 5 (championnat par équipes). |
+| Matchs libres | `POST /match` modifie les mêmes points que l'import (le prochain import qui donne des points les remplace). Le bouton de l'application est retiré depuis le lot 2. | Route remplacée par le calculateur de points au lot 7. |
 | Limitation des tentatives | Compteurs en mémoire (remis à zéro au redémarrage, propres à chaque processus). L'adresse vient de `True-Client-IP` / `CF-Connecting-IP`, posés par Cloudflare devant Render mais non documentés par Render : à revérifier en cas de changement d'hébergeur (sans eux, le repli `X-Forwarded-For` peut être falsifié par le client). Une adresse IPv6 est comptée seule (pas de regroupement par préfixe /64). Le compteur par compte permet à un tiers de bloquer la connexion d'un compte pendant 15 minutes. | Stocker les échecs en base ; regrouper les adresses IPv6 par /64. |
 | Temps réel | Rafraîchissement périodique (2 s pour la discussion, 3 s pour les directs). | WebSocket ou notifications push. |
 | Directs | Conservés en mémoire (20 par club au plus) : perdus au redémarrage du serveur. | Persistance optionnelle des matchs diffusés. |

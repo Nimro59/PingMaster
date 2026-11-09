@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
 import { C, gs, sp, txt } from '@/constants/theme';
 import type { Joueur, Participant } from '@/types';
-import { plural } from '@/utils/fmt';
+import { plural, ptsLabel } from '@/utils/fmt';
 
 type Props = {
   parts: Participant[];
@@ -64,6 +64,8 @@ export function Inscrits({ parts, isOpen, isOrga, isAdd, isGen, onMember, onGues
 }
 
 function Row({ p, rank }: { p: Participant; rank: number }) {
+  // A member without points is registered with 0 starting points.
+  const pts = p.points || null;
   return (
     <Card pad={sp.md} style={[gs.row, s.row]}>
       <Text style={[s.rank, txt.num]}>#{rank}</Text>
@@ -71,9 +73,9 @@ function Row({ p, rank }: { p: Participant; rank: number }) {
       <Text style={[txt.body, gs.fill]} numberOfLines={1}>
         {p.nom}
       </Text>
-      <Text style={[s.pts, txt.num]}>
-        {p.points}
-        <Text style={s.unit}> pts</Text>
+      <Text style={[s.pts, txt.num, pts == null && s.nc]}>
+        {ptsLabel(pts)}
+        {pts != null && <Text style={s.unit}> pts</Text>}
       </Text>
     </Card>
   );
@@ -87,6 +89,7 @@ const s = StyleSheet.create({
   rank: { width: 36, color: C.textMuted, fontSize: 13, fontWeight: '700' },
   pts: { color: C.accent, fontSize: 15, fontWeight: '800' },
   unit: { color: C.textMuted, fontSize: 12, fontWeight: '600' },
+  nc: { color: C.textMuted },
   bar: {
     position: 'absolute',
     left: 0,

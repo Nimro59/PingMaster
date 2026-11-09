@@ -6,6 +6,7 @@ import { usePress } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { gs, rad, sp, tone, txt, type Tone } from '@/constants/theme';
 import type { Ranked, Tri } from '@/hooks/useStats';
+import { deltaLabel, ptsLabel } from '@/utils/fmt';
 
 export const MEDAL: Tone[] = ['live', 'muted', 'accent'];
 
@@ -38,10 +39,19 @@ export function Podium({ top, tri, onPress }: Props) {
 
 type StepProps = Omit<Props, 'top'> & { p: Ranked; place: number };
 
+const valOf = (p: Ranked, tri: Tri) =>
+  tri === 'pts'
+    ? ptsLabel(p.points, true)
+    : tri === 'prog'
+      ? `${deltaLabel(p.progression)} pts`
+      : p.assiduite
+        ? `${p.assiduite.pourcentage}%`
+        : '—';
+
 function Step({ p, place, tri, onPress }: StepProps) {
   const press = usePress(0.96);
   const { fg, bg } = tone[MEDAL[place]];
-  const val = tri === 'pts' ? `${Math.round(p.points)} pts` : p.assid ? `${p.assid.pourcentage}%` : '—';
+  const val = valOf(p, tri);
 
   return (
     <Animated.View entering={FadeInDown.delay(place * 90).springify().damping(16)} style={gs.fill}>
@@ -51,7 +61,7 @@ function Step({ p, place, tri, onPress }: StepProps) {
           onPressIn={press.onPressIn}
           onPressOut={press.onPressOut}
           accessibilityRole="button"
-          accessibilityLabel={`Rang ${place + 1}, ${p.prenom} ${p.nom}, ${val}`}
+          accessibilityLabel={`Rang ${p.rank}, ${p.prenom} ${p.nom}, ${val}`}
           style={s.col}
         >
           {place === 0 && <Ionicons name="trophy" size={16} color={fg} />}
@@ -65,7 +75,7 @@ function Step({ p, place, tri, onPress }: StepProps) {
             {val}
           </Text>
           <View style={[s.step, { height: STEP_H[place], backgroundColor: bg, borderTopColor: fg }]}>
-            <Text style={[txt.h1, txt.num, { color: fg }]}>{place + 1}</Text>
+            <Text style={[txt.h1, txt.num, { color: fg }]}>{p.rank}</Text>
           </View>
         </Pressable>
       </Animated.View>

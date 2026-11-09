@@ -2,6 +2,111 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.3.0] — Lot 2 : licenciés, import et fiches joueurs — 2026-11-09
+
+**Pas de nouvel APK.** L'API passe en 1.3.0 ; l'application reste en 1.2.0 (`app.json`, `runtimeVersion`) et reçoit
+ce lot par `eas update`. Plan détaillé et décisions : `docs/plan/05-plan-lot2.md`.
+
+### Ajouté (API 1.3.0)
+- Migration 3 « licencies » : colonne `joueurs.maj_le`, table `points_historique` (une ligne au plus par joueur,
+  jour et source ; `DOUBLE PRECISION` sous PostgreSQL), journal `imports` (comptes seulement, ni nom de fichier
+  ni contenu). Ajouts seulement.
+- Import des licenciés par le bureau (`POST /admin/licencies/import`), en deux temps : aperçu (`simulation=true`),
+  puis application du même fichier avec l'empreinte de l'aperçu (`409` si la liste a changé entre-temps),
+  en une seule transaction. Fichier `.xlsx` ou CSV (`;` ou `,`, UTF-8 ou Windows-1252), reconnu par son contenu ;
+  ligne d'en-tête cherchée, colonnes reconnues par leur intitulé (tableur du club ou export SPID).
+- Lecture des fichiers dans `import_licencies.py`, sans base de données : licence en texte (zéros de tête ignorés),
+  catégories en codes courts (`B2`, `S`, `V45`…), points « 1 234,5 », `NC`, points estimés d'après le classement.
+  Une valeur invalide ignore seulement son champ ; les lignes en erreur sont listées avec leur numéro.
+- Rapprochement : par numéro de licence FFTT, sinon par nom et prénom avec une fiche sans numéro FFTT
+  (elle garde ses présences et rattachements ; rapprochement refusable), sinon nouveau joueur. Homonymes : ligne en erreur.
+- Absents du fichier : passent inactifs, jamais supprimés ; avertissement au-delà de 30 %. Une case vide n'efface
+  jamais une valeur : réimporter le même fichier donne 0 modification.
+- Historique des points à chaque import (nouveau joueur, points changés ou premier historique).
+- Gestion à la main (`GET`, `POST`, `PATCH /admin/licencies`) : liste avec inactifs, dernier import et nombre de
+  joueurs sans catégorie ; ajout d'un non-licencié (homonyme sur confirmation) ; sexe, catégorie, actif ;
+  nom et prénom seulement sans numéro FFTT.
+- `GET /classement` : joueurs actifs par points (sans points en dernier), classement, progression de la phase
+  (phases 01/07–31/12 et 01/01–30/06), date du dernier import. Les licences Loisir et les non-licenciés restent
+  hors du classement par points.
+- `GET /joueurs/{id}` : fiche joueur (points, classement, rang, progression, une valeur par phase, historique,
+  assiduité, tournois joués ; équipes au lot 5).
+- Tests : 1 990 vérifications (SQLite) et 1 997 (PostgreSQL), dont la mise à niveau d'une base du lot 1.
+
+### Modifié
+- Vocabulaire de `type_licence` : `competition`, `loisir`, `non_licencie` (migration 3 : `traditionnelle` → `competition`,
+  `promotionnelle` → `loisir`, ancien `loisir` → `non_licencie`). `POST /joueur/ajouter` n'accepte que ces valeurs.
+- Licences vides enregistrées `NULL` ; points `NULL` = non classé (plus de 500 inventés à l'import).
+- `GET /joueurs` trie les joueurs sans points en dernier. `GET /stats/assiduite` retire de la liste les joueurs
+  que le compte ne doit pas voir (règle de visibilité ci-dessous).
+- `POST /match` refuse (`409`) un joueur sans points au lieu de le compter à 0.
+- `DELETE /moi` met aussi à `NULL` l'auteur des imports du compte.
+- Écritures sur les joueurs (import, ajout, modification, match) sérialisées sous PostgreSQL (`SELECT … FOR UPDATE`
+  sur le club) ; envois groupés (`executemany`) dans `database.py`.
+
+### Sécurité
+- Visibilité des fiches (`comptes.Regard`), une seule règle pour toutes les routes : numéro et type de licence
+  réservés au bureau, à l'admin, au joueur et à ses parents rattachés ; assiduité d'un mineur (ou de catégorie inconnue)
+  masquée aux autres membres ; fiche d'un joueur inactif masquée (`404`). Un champ masqué est une clé absente.
+  **Corrige une fuite** : `GET /joueurs` et `GET /joueur/{nom}` renvoyaient les numéros de licence à tous les comptes.
+- Fichier d'import lu en mémoire, jamais écrit sur disque ni conservé ; date de naissance jamais enregistrée ;
+  aucune valeur du fichier dans les messages ni dans les journaux du serveur.
+- Protections de l'import : envoi limité à 1 Mio, refusé avant la lecture du corps (`411` sans `Content-Length`
+  ou avec `Transfer-Encoding`, `413` au-delà, octets reçus comptés) ; fichier de 1 Mo, 2 000 lignes et 60 colonnes au plus ;
+  anti « bombe zip » (décompression bornée, comptée pendant la lecture) ; XML lu avec `defusedxml`.
+
+### Retiré
+- `beautifulsoup4` et `soupsieve` de `requirements.txt` (ils ne servaient qu'à `scraper.py`, hors Git) ; ajout de `defusedxml`.
+- Plugins Babel `class-properties`, `private-methods` et `private-property-in-object` des `devDependencies` (inutiles
+  depuis le retour de `babel.config.js` à la configuration Expo standard).
+- `src/backend/main.py` (ancien script) et `src/backend/joueurs_data.json` (fiches de joueurs) retirés du suivi Git.
+
+### Application (1.2.0, par `eas update`)
+Aucun module natif ajouté : `expo-document-picker` et `expo-updates` sont déjà dans l'APK 1.2.0.
+- Administration : onglets selon le rôle (bureau « Liens · Licenciés », admin « Liens · Licenciés · Membres · Club ») ;
+  sous-titre de la ligne Administration des Réglages adapté au rôle.
+- Onglet Licenciés (`LicenciesTab`) : dernier import (date, auteur, comptes), recherche par nom ou numéro, filtres
+  Actifs / Inactifs / Non-licenciés, alerte des joueurs actifs sans catégorie, ajout d'un non-licencié (homonyme sur
+  confirmation) et modification d'une fiche (`LicencieSheet` : sexe, catégorie, actif ; nom et prénom sans numéro FFTT).
+- Feuille d'import (`ImportSheet`) : choix du fichier (.xlsx ou .csv, 1 Mo au plus), message « le serveur se réveille »
+  si l'envoi est lent, aperçu par sections (nouveaux, modifiés avec « avant → après », rapprochés par le nom refusables
+  avec « Même personne », passent inactifs, erreurs, avertissements, colonnes lues et non importées), confirmation
+  (bouton rouge s'il y a des désactivations), bilan ; « La liste est déjà à jour » si rien ne change ; aperçu périmé
+  (`409`) : la feuille demande de relancer l'aperçu. Si des rapprochements refusés font passer les désactivations
+  au-delà de 30 % des licenciés actifs, l'app affiche elle-même l'avertissement (celui du serveur est calculé sans refus).
+- Classement (onglet Stats) : une seule requête `GET /classement` ; tris Points, Progression et Assiduité ; filtres sexe
+  (Tous, Femmes, Hommes) et catégorie (Toutes, Jeunes, Seniors, Vétérans) ; ligne « Points : import du JJ/MM » ; podium
+  et rangs ex æquo (1, 1, 3). Les tris Points et Progression ne listent que les joueurs classés : les licences Loisir,
+  les non-licenciés et les joueurs sans points n'apparaissent que dans le tri Assiduité (décision 7 du plan).
+  Un appui sur un joueur ouvre sa fiche.
+- Fiche joueur `joueur/[id]` (`useFiche`, `PtsBars`) à la place de l'ancien écran `details/[id]` : points (« NC » si vides),
+  classement, rang au club, progression de la phase (« depuis le JJ/MM »), graphique en barres par phase en simples `View`,
+  assiduité si elle est visible, tournois joués ; numéro et type de licence seulement s'ils sont visibles.
+- `react-native-chart-kit` retiré de `package.json` (plus utilisé ; JavaScript pur, `react-native-svg` reste dans l'APK).
+- Bouton et écran « Saisir un match » retirés (`match.tsx`, `useMatchForm`, `useHisto` supprimés) ; la route `POST /match`
+  reste jusqu'au lot 7.
+- Points vides affichés « NC » partout (classement, podium, sélecteurs, inscrits et poules des tournois).
+- « Qui es-tu ? » : recherche par nom et prénom, sans numéro de licence. Confidentialité mise à jour (import, historique
+  des points, visibilité des licences, du sexe et de l'assiduité des mineurs, fiches des joueurs inactifs, copie
+  temporaire du fichier importé).
+- La copie du fichier choisi, faite par le sélecteur dans le cache du téléphone, est effacée dès que l'import est
+  appliqué ou abandonné (`expo-file-system` 19.0.23 déclaré en version exacte : son code natif est déjà dans l'APK 1.2.0,
+  embarqué par `expo` ; pas de nouvel APK).
+- Réglages : date et identifiant de la mise à jour installée, ou « version intégrée » (pour vérifier qu'un `eas update`
+  est arrivé).
+- `EXPO_PUBLIC_API_URL` remplace l'adresse de l'API **en développement seulement** (essais contre l'API locale) ;
+  un `eas update` embarque toujours l'adresse de production.
+
+### À faire après la mise en ligne
+1. Pousser sur `main` : Render déploie l'API 1.3.0 et applique la migration 3 au démarrage (`GET /` doit répondre
+   `"version": "1.3.0"`).
+2. Ensuite seulement : `eas update --branch preview --message "Lot 2 : licenciés et fiches joueurs"`, **sans toucher
+   à `app.json`** (version et `runtimeVersion` restent 1.2.0) ; vérifier la ligne « Mise à jour » des Réglages.
+3. Premier import en production : toujours l'**aperçu** du vrai fichier d'abord, vérifier les rapprochements par le nom,
+   puis appliquer.
+4. Les 14 anciens joueurs de test (licences qui ne sont pas des numéros FFTT, aucun nom commun avec le fichier) passeront
+   inactifs au premier import : l'aperçu affichera l'avertissement « 14 licenciés passeraient inactifs (100 %) », attendu.
+
 ## [1.2.0] — Lot 1 : socle club unique, comptes et rôles — 2026-11-07
 
 **Nouvel APK obligatoire** (modules natifs ajoutés). Ensuite, le code de l'app passe par `eas update`.

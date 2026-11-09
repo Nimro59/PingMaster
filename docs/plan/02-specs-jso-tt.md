@@ -86,7 +86,7 @@ Premier admin : le compte inscrit avec l'e-mail défini dans la variable Render 
 | `club` | id, nom, numero_affiliation, ville, salle_nom, salle_adresse, code_invitation_hash, cree_le |
 | `utilisateurs` | id, club_id, email (unique), mdp_hash, prenom, nom, role (`membre`/`entraineur`/`bureau`/`admin`), actif, cree_le, derniere_connexion |
 | `utilisateur_joueurs` | utilisateur_id, joueur_id, lien (`moi`/`enfant`), statut (`en_attente`/`valide`) |
-| `joueurs` (existante) | + club_id, actif, sexe, categorie, type_licence (`traditionnelle`/`promotionnelle`/`loisir`) |
+| `joueurs` (existante) | + club_id, actif, sexe, categorie, type_licence (`competition`/`loisir`/`non_licencie` depuis le lot 2 ; `traditionnelle`/`promotionnelle`/`loisir` au lot 1, convertis par la migration 3) |
 | toutes les tables « club » | + `club_id INTEGER DEFAULT 1` (posts, evenements, presences, tournois, messages, matchs…) |
 
 **API**
@@ -132,17 +132,30 @@ Limiter les tentatives de connexion (par exemple 10 par quart d'heure et par adr
 
 **But** : la liste des joueurs du club vient d'un fichier, sans saisie à la main (en attendant l'API FFTT).
 
-- **Import** (bureau/admin) : fichier CSV ou Excel (export SPID ou tableur du secrétaire), choisi avec `expo-document-picker`.
+- **Import** (bureau/admin) : fichier CSV ou Excel (tableur du club ; un export SPID est aussi reconnu), choisi avec `expo-document-picker`.
   - Reconnaissance souple des colonnes : licence, nom, prénom, sexe, catégorie, points ou classement, type de licence.
   - CSV : séparateur `;` ou `,`, encodage UTF-8 ou Windows-1252.
-  - `POST /admin/licencies/import?simulation=true` → aperçu : nouveaux, modifiés, absents du fichier, lignes en erreur.
+  - `POST /admin/licencies/import?simulation=true` → aperçu : nouveaux, modifiés, rapprochés par le nom, absents du fichier, lignes en erreur.
   - Confirmation → application : création/mise à jour par numéro de licence ; les absents passent `actif = false` (jamais supprimés).
   - Le fichier n'est **pas** conservé sur le serveur.
 - **Historique des points** : table `points_historique` (joueur_id, date, points, source `import`/`fftt`), alimentée à chaque import.
-- **Non-licenciés** (loisirs, essais, parents) : ajout manuel par le bureau, `type_licence = loisir`.
+- **Types de licence** : `competition`, `loisir`, `non_licencie`. Le club n'a que des licences Compétition et Loisir ;
+  `non_licencie` désigne une personne sans licence (parent, essai). Toute autre valeur du fichier : avertissement, champ ignoré.
+- **Non-licenciés** (essais, parents) : ajout manuel par le bureau, `type_licence = non_licencie`. Une ligne du fichier sans numéro
+  de licence est une ligne en erreur : la personne s'ajoute à la main comme non-licencié.
 - **Fiche joueur** : catégorie, points actuels, progression par phase (graphique), équipe(s), assiduité, tournois joués.
-- **Classement du club** par points + « meilleure progression » de la phase.
+- **Classement du club** par points + « meilleure progression » de la phase. Sans les licences Loisir ni les non-licenciés,
+  qui restent dans le tri par assiduité.
+- **Phases** : phase 1 du 01/07 au 31/12, phase 2 du 01/01 au 30/06 (modifiables dans `fftt.py` en attendant la table des phases du lot 5).
+- **Visibilité** (RGPD, mineurs), une seule règle pour toutes les routes et tous les écrans, y compris le classement :
+  numéro et type de licence visibles du bureau, de l'admin, du joueur et de ses parents rattachés ;
+  assiduité d'un mineur (ou de catégorie inconnue) visible seulement de l'encadrement, du joueur et de ses parents ;
+  fiche d'un joueur inactif visible seulement du bureau, de l'admin, du joueur et de ses parents.
+- **Match libre** : le bouton « Saisir un match » disparaît de l'app dès ce lot ; la route `POST /match` reste jusqu'au lot 7.
+- **Désactivations massives** : avertissement dans l'aperçu au-delà de 30 % de licenciés absents, sans blocage.
 - Retirer `importer_joueurs.py` de l'usage (il reste dans `donnees_locales/`, hors Git).
+
+Décisions de Gabriel du 09/11/2026 : `docs/plan/05-plan-lot2.md`, §11.
 
 **Critères** : import d'un fichier de 60 lignes en moins de 10 s ; ré-import du même fichier = 0 modification ; tests du parseur (CSV `;`, CSV `,`, XLSX, colonnes manquantes).
 
@@ -256,7 +269,8 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 | P1 | Messagerie par canaux | Canaux automatiques : Général, un par équipe, Entraîneurs, Bureau, Parents des jeunes ; messages épinglés ; mentions `@` |
 | P1 | Annonces améliorées | Catégories (bureau, sportif, jeunes), épinglage, « importante » = push |
 | P1 | Confidentialité et droit à l'image | Consentements, en particulier pour les photos de mineurs |
-| P2 | Calculateur de points FFTT | « Si je bats X / si je perds contre Y » avec le barème déjà codé ; remplace la saisie de matchs libres qui modifiait les points |
+| P1 | Anonymisation des joueurs inactifs (RGPD) | Fiche d'un joueur sans licence depuis **3 saisons** anonymisée (décision de Gabriel du 09/11/2026) ; les joueurs ne sont jamais supprimés (présences, tournois) |
+| P2 | Calculateur de points FFTT | « Si je bats X / si je perds contre Y » avec le barème déjà codé ; remplace la route `POST /match` (match libre qui modifiait les points), dont le bouton est retiré de l'app depuis le lot 2 |
 | P2 | Scoreboard du club | Lives enregistrés en base (plus en mémoire), liés à une rencontre ou un tournoi ; suppression des matchs WTT simulés |
 | P2 | Annuaire des membres | Sur consentement : téléphone visible, pour le covoiturage |
 | P2 | Documents du club | Règlement intérieur, horaires, tarifs, formulaires de licence, questionnaire de santé, autorisation parentale (liens ou PDF) |
@@ -296,7 +310,7 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 | Sélecteur de club, liste `DEMO`, ajout de club | Le club unique, défini côté serveur |
 | `ADMIN_CODE = 'PING'`, clés `AsyncStorage` de rôle et d'identité | Compte, rôle et rattachements en base (lot 1) |
 | Matchs WTT simulés | Rien tant qu'aucune source officielle libre n'existe |
-| `match.tsx` (match libre qui change les points) | Calculateur de points (lot 7) |
+| `match.tsx` (match libre qui change les points) | Écran retiré au lot 2 ; route `POST /match` gardée jusqu'au calculateur de points (lot 7) |
 | Valeurs par défaut « Mon Club » | Nom du club issu de la table `club` |
 | `importer_joueurs.py` | Import de fichier dans l'app (lot 2) |
 
@@ -306,7 +320,7 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 
 - [ ] Rattachement d'un compte à un licencié : validé par le bureau (proposé) ou automatique ?
 - [ ] Qui est bureau, entraîneur, capitaine au démarrage ?
-- [ ] Quel export de licenciés est disponible (SPID, tableur du secrétaire) ? Fournir un exemple **anonymisé** pour calibrer l'import.
+- [x] Quel export de licenciés est disponible (SPID, tableur du secrétaire) ? → Tableur du club rempli à la main (09/11/2026) ; un export SPID sera demandé plus tard au club ou à la ligue.
 - [ ] Règles de brûlage, mutés et étrangers applicables aux divisions des équipes du club en 2026-2027.
 - [ ] Groupes et créneaux d'entraînement réels du club.
 - [ ] Photos dans l'app dès le lot 7 ou plus tard ?

@@ -24,7 +24,9 @@ const parts = (ofClub: string): Part[] => [
       'Les présences aux entraînements pointées pour toi ou tes enfants.',
       'Les messages de la discussion et les annonces publiées.',
       'Les scores et résultats des tournois internes.',
-      'Les fiches des licenciés (nom, prénom, n° de licence, points, catégorie) sont tenues par le bureau du club.',
+      'La liste des licenciés du club, importée par le bureau depuis le tableur du club : nom, prénom, n° de licence, sexe, catégorie, points et type de licence. Le fichier est lu au moment de l’import puis oublié : le serveur ne le conserve pas et ne garde qu’un journal des imports (date, auteur, nombre de lignes).',
+      'L’historique des points de chaque licencié, relevé à chaque import, pour suivre sa progression.',
+      'Les personnes sans licence (parents, joueurs à l’essai) peuvent être ajoutées à la main par le bureau : nom, prénom, sexe et catégorie.',
     ],
   },
   {
@@ -34,7 +36,7 @@ const parts = (ofClub: string): Part[] => [
     items: [
       'Organiser la vie du club : entraînements, compétitions et tournois internes.',
       'Communiquer entre membres : annonces, agenda et discussion.',
-      'Suivre l’assiduité et les résultats sportifs.',
+      'Tenir le classement interne et suivre l’assiduité, la progression des points et les résultats sportifs.',
       'Aucune utilisation commerciale, aucune publicité, aucun profilage.',
     ],
   },
@@ -52,7 +54,8 @@ const parts = (ofClub: string): Part[] => [
     t: 'success',
     title: 'Qui peut les voir',
     items: [
-      `Les membres connectés ${ofClub} voient les noms, les points, l’assiduité, les annonces, les messages et les résultats de tournoi.`,
+      `Les membres connectés ${ofClub} voient le nom, le sexe, la catégorie, les points, le classement et la progression des joueurs du club (licenciés et personnes ajoutées par le bureau), l’assiduité des adultes, les annonces, les messages et les résultats de tournoi.`,
+      'Le n° et le type de licence ne sont visibles que par le bureau, par l’intéressé et par ses parents rattachés.',
       'Ton e-mail et tes rattachements ne sont visibles que par le bureau et l’administrateur, pour la gestion du club.',
       'L’application est fermée : il faut un compte et le code du club pour y entrer.',
     ],
@@ -65,6 +68,7 @@ const parts = (ofClub: string): Part[] => [
       'Les données sont stockées chez les hébergeurs techniques de l’API et de la base de données de l’application.',
       'Elles ne sont ni vendues, ni louées, ni utilisées pour de la publicité.',
       'Sur ton téléphone, l’application ne garde que ton jeton de connexion, dans le stockage sécurisé de l’appareil.',
+      'Pour le bureau, pendant un import : l’application travaille sur une copie temporaire du fichier choisi, effacée du téléphone dès que l’import est appliqué ou abandonné.',
     ],
   },
   {
@@ -75,6 +79,7 @@ const parts = (ofClub: string): Part[] => [
       'Tes données sont conservées tant que ton compte existe.',
       'Tu peux supprimer ton compte immédiatement depuis Mon compte : ton compte et tes rattachements sont effacés ; tes messages et annonces restent visibles, signés « Ancien membre ».',
       'Les fiches de licenciés et les résultats sportifs restent gérés par le club.',
+      'Un joueur qui n’est plus licencié n’apparaît plus dans les listes ni dans le classement, et sa fiche est masquée aux membres : seul son nom reste dans les résultats des tournois passés. Sa fiche reste visible du bureau, de lui-même et de ses parents rattachés. Elle est conservée au plus 3 saisons, puis anonymisée.',
     ],
   },
   {
@@ -83,6 +88,7 @@ const parts = (ofClub: string): Part[] => [
     title: 'Mineurs',
     items: [
       'Les comptes des jeunes licenciés sont gérés par un parent, rattaché à l’enfant après validation du bureau.',
+      'L’assiduité d’un mineur (ou d’un joueur dont la catégorie n’est pas connue) n’est visible que par l’encadrement, l’intéressé et ses parents rattachés.',
       'Aucune photo d’un mineur n’est publiée sans l’autorisation de ses parents.',
     ],
   },

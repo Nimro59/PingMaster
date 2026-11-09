@@ -17,7 +17,7 @@ import { C, gs, sp, txt } from '@/constants/theme';
 import { useQui } from '@/hooks/useCompte';
 import { useSession } from '@/hooks/useSession';
 import type { Joueur, Lien } from '@/types';
-import { plural } from '@/utils/fmt';
+import { catLabel, plural } from '@/utils/fmt';
 
 const INTRO =
   'Choisis ton nom dans la liste des licenciés du club, puis ajoute tes enfants si tu en as. Le bureau valide chaque rattachement : tu pourras ensuite pointer la présence de chacun.';
@@ -63,7 +63,7 @@ export default function QuiScreen() {
       {total > 0 && (
         <>
           <SearchInput
-            placeholder="Nom, prénom ou n° de licence"
+            placeholder="Nom ou prénom"
             value={q}
             onChangeText={setQ}
           />
@@ -136,7 +136,7 @@ type RowProps = {
 
 const JoueurRow = memo(function JoueurRow({ j, lien, pick, canMoi, onPick }: RowProps) {
   const isLocked = !!lien && lien.statut !== 'refuse';
-  const meta = [j.licence && `Licence ${j.licence}`, j.categorie].filter(Boolean).join(' · ');
+  const meta = catLabel(j.categorie);
   return (
     <Card pad={sp.md} style={[s.card, !!pick && s.picked]}>
       <View style={[gs.row, s.top]}>
@@ -146,7 +146,7 @@ const JoueurRow = memo(function JoueurRow({ j, lien, pick, canMoi, onPick }: Row
             {j.nom.toUpperCase()} {j.prenom}
           </Text>
           {!!meta && (
-            <Text style={[txt.sub, txt.num]} numberOfLines={1}>
+            <Text style={txt.sub} numberOfLines={1}>
               {meta}
             </Text>
           )}
@@ -187,7 +187,11 @@ const NOT_YET = (
 );
 
 const NO_HIT = (
-  <Empty icon="search" title="Aucun licencié trouvé" sub="Vérifie l’orthographe ou cherche avec ton numéro de licence." />
+  <Empty
+    icon="search"
+    title="Aucun licencié trouvé"
+    sub="Vérifie l’orthographe du nom ou du prénom. Si tu n’es pas dans la liste, demande au bureau du club de t’ajouter."
+  />
 );
 
 const Gap = () => <View style={s.gap} />;

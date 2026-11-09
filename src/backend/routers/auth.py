@@ -257,6 +257,7 @@ def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_coura
             )
         cursor.execute("DELETE FROM utilisateur_joueurs WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("UPDATE utilisateur_joueurs SET valide_par = NULL WHERE valide_par = ?", (u["id"],))
+        cursor.execute("UPDATE imports SET utilisateur_id = NULL WHERE utilisateur_id = ?", (u["id"],))
         for table in ("posts", "messages"):
             cursor.execute(
                 f"UPDATE {table} SET auteur = 'Ancien membre', auteur_id = NULL WHERE auteur_id = ?", (u["id"],)

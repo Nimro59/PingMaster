@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Input } from '@/components/ui/Input';
 import { C, rad, sp, txt } from '@/constants/theme';
 import type { IconName, Joueur } from '@/types';
+import { ptsLabel } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
 type Props = {
@@ -34,7 +35,7 @@ export function PlayerPicker({ data, placeholder, onSelect, resetKey, icon = 'se
   };
 
   const pick = (j: Joueur) => {
-    setQ(`${j.nom} ${j.prenom} (${Math.round(j.points)} pts)`);
+    setQ(`${j.nom} ${j.prenom} (${ptsLabel(j.points, true)})`);
     setOpen(false);
     hap.tap();
     onSelect(j);
@@ -52,7 +53,7 @@ export function PlayerPicker({ data, placeholder, onSelect, resetKey, icon = 'se
                   <Text style={[txt.body, s.name]} numberOfLines={1}>
                     {j.nom} {j.prenom}
                   </Text>
-                  <Text style={[s.pts, txt.num]}>{Math.round(j.points)} pts</Text>
+                  <Text style={[s.pts, txt.num]}>{ptsLabel(j.points, true)}</Text>
                 </Pressable>
               ))
             ) : (

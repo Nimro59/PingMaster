@@ -1,12 +1,12 @@
 """Présences et statistiques d'assiduité."""
 import datetime as dt
-from typing import Literal
+from typing import Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from comptes import joueurs_rattaches
-from database import get_db_connection
+from comptes import joueurs_rattaches, regard
+from database import get_db_connection, rows
 from securite import a_le_role, utilisateur_courant
 
 router = APIRouter(dependencies=[Depends(utilisateur_courant)])
@@ -60,30 +60,32 @@ def noter_presence(data: PresenceModel, u: dict = Depends(utilisateur_courant)):
     return {"status": "noté"}
 
 
+def assiduites(cursor, club_id: int, joueur_id: Optional[int] = None) -> Dict[int, dict]:
+    """{joueur_id: {total, present, pourcentage}} des joueurs pointés au moins une fois."""
+    filtre, params = (" AND j.id = ?", (club_id, joueur_id)) if joueur_id is not None else ("", (club_id,))
+    cursor.execute(f"""
+        SELECT j.id, COUNT(p.id), SUM(CASE WHEN p.statut = 'present' THEN 1 ELSE 0 END)
+        FROM presences p JOIN joueurs j ON p.joueur_id = j.id
+        WHERE j.club_id = ?{filtre}
+        GROUP BY j.id
+    """, params)
+    res = {}
+    for jid, total, present in cursor.fetchall():
+        present = int(present or 0)
+        res[jid] = {"total": total, "present": present, "pourcentage": round(present / total * 100) if total else 0}
+    return res
+
+
 @router.get("/stats/assiduite")
 def get_assiduite(u: dict = Depends(utilisateur_courant)):
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("""
-        SELECT j.id, j.nom, j.prenom,
-               COUNT(p.id) AS total_seances,
-               SUM(CASE WHEN p.statut = 'present' THEN 1 ELSE 0 END) AS presences_reelles
-        FROM presences p
-        JOIN joueurs j ON p.joueur_id = j.id
-        WHERE j.club_id = ?
-        GROUP BY j.id, j.nom, j.prenom
-        ORDER BY presences_reelles DESC
-    """, (u["club_id"],))
-    stats = cursor.fetchall()
-    conn.close()
-    resultat = []
-    for joueur_id, nom, prenom, total, present in stats:
-        present = int(present or 0)
-        resultat.append({
-            "joueur_id": joueur_id,
-            "nom": f"{prenom} {nom}",
-            "total": total,
-            "present": present,
-            "pourcentage": round(present / total * 100) if total else 0,
-        })
-    return resultat
+    try:
+        vue = regard(cursor, u)
+        stats = assiduites(cursor, u["club_id"])
+        cursor.execute("SELECT id, nom, prenom, categorie, actif FROM joueurs WHERE club_id = ?", (u["club_id"],))
+        joueurs = [j for j in rows(cursor) if j["id"] in stats and vue.voit_fiche(j) and vue.voit_assiduite(j)]
+    finally:
+        conn.close()
+    joueurs.sort(key=lambda j: (-stats[j["id"]]["present"], j["id"]))
+    return [{"joueur_id": j["id"], "nom": f"{j['prenom']} {j['nom']}", **stats[j["id"]]} for j in joueurs]
