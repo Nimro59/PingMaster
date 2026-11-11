@@ -422,10 +422,53 @@ def _licencies(cursor):
         WHERE type_licence IN ('loisir', 'promotionnelle', 'traditionnelle')""")
 
 
+def _notifications(cursor):
+    """Lot 3 : appareils (jetons Expo), préférences, tickets d'envoi ; annonces importantes, événements modifiables
+    ou annulés, mentions. Dates en texte ISO UTC écrites par push.horodatage() : l'ordre des textes est celui des dates."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS appareils (
+        id {pk},
+        utilisateur_id INTEGER NOT NULL REFERENCES utilisateurs(id),
+        expo_token TEXT NOT NULL UNIQUE,
+        plateforme TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0,
+        actif INTEGER NOT NULL DEFAULT 1,
+        cree_le TEXT NOT NULL,
+        maj_le TEXT NOT NULL
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_appareils_utilisateur ON appareils(utilisateur_id)")
+    # Seulement les choix faits par la personne : sans ligne, la catégorie prend son défaut (push.CATEGORIES)
+    cursor.execute("""CREATE TABLE IF NOT EXISTS preferences_notif (
+        utilisateur_id INTEGER NOT NULL REFERENCES utilisateurs(id),
+        categorie TEXT NOT NULL,
+        active INTEGER NOT NULL,
+        PRIMARY KEY (utilisateur_id, categorie)
+    )""")
+    # Pas de clé étrangère : l'appareil peut être effacé avant la lecture du reçu
+    cursor.execute("""CREATE TABLE IF NOT EXISTS tickets_push (
+        id TEXT PRIMARY KEY,
+        appareil_id INTEGER NOT NULL,
+        cree_le TEXT NOT NULL
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_tickets_cree ON tickets_push(cree_le)")
+    for table, definition in [
+        ("posts", "important INTEGER DEFAULT 0"),
+        ("evenements", "statut TEXT DEFAULT 'prevu'"),
+        ("evenements", "motif_annulation TEXT"),
+        ("evenements", "maj_le TEXT"),
+        ("evenements", "auteur_id INTEGER"),
+        ("messages", "mentions TEXT"),  # comptes mentionnés : identifiants séparés par des virgules (« 12,15 »)
+    ]:
+        ajouter_colonne(cursor, table, definition)
+    cursor.execute("UPDATE posts SET important = 0 WHERE important IS NULL")
+    cursor.execute("UPDATE evenements SET statut = 'prevu' WHERE statut IS NULL")
+
+
 MIGRATIONS = [
     (1, "socle", _socle),
     (2, "comptes", _comptes),
     (3, "licencies", _licencies),
+    (4, "notifications", _notifications),
 ]
 
 

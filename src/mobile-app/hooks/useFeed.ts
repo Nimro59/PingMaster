@@ -14,7 +14,10 @@ export const EVT = [
 
 export type EvtKey = (typeof EVT)[number]['key'];
 export type Agenda = Evenement & { at: Date | null; isPast: boolean };
-export type NewEvt = Pick<Evenement, 'titre' | 'date' | 'heure'> & { type: EvtKey };
+export type NewEvt = Pick<Evenement, 'titre' | 'date' | 'heure' | 'lieu' | 'description'> & {
+  type: EvtKey;
+  prevenir: boolean;
+};
 
 export const evtOf = (type?: string | null) =>
   EVT.find(e => e.key === fold(type ?? '')) ?? { label: type || 'Autre', tone: 'muted' as const };
@@ -55,7 +58,7 @@ export function useFeed() {
   return {
     posts: feed.data,
     agenda,
-    next: agenda.find(e => !e.isPast),
+    next: agenda.find(e => !e.isPast && e.statut !== 'annule'),
     isRefresh: feed.isLoad || cal.isLoad,
     status: {
       feed: { isReady: feed.isReady, err: feed.err },
@@ -68,10 +71,10 @@ export function useFeed() {
 export function usePublish() {
   const [isLoad, setLoad] = useState(false);
 
-  const send = async (path: string, body: object, fail: string) => {
+  const send = async (call: () => Promise<unknown>, fail: string) => {
     setLoad(true);
     try {
-      await api.post(path, body);
+      await call();
       hap.ok();
       return true;
     } catch (e) {
@@ -83,15 +86,20 @@ export function usePublish() {
     }
   };
 
-  const addPost = async (titre: string, contenu: string) => {
-    if (!titre || !contenu) return false;
-    return send('/vestiaire', { titre, contenu, type: 'info' }, 'Impossible de publier');
-  };
+  const addPost = (titre: string, contenu: string, important: boolean) =>
+    send(() => api.post('/vestiaire', { titre, contenu, type: 'info', important }), 'Impossible de publier');
 
-  const addEvent = async ({ titre, date, heure, type }: NewEvt) => {
-    if (!titre || !date) return false;
-    return send('/evenements', { titre, date, heure, type, lieu: 'Salle' }, "Impossible de créer l'événement");
-  };
+  const delPost = (id: number) => send(() => api.del(`/vestiaire/${id}`), 'Suppression impossible');
 
-  return { isLoad, addPost, addEvent };
+  const addEvent = (evt: NewEvt) => send(() => api.post('/evenements', evt), "Impossible de créer l'événement");
+
+  const editEvent = (id: number, evt: NewEvt) =>
+    send(() => api.patch(`/evenements/${id}`, evt), "Impossible de modifier l'événement");
+
+  const cancelEvent = (id: number, motif: string, prevenir: boolean) =>
+    send(() => api.post(`/evenements/${id}/annulation`, { motif: motif || null, prevenir }), "Impossible d'annuler");
+
+  const delEvent = (id: number) => send(() => api.del(`/evenements/${id}`), 'Suppression impossible');
+
+  return { isLoad, addPost, delPost, addEvent, editEvent, cancelEvent, delEvent };
 }

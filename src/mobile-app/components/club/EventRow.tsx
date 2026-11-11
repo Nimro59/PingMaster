@@ -7,18 +7,24 @@ import { evtOf, type Agenda } from '@/hooks/useFeed';
 import type { IconName } from '@/types';
 import { monthShort } from '@/utils/fmt';
 
-export function EventRow({ evt, elevated }: { evt: Agenda; elevated?: boolean }) {
-  const { titre, date, heure, lieu, at, isPast } = evt;
+type Props = { evt: Agenda; elevated?: boolean; isHot?: boolean; onPress?: () => void };
+
+export function EventRow({ evt, elevated, isHot, onPress }: Props) {
+  const { titre, date, heure, lieu, at, isPast, statut, motif_annulation } = evt;
   const { label, tone: t } = evtOf(evt.type);
   const { fg, bg } = tone[t];
+  const isOff = statut === 'annule';
   return (
-    <Card elevated={elevated} style={[s.card, isPast && s.past]}>
+    <Card elevated={elevated} onPress={onPress} style={[s.card, (isPast || isOff) && s.past, isHot && s.hot]}>
       <View style={[s.tile, { backgroundColor: bg }]}>
         <Text style={[s.day, txt.num, { color: fg }]}>{at?.getDate() ?? '–'}</Text>
         {!!at && <Text style={[s.mon, { color: fg }]}>{monthShort(at)}</Text>}
       </View>
       <View style={[gs.fill, s.info]}>
-        <Badge label={label} tone={t} />
+        <View style={[gs.row, s.badges]}>
+          <Badge label={label} tone={t} />
+          {isOff && <Badge label="Annulé" tone="danger" />}
+        </View>
         <Text style={elevated ? txt.h2 : txt.body} numberOfLines={2}>
           {titre}
         </Text>
@@ -26,6 +32,7 @@ export function EventRow({ evt, elevated }: { evt: Agenda; elevated?: boolean })
           <Meta icon="time-outline" label={at ? heure : `${date} ${heure}`} />
           <Meta icon="location-outline" label={lieu} />
         </View>
+        {isOff && !!motif_annulation && <Text style={txt.sub}>{motif_annulation}</Text>}
       </View>
     </Card>
   );
@@ -46,6 +53,8 @@ function Meta({ icon, label }: { icon: IconName; label?: string | null }) {
 const s = StyleSheet.create({
   card: { flexDirection: 'row', gap: sp.md },
   past: { opacity: 0.5 },
+  hot: { borderColor: C.primary },
+  badges: { gap: sp.xs },
   tile: { width: 56, minHeight: 64, borderRadius: rad.md, alignItems: 'center', justifyContent: 'center' },
   day: { fontSize: 22, lineHeight: 26, fontWeight: '800' },
   mon: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },

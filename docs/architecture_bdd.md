@@ -82,6 +82,7 @@ La fonction `initialiser_db()` est appelée au **démarrage de l'API** (gestionn
 | 1 | `socle` | Schéma d'origine (`CREATE TABLE IF NOT EXISTS`) et anciennes mises à niveau (ajout de `joueurs.licence`, de `messages.club_id` / `messages.contenu`, de `matchs.points_perdus`, de `matchs_tournoi.ordre`, etc.). Ces dernières sont tentées une par une avec `rollback()` en cas d'échec (indispensable sous PostgreSQL, où la moindre erreur invalide toute la transaction en cours) : une base créée par une version antérieure de l'API arrive ainsi dans le même état qu'une base neuve. |
 | 2 | `comptes` | Lot 1 : tables `club` (créée avec **une ligne** : id `1`, nom `'Mon club'`, le vrai nom étant saisi dans l'écran d'administration), `utilisateurs` et `utilisateur_joueurs` ; colonnes `club_id INTEGER DEFAULT 1` sur `joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs` ; `actif INTEGER DEFAULT 1`, `sexe`, `categorie`, `type_licence` sur `joueurs` ; `auteur_id` sur `posts` et `messages` ; index `idx_uj_joueur` et `idx_messages_club`. Les lignes existantes reçoivent `club_id = 1` et `actif = 1` (valeurs par défaut). Les anciens messages dont `club_id` n'est pas `1` (l'ancienne application envoyait l'identifiant d'un club de démonstration : `2`, `Date.now()`…) ou est `NULL` sont rattachés au club 1 (`UPDATE messages SET club_id = 1`). Rien n'est supprimé ; aucune autre donnée n'est réécrite. |
 | 3 | `licencies` | Lot 2 : colonne `joueurs.maj_le` ; tables `points_historique` (index unique `idx_ph_jour`) et `imports` ; licences vides ou faites d'espaces remises à `NULL` ; vocabulaire de `type_licence` converti en une seule instruction (`traditionnelle` → `competition`, `promotionnelle` → `loisir`, ancien `loisir` → `non_licencie` ; voir §4). Ajouts seulement : rien n'est supprimé. |
+| 4 | `notifications` | Lot 3 : tables `appareils`, `preferences_notif` et `tickets_push` ; colonnes `posts.important`, `evenements.statut`, `motif_annulation`, `maj_le` et `auteur_id`, `messages.mentions`. Les lignes existantes reçoivent `important = 0` et `statut = 'prevu'`. Ajouts seulement. |
 
 La base de production, déjà en lot 1 (`[1, 2]`), ne reçoit que la migration 3 au premier démarrage de l'API 1.3.0. Une base plus ancienne (sans `schema_version`) passe par les migrations 1, 2 et 3. Dans les deux cas, `schema_version` contient ensuite `[1, 2, 3]`. Pour le lot 1, une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). Pour le lot 2, une nouvelle copie de cette base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 3 : `[1, 2, 3]`, mêmes comptages de lignes dans les 9 tables d'origine, licences conservées, `points_historique.points` en double précision. `tests/test_api.py` vérifie ces passages sur chaque moteur lorsqu'il démarre sur une base vide : base « socle » avec des données anciennes → migrations 1 et 2 (`[1, 2]`), puis joueurs écrits avec l'ancien vocabulaire → migration 3, lancée deux fois de suite (`[1, 2, 3]`, lignes conservées, licences vides à `NULL`, nouveau vocabulaire, rattachement au club 1 des messages d'autres `club_id` et sans `club_id`).
 
@@ -261,6 +262,7 @@ Le journal ne contient **que des comptes** : ni nom de fichier, ni contenu, ni n
 | `type` | `TEXT` | défaut `'info'` | Catégorie |
 | `club_id` | `INTEGER` | défaut `1` | Club |
 | `auteur_id` | `INTEGER` | facultatif | Compte auteur (`NULL` pour les annonces antérieures au lot 1 ou après suppression du compte) |
+| `important` | `INTEGER` | défaut `0` | `1` : annonce importante, notifiée au club (migration 4 ; bureau et admin seulement) |
 
 ### `evenements` — agenda du club
 
@@ -274,6 +276,10 @@ Le journal ne contient **que des comptes** : ni nom de fichier, ni contenu, ni n
 | `lieu` | `TEXT` | défaut `'Salle du Club'` | Lieu |
 | `description` | `TEXT` | facultatif | Informations complémentaires |
 | `club_id` | `INTEGER` | défaut `1` | Club |
+| `statut` | `TEXT` | défaut `'prevu'` | `prevu` ou `annule` : un événement annulé reste dans l'agenda (migration 4) |
+| `motif_annulation` | `TEXT` | facultatif | Motif affiché dans l'agenda, jamais dans une notification |
+| `maj_le` | `TEXT` | facultatif | Dernière modification (ISO UTC) |
+| `auteur_id` | `INTEGER` | facultatif | Compte créateur : avec le bureau et l'admin, seul à pouvoir modifier, annuler ou supprimer (`NULL` avant le lot 3 ou après suppression du compte) |
 
 ### `tournois` — en-tête d'un tournoi interne
 
@@ -322,7 +328,31 @@ Le journal ne contient **que des comptes** : ni nom de fichier, ni contenu, ni n
 | `date` | `TIMESTAMP` | défaut maintenant | Horodatage (UTC) |
 | `auteur_id` | `INTEGER` | facultatif | Compte expéditeur (`NULL` pour les messages antérieurs au lot 1 ou après suppression du compte) |
 
+| `mentions` | `TEXT` | facultatif | Comptes mentionnés (`@`), identifiants séparés par des virgules (`12,15`) ; 10 au plus (migration 4) |
+
 Index `idx_messages_club (club_id, id)` pour la lecture des 50 derniers messages.
+
+### `appareils` — téléphones qui reçoivent les notifications (migration 4)
+
+| Colonne | Type | Contraintes | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `SERIAL` / `INTEGER` | clé primaire | |
+| `utilisateur_id` | `INTEGER` | `NOT NULL`, → `utilisateurs` | Compte connecté sur ce téléphone (un jeton repris par un autre compte change de propriétaire) |
+| `expo_token` | `TEXT` | `NOT NULL`, **unique** | Jeton Expo (`ExponentPushToken[…]`) ; jamais renvoyé par l'API ni écrit dans le journal |
+| `plateforme` | `TEXT` | `NOT NULL` | `android` |
+| `version` | `INTEGER` | défaut `0` | `jeton_version` du compte à l'enregistrement : différente = session coupée, plus d'envoi |
+| `actif` | `INTEGER` | défaut `1` | `0` : désinscrit chez Expo (`DeviceNotRegistered`) |
+| `cree_le`, `maj_le` | `TEXT` | `NOT NULL` | ISO UTC ; `maj_le` rafraîchi au plus une fois par jour par l'app |
+
+Index `idx_appareils_utilisateur`. 10 appareils au plus par compte.
+
+### `preferences_notif` — choix de notifications (migration 4)
+
+Clé primaire (`utilisateur_id`, `categorie`), `active` 0/1. Seuls les choix faits par la personne sont enregistrés : sans ligne, la catégorie prend son défaut (`push.CATEGORIES` : `annonces` activée ; `evenements`, `mentions`, `messages` coupées).
+
+### `tickets_push` — tickets d'envoi Expo en attente de reçu (migration 4)
+
+`id` (identifiant du reçu Expo, clé primaire), `appareil_id` (sans clé étrangère), `cree_le` ; index `idx_tickets_cree`. Lus 15 minutes après l'envoi, effacés au bout de 24 à 48 h par la tâche quotidienne.
 
 ---
 

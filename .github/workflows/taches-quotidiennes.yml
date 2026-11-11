@@ -1,0 +1,37 @@
+name: Tâches quotidiennes
+
+on:
+  schedule:
+    - cron: "7 18 * * *"
+      timezone: "Europe/Paris"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: taches-quotidiennes
+  cancel-in-progress: false
+
+jobs:
+  taches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      API: https://pingmaster-api.onrender.com
+    steps:
+      - name: Réveil du serveur
+        run: |
+          for i in 1 2 3 4 5; do
+            if curl -fsS --max-time 75 -H "Accept: application/json" "$API/" | grep -q '"online"'; then exit 0; fi
+            echo "Tentative $i : serveur pas encore prêt"
+            sleep 15
+          done
+          echo "::error::API injoignable"
+          exit 1
+      - name: Tâches du jour
+        env:
+          TASKS_TOKEN: ${{ secrets.TASKS_TOKEN }}
+        run: |
+          test -n "$TASKS_TOKEN" || { echo "::error::Secret TASKS_TOKEN absent"; exit 1; }
+          curl -sS --fail-with-body --max-time 120 --retry 2 --retry-delay 20 \
+            -X POST -H "X-Tasks-Token: $TASKS_TOKEN" "$API/taches/quotidiennes"

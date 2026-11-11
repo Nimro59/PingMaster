@@ -225,10 +225,12 @@ export type Fiche = Sportif & {
 export type Post = {
   id: number;
   auteur: string;
+  auteur_id?: number | null;
   date: string;
   titre: string;
   contenu: string;
   type?: string;
+  important?: boolean;
 };
 
 export type Evenement = {
@@ -239,6 +241,9 @@ export type Evenement = {
   type: string;
   lieu: string;
   description?: string | null;
+  statut?: 'prevu' | 'annule';
+  motif_annulation?: string | null;
+  auteur_id?: number | null;
 };
 
 export type Statut = 'inscription' | 'poules' | 'tableau' | 'termine';
@@ -283,7 +288,14 @@ export type Message = {
   auteur: string;
   contenu: string;
   date: string;
+  mentions?: number[];
 };
+
+export type Membre = { id: number; prenom: string; nom: string };
+
+export type Pref = { categorie: string; libelle: string; active: boolean };
+
+export type Essai = { appareils: number; acceptes: number; ecartes: number; erreurs: Record<string, number> };
 
 export type Live = {
   match_id: string;

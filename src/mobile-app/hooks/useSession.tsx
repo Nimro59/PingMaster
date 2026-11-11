@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { api, errMsg, errStatus, setOnDeny, setOnExpire, setToken } from '@/hooks/useApi';
 import type { ClubInfo, Lien, Moi, Role, Session } from '@/types';
 import { clearJeton, dropOld, loadJeton, saveJeton } from '@/utils/jeton';
+import { pushForget, pushOut } from '@/utils/push';
 import { atLeast } from '@/utils/roles';
 
 export type Inscription = {
@@ -57,9 +58,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await clearJeton();
   }, []);
 
-  const logout = useCallback(() => end(), [end]);
+  // Session expiry keeps the phone registered (club news still arrive); a voluntary logout removes it.
+  const logout = useCallback(() => {
+    pushOut();
+    return end();
+  }, [end]);
 
-  const logoutWith = useCallback((notice: string) => end(notice), [end]);
+  const logoutWith = useCallback(
+    (notice: string) => {
+      pushForget();
+      return end(notice);
+    },
+    [end],
+  );
 
   const refresh = useCallback(async () => {
     const at = gen.current;

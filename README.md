@@ -6,7 +6,7 @@ Projet personnel conçu et développé par un joueur licencié et juge-arbitre, 
 
 | | |
 | :--- | :--- |
-| **Version** | API 1.3.1, application 1.2.0 mise à jour par `eas update` (novembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
+| **Version** | API 1.4.0, application 1.2.0 mise à jour par `eas update` (novembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
 | **Plateformes** | Android (build EAS) · iOS et web via Expo |
 | **Statut** | Version fonctionnelle, en développement actif |
 

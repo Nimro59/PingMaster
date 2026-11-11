@@ -3,7 +3,7 @@
 | | |
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (barème des points, catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import) |
-| **Version** | 1.3.1 |
+| **Version** | 1.4.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
 | **Dernière mise à jour** | 9 novembre 2026 (lot 2) |
@@ -22,6 +22,7 @@
 10. [Tournois internes](#10-tournois-internes)
 11. [Scores en direct](#11-scores-en-direct)
 12. [Correspondance écrans de l'application ↔ routes](#12-correspondance-écrans-de-lapplication--routes)
+13. [Notifications et tâche quotidienne](#13-notifications-et-tâche-quotidienne)
 
 ---
 
@@ -98,7 +99,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.3.1", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.4.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 
@@ -454,10 +455,14 @@ Exemple de réponse de `GET /stats/assiduite` :
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/vestiaire` | membre | Annonces du club, de la plus récente à la plus ancienne (avec `auteur` et `auteur_id`). | — |
-| `POST` | `/vestiaire` | entraineur | Publie une annonce. **L'auteur est le compte connecté** (« Prénom Nom ») : un champ `auteur` envoyé est ignoré. | `{"titre": "Match ce week-end", "contenu": "Rendez-vous 13h30 à la salle.", "type": "info"}` |
-| `GET` | `/evenements` | membre | Agenda du club, trié par date puis heure. | — |
-| `POST` | `/evenements` | entraineur | Ajoute un événement. | `{"titre": "Entraînement dirigé", "date": "03-11-2026", "heure": "19:00", "type": "entrainement", "lieu": "Salle"}` |
+| `GET` | `/vestiaire` | membre | Annonces du club, de la plus récente à la plus ancienne (avec `auteur`, `auteur_id`, `important`). | — |
+| `POST` | `/vestiaire` | entraineur | Publie une annonce. **L'auteur est le compte connecté** : un champ `auteur` envoyé est ignoré. `important: true` (bureau et admin seulement, `403` sinon) notifie le club (catégorie `annonces`). Titre 120 caractères, texte 5 000. | `{"titre": "Match ce week-end", "contenu": "Rendez-vous 13h30 à la salle.", "type": "info", "important"?: false}` |
+| `DELETE` | `/vestiaire/{id}` | auteur, bureau, admin | Supprime une annonce. Personne n'est prévenu. | — |
+| `GET` | `/evenements` | membre | Agenda du club, trié par date puis heure, avec `statut` (`prevu`/`annule`), `motif_annulation`, `auteur_id`. | — |
+| `POST` | `/evenements` | entraineur | Ajoute un événement. `prevenir` absent : faux pour un entraînement, vrai sinon ; seul un événement à venir est notifié (catégorie `evenements`). | `{"titre": "Entraînement dirigé", "date": "03-11-2026", "heure": "19:00", "type": "entrainement", "lieu": "Salle du club", "description"?: "", "prevenir"?: false}` |
+| `PATCH` | `/evenements/{id}` | auteur, bureau, admin | Modifie les champs envoyés. Notifie seulement si la date, l'heure ou le lieu changent (et `prevenir`). `409` si annulé. | mêmes champs, tous facultatifs |
+| `POST` | `/evenements/{id}/annulation` | auteur, bureau, admin | Annule (l'événement reste dans l'agenda). Le motif n'apparaît jamais dans la notification. `409` si déjà annulé. | `{"motif"?: "…", "prevenir"?: true}` |
+| `DELETE` | `/evenements/{id}` | auteur, bureau, admin | Supprime sans prévenir (pour prévenir : annuler). | — |
 
 Types d'événements utilisés par l'application : `entrainement`, `match`, `reunion`.
 
@@ -467,8 +472,9 @@ Types d'événements utilisés par l'application : `entrainement`, `match`, `reu
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/chat` | membre | Envoie un message dans le salon du club du compte. **Auteur et club viennent du compte** (champs `auteur` / `club_id` envoyés ignorés). Espaces autour retirés. | `{"contenu": "Table 3 libre !"}` (1 à 2 000 caractères) |
-| `GET` | `/chat` | membre | Les **50 derniers** messages du club, du plus ancien au plus récent : `[{"id", "club_id", "auteur", "auteur_id", "contenu", "date"}]` (`auteur_id` : `null` pour un ancien membre). | — |
+| `POST` | `/chat` | membre | Envoie un message dans le salon du club du compte. **Auteur et club viennent du compte** (champs `auteur` / `club_id` envoyés ignorés). Espaces autour retirés. `mentions` : comptes actifs du club (10 au plus, soi exclu), notifiés (catégorie `mentions` ; au plus 1 toutes les 2 min par couple, 30 par heure et par auteur) ; les autres abonnés à `messages` reçoivent au plus 1 notification toutes les 10 min. Le texte du message n'est jamais dans une notification. | `{"contenu": "Table 3 libre @Léa Dupont !", "mentions"?: [12]}` (1 à 2 000 caractères) |
+| `GET` | `/chat/membres` | membre | Comptes actifs du club, pour proposer les mentions : `[{"id", "prenom", "nom"}]`. | — |
+| `GET` | `/chat` | membre | Les **50 derniers** messages du club, du plus ancien au plus récent : `[{"id", "club_id", "auteur", "auteur_id", "contenu", "date", "mentions"}]` (`auteur_id` : `null` pour un ancien membre ; `mentions` : liste d'identifiants). | — |
 
 `GET /chat` **remplace** l'ancienne route `GET /chat/{club_id}` (supprimée, `404`). L'application interroge cette route toutes les 2 secondes lorsque l'écran de discussion est ouvert (`POLL.chat`).
 
@@ -557,3 +563,20 @@ Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules)
 | Indicateur serveur | `useServer` | `GET /` |
 
 Toutes ces routes, sauf `GET /` et `/auth/*`, sont appelées avec l'en-tête `Authorization` ajouté par `useApi.ts` ; l'envoi du fichier d'import passe par `api.send` (`FormData`, sans `Content-Type` imposé : la plateforme ajoute la limite multipart). Depuis le lot 2, l'application n'appelle plus `POST /match` (bouton « Saisir un match » retiré) ni `GET /joueur/{id}/historique` (ancien écran Profil joueur remplacé par la fiche) : ces routes restent jusqu'au lot 7. Elle n'appelle plus non plus `GET /stats/assiduite` (le classement passe par `GET /classement`), qui reste disponible ; `GET /joueur/{nom}` n'est appelée par aucun écran.
+
+---
+
+## 13. Notifications et tâche quotidienne
+
+Service d'envoi : `push.py` → API Expo (`exp.host`), lots de 100, en tâche de fond après la réponse. Destinataires : comptes actifs du club, appareil actif dont la session n'a pas été coupée (`version` = `jeton_version`), catégorie active (choix du compte, sinon défaut), jamais l'auteur. Variable Render `PUSH_POUR` : absente = tout le monde ; `aucun` = aucun envoi (arrêt d'urgence) ; liste d'identifiants = seulement ces comptes (mode d'essai). Le journal ne contient que des compteurs.
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone (10 au plus par compte). Un jeton déjà connu passe au compte connecté. `422` si jeton ou plateforme invalides. | `{"token": "ExponentPushToken[…]", "plateforme": "android"}` |
+| `POST` | `/appareils/retrait` | **sans session** | Retire le téléphone qui détient ce jeton (déconnexion, autorisation retirée). Réponse toujours identique ; 30 par heure et par adresse IP (`429`). | `{"token": "ExponentPushToken[…]"}` |
+| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces` (activée par défaut), `evenements`, `mentions`, `messages` (coupées par défaut). | — |
+| `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue). | `{"active": true}` |
+| `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo). | — |
+| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
+
+Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}`, `/chat`, `/notifications`.

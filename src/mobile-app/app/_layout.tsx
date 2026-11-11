@@ -8,6 +8,7 @@ import 'react-native-reanimated';
 import { Btn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { C } from '@/constants/theme';
+import { usePush } from '@/hooks/usePush';
 import { SessionProvider, useSession } from '@/hooks/useSession';
 
 export const unstable_settings = {
@@ -49,6 +50,7 @@ function RootStack() {
   const router = useRouter();
   const { moi, isReady, isAuth, isNew, err, refresh, clearNew } = useSession();
   const isMdp = !!moi?.doit_changer_mdp;
+  usePush();
 
   // The new account only becomes reachable once the guards re-render, so the redirect lives here.
   useEffect(() => {
@@ -86,6 +88,7 @@ function RootStack() {
         <Stack.Screen name="qui" />
         <Stack.Screen name="compte" />
         <Stack.Screen name="admin" />
+        <Stack.Screen name="notifications" />
       </Stack.Protected>
       <Stack.Protected guard={isAuth}>
         <Stack.Screen name="mdp" />

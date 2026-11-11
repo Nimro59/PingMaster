@@ -1,6 +1,7 @@
 import { api } from '@/hooks/useApi';
 import { useSession } from '@/hooks/useSession';
 import { useSubmit } from '@/hooks/useSubmit';
+import { registerPush } from '@/utils/push';
 
 export const MIN_MDP = 8;
 
@@ -17,6 +18,8 @@ export function useMdp() {
       await setJeton(jeton);
       if (moi) setMoi({ ...moi, doit_changer_mdp: false });
       await refresh();
+      // The session version changed: the phone must be registered again with it.
+      if (moi) registerPush(moi.id, true, () => true);
     });
 
   return { isLoad, err, save };

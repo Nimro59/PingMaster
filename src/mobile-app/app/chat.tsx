@@ -1,22 +1,25 @@
 import { useRef } from 'react';
-import { FlatList, KeyboardAvoidingView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
 import { Screen } from '@/components/ui/Screen';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
-import { MAX_MSG, useChat } from '@/hooks/useChat';
-import type { Message } from '@/types';
+import { MAX_MSG, tagOf, useChat } from '@/hooks/useChat';
+import type { Membre, Message } from '@/types';
 import { ago } from '@/utils/fmt';
 
-type BubbleProps = { m: Message; isMe: boolean; isFirst: boolean };
+type BubbleProps = { m: Message; isMe: boolean; isFirst: boolean; tags: string[]; meTag: string | null };
 
 // Messages written before accounts existed, or by deleted accounts, have no author id: their name groups them.
 const who = (m?: Message) => m?.auteur_id ?? m?.auteur;
 
 export default function ChatScreen() {
-  const { club, msgs, draft, setDraft, send, isReady, err, meId } = useChat();
+  const { club, msgs, draft, setDraft, send, isReady, err, meId, membres, sugg, pick } = useChat();
+  const byId = new Map(membres.map(m => [m.id, m]));
+  const tagsOf = (m: Message) => (m.mentions ?? []).flatMap(id => (byId.has(id) ? [tagOf(byId.get(id) as Membre)] : []));
+  const me = meId !== null ? byId.get(meId) : undefined;
   const ref = useRef<FlatList<Message>>(null);
   const toEnd = () => ref.current?.scrollToEnd({ animated: true });
 
@@ -41,6 +44,8 @@ export default function ChatScreen() {
               m={item}
               isMe={item.auteur_id !== null && item.auteur_id === meId}
               isFirst={who(msgs[index - 1]) !== who(item)}
+              tags={tagsOf(item)}
+              meTag={me && item.mentions?.includes(me.id) ? tagOf(me) : null}
             />
           )}
           contentContainerStyle={[s.list, !msgs.length && s.grow]}
@@ -50,6 +55,20 @@ export default function ChatScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
         />
+        {sugg.length > 0 && (
+          <View style={s.sugg}>
+            {sugg.map(m => (
+              <Pressable
+                key={m.id}
+                onPress={() => pick(m)}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.suggRow, pressed && s.pressed]}
+              >
+                <Text style={txt.body}>{`${m.prenom} ${m.nom}`}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
         <View style={[gs.row, s.bar]}>
           <Input
             value={draft}
@@ -77,12 +96,29 @@ export default function ChatScreen() {
   );
 }
 
-function Bubble({ m, isMe, isFirst }: BubbleProps) {
+// « @Prénom Nom » of the stored mentions stands out; a mention of me even more.
+function parts(text: string, tags: string[]) {
+  if (!tags.length) return [text];
+  const re = new RegExp(`(${tags.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'g');
+  return text.split(re);
+}
+
+function Bubble({ m, isMe, isFirst, tags, meTag }: BubbleProps) {
   return (
     <View style={[s.msg, isMe ? s.mine : s.theirs, isFirst && s.first]}>
       {!isMe && isFirst && <Text style={[txt.caption, s.author]}>{m.auteur}</Text>}
       <View style={[s.bubble, isMe ? s.bubbleMe : s.bubbleThem]}>
-        <Text style={[s.text, isMe && s.textMe]}>{m.contenu}</Text>
+        <Text style={[s.text, isMe && s.textMe]}>
+          {parts(m.contenu, tags).map((p, i) =>
+            tags.includes(p) ? (
+              <Text key={i} style={[s.tag, p === meTag && s.tagMe]}>
+                {p}
+              </Text>
+            ) : (
+              p
+            ),
+          )}
+        </Text>
       </View>
       <Text style={s.time}>{ago(m.date)}</Text>
     </View>
@@ -108,6 +144,11 @@ const s = StyleSheet.create({
   text: { color: C.textMain, fontSize: 15, lineHeight: 21, fontWeight: '500' },
   textMe: { color: C.white },
   time: { color: C.textMuted, fontSize: 11, marginTop: sp.xs, marginHorizontal: sp.xs },
+  tag: { fontWeight: '700', color: C.accent },
+  tagMe: { color: C.white, backgroundColor: C.accentMuted },
+  sugg: { borderTopWidth: 1, borderTopColor: C.divider, backgroundColor: C.bgCard },
+  suggRow: { paddingHorizontal: sp.lg, paddingVertical: sp.md },
+  pressed: { backgroundColor: C.bgElevated },
   bar: {
     gap: sp.sm,
     paddingHorizontal: sp.lg,

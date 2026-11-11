@@ -243,8 +243,8 @@ def retirer_rattachement(lien_id: int, u: dict = Depends(utilisateur_courant)):
 
 @router.delete("/moi")
 def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_courant)):
-    """Suppression du compte (RGPD) : rattachements effacés, messages et annonces anonymisés.
-    Les fiches licenciés restent (données du club)."""
+    """Suppression du compte (RGPD) : rattachements, appareils et préférences de notification effacés,
+    messages, annonces et événements anonymisés. Les fiches licenciés restent (données du club)."""
     if not verifier(data.mdp, u["mdp_hash"]):
         raise HTTPException(status_code=400, detail="Mot de passe incorrect.")
     conn = get_db_connection()
@@ -255,6 +255,12 @@ def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_coura
                 status_code=409,
                 detail="Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte.",
             )
+        # Dans cet ordre : les tickets n'ont pas de clé étrangère, les appareils et préférences en ont une (PostgreSQL)
+        cursor.execute("DELETE FROM tickets_push WHERE appareil_id IN "
+                       "(SELECT id FROM appareils WHERE utilisateur_id = ?)", (u["id"],))
+        cursor.execute("DELETE FROM appareils WHERE utilisateur_id = ?", (u["id"],))
+        cursor.execute("DELETE FROM preferences_notif WHERE utilisateur_id = ?", (u["id"],))
+        cursor.execute("UPDATE evenements SET auteur_id = NULL WHERE auteur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM utilisateur_joueurs WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("UPDATE utilisateur_joueurs SET valide_par = NULL WHERE valide_par = ?", (u["id"],))
         cursor.execute("UPDATE imports SET utilisateur_id = NULL WHERE utilisateur_id = ?", (u["id"],))

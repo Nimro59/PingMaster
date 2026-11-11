@@ -2,6 +2,34 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.4.0] — Lot 3 : notifications push — 2026-11-11
+
+**Pas de nouvel APK** (expo-notifications, Firebase et l'autorisation Android sont déjà dans l'APK 1.2.0). L'API passe en
+1.4.0 ; l'application reste en 1.2.0 et reçoit ce lot par `eas update`. Plan et décisions : `docs/plan/06-plan-lot3.md`.
+
+### Serveur
+- Migration 4 « notifications » : tables `appareils`, `preferences_notif`, `tickets_push` ; colonnes `posts.important`,
+  `evenements.statut` / `motif_annulation` / `maj_le` / `auteur_id`, `messages.mentions`.
+- Service `push.py` (API Expo, lots de 100, nouvel essai sur 429/5xx, tickets puis reçus, jetons d'un autre projet écartés,
+  appareils désinscrits désactivés, journal en compteurs seulement). Variable `PUSH_POUR` : mode d'essai et arrêt d'urgence.
+- Déclencheurs : annonce « Importante » (bureau et admin), événement créé / modifié (date, heure, lieu) / annulé, mention `@`,
+  tous les messages (au plus 1 notification / 10 min). Par défaut, seules les annonces importantes sont activées.
+- Routes : `/moi/appareils`, `/appareils/retrait` (sans session), `/moi/notifications` (+ essai), `/chat/membres`,
+  `PATCH` / annulation / `DELETE` d'un événement (auteur, bureau, admin), `DELETE /vestiaire/{id}`, `/taches/quotidiennes`.
+- Workflow GitHub `taches-quotidiennes.yml` (18 h 07, heure de Paris) : réveil du serveur, reçus et ménage des appareils.
+- `DELETE /moi` efface aussi appareils, préférences et tickets ; `.gitignore` ignore toute clé `*firebase-adminsdk*.json`.
+
+### Application
+- Carte « Reste informé » sur l'accueil (jamais au premier lancement), écran Réglages → Notifications (catégories,
+  état du téléphone, notification d'essai). Jeton jamais demandé sans autorisation ; retiré à la déconnexion (même hors ligne).
+- Appui sur une notification : ouverture de l'annonce, de l'événement (mis en valeur), de la discussion ou des réglages.
+- Formulaire d'événement : lieu, description, « Prévenir les membres » (décoché pour un entraînement), modification,
+  annulation avec motif, suppression. Badge « Annulé » ; badge « Importante » et suppression d'une annonce.
+- Discussion : suggestions `@` et mise en valeur des mentions. Confidentialité : notifications, Expo et Google (hors UE).
+
+### À faire pour la mise en service
+- Gabriel : clé FCM v1 (Firebase → expo.dev), `TASKS_TOKEN` (Render et GitHub), `PUSH_POUR` le temps des essais.
+
 ## [1.3.1] — Catégorie Junior 4 et animations — 2026-11-09
 
 - Catégorie `J4` (Junior 4) ajoutée : choix dans la fiche d'un licencié, lecture de « J4 » / « Junior 4 » à l'import,

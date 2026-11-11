@@ -1,0 +1,38 @@
+"""Tâches planifiées, lancées chaque jour par le workflow GitHub « Tâches quotidiennes ».
+
+Variable d'environnement, relue à chaque appel :
+- TASKS_TOKEN : secret partagé avec le workflow (en-tête X-Tasks-Token), 32 caractères au moins.
+"""
+import hmac
+import os
+from typing import Optional
+
+from fastapi import APIRouter, Header, HTTPException, Request
+
+import push
+from securite import noter_echec, verifier_limite
+
+router = APIRouter()
+
+MIN_SECRET = 32
+
+
+@router.post("/taches/quotidiennes")
+def taches_quotidiennes(request: Request, x_tasks_token: Optional[str] = Header(default=None)):
+    """Reçus en attente, tickets de plus de 24 h, appareils inutiles. La réponse s'affiche dans le journal GitHub :
+    elle ne contient que des compteurs. Idempotente."""
+    secret = (os.getenv("TASKS_TOKEN") or "").strip()
+    # Indispensable : compare_digest(b"", b"") vaut vrai, un en-tête vide ouvrirait la route
+    if len(secret) < MIN_SECRET:
+        raise HTTPException(status_code=503, detail="Tâches indisponibles : TASKS_TOKEN absente ou trop courte.")
+    verifier_limite(request)
+    # Sur des octets : sur des str, compare_digest lève une erreur dès qu'un caractère n'est pas ASCII
+    if not hmac.compare_digest((x_tasks_token or "").strip().encode(), secret.encode()):
+        noter_echec(request)
+        raise HTTPException(status_code=401, detail="Jeton de tâche invalide.")
+    try:
+        return push.quotidien()
+    except Exception as e:
+        # Comme les tâches de fond : la classe seulement, le message pourrait contenir un jeton
+        print(f"[notif] échec de la tâche quotidienne : {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Échec de la tâche quotidienne.") from None

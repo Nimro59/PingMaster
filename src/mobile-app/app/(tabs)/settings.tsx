@@ -13,6 +13,7 @@ import { Header } from '@/components/ui/Header';
 import { Screen } from '@/components/ui/Screen';
 import { Toggle } from '@/components/ui/Toggle';
 import { C, gs, sp, txt } from '@/constants/theme';
+import { PERM_LABEL, usePerm } from '@/hooks/useNotifs';
 import { useSession } from '@/hooks/useSession';
 import { stamp } from '@/utils/fmt';
 
@@ -28,6 +29,7 @@ export default function SettingsScreen() {
   const router = useRouter();
   const { moi, club, can } = useSession();
   const [isAppelOpen, setAppelOpen] = useState(false);
+  const { perm } = usePerm();
   const name = moi ? `${moi.prenom} ${moi.nom}` : '';
   const toCompte = () => router.push('/compte');
 
@@ -69,7 +71,13 @@ export default function SettingsScreen() {
         </Group>
 
         <Group title="Préférences">
-          <Row icon="notifications-outline" t="primary" label="Notifications" right={<Toggle value />} />
+          <Row
+            icon="notifications-outline"
+            t="primary"
+            label="Notifications"
+            sub={PERM_LABEL[perm]}
+            onPress={() => router.push('/notifications')}
+          />
           <Row icon="moon-outline" t="accent" label="Thème sombre" right={<Toggle value disabled />} />
         </Group>
 

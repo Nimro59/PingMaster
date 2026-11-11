@@ -1,10 +1,11 @@
-import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { CheckInCard } from '@/components/club/CheckInCard';
 import { EventRow } from '@/components/club/EventRow';
 import { IdentitySheet } from '@/components/club/IdentitySheet';
 import { NextEvent } from '@/components/club/NextEvent';
+import { NotifCard } from '@/components/club/NotifCard';
 import { PostCard } from '@/components/club/PostCard';
 import { ServerStatus } from '@/components/club/ServerStatus';
 import { Btn, IconBtn } from '@/components/ui/Btn';
@@ -16,10 +17,11 @@ import { Screen } from '@/components/ui/Screen';
 import { Segmented } from '@/components/ui/Segmented';
 import { sp } from '@/constants/theme';
 import { useCheckIn } from '@/hooks/useCheckIn';
-import { useFeed, type Agenda } from '@/hooks/useFeed';
+import { useFeed, usePublish, type Agenda } from '@/hooks/useFeed';
 import { useServer } from '@/hooks/useServer';
 import { useSession } from '@/hooks/useSession';
 import type { Post } from '@/types';
+import { ask, tell } from '@/utils/ask';
 
 type Tab = 'feed' | 'agenda';
 type Row = { key: string; post: Post } | { key: string; evt: Agenda };
@@ -48,8 +50,14 @@ export default function Home() {
   const { posts, agenda, next, isRefresh, status, reload } = useFeed();
   const { isDone, nbDone, isPick, checkIn, send, closePick } = useCheckIn(liens);
   const [tab, setTab] = useState<Tab>('feed');
+  const { delPost } = usePublish();
+  const { tab: toTab, post: toPost, evt: toEvt } = useLocalSearchParams<{ tab?: string; post?: string; evt?: string }>();
+  const [hot, setHot] = useState<string | null>(null);
+  const list = useRef<FlatList<Row>>(null);
 
   const isCoach = can('entraineur');
+  const isBureau = can('bureau');
+  const isMine = (auteurId?: number | null) => isBureau || (isCoach && !!auteurId && auteurId === moi?.id);
   const isPending = !!moi?.joueurs.some(l => l.statut === 'en_attente');
   const isFeed = tab === 'feed';
 
@@ -60,6 +68,32 @@ export default function Home() {
         : agenda.map(evt => ({ key: `e${evt.id}`, evt })),
     [isFeed, posts, agenda],
   );
+
+  // Link of a tapped notification (/?tab=feed&post=N): switch tab, reload, then highlight the item.
+  useEffect(() => {
+    if (toTab !== 'feed' && toTab !== 'agenda') return;
+    setTab(toTab);
+    router.setParams({ tab: undefined, post: undefined, evt: undefined });
+    reload(true).then(() => setHot(toPost ? `p${toPost}` : toEvt ? `e${toEvt}` : null));
+  }, [toTab, toPost, toEvt, router, reload]);
+
+  useEffect(() => {
+    if (!hot) return;
+    const i = rows.findIndex(r => r.key === hot);
+    if (i < 0) {
+      setHot(null);
+      tell('Introuvable', hot.startsWith('p') ? 'Cette annonce n’existe plus.' : 'Cet événement n’existe plus.');
+      return;
+    }
+    list.current?.scrollToIndex({ index: i, viewPosition: 0.2 });
+    const id = setTimeout(() => setHot(null), 4000);
+    return () => clearTimeout(id);
+  }, [hot, rows]);
+
+  const onDelPost = async (p: Post) => {
+    if (!(await ask('Supprimer l’annonce ?', 'Elle disparaît pour tout le club.', 'Supprimer', true))) return;
+    if (await delPost(p.id)) reload(true);
+  };
 
   const onRefresh = () => {
     ping();
@@ -80,12 +114,33 @@ export default function Home() {
         }
       />
       <FlatList
+        ref={list}
         data={rows}
         keyExtractor={r => r.key}
-        renderItem={({ item }) => ('post' in item ? <PostCard post={item.post} /> : <EventRow evt={item.evt} />)}
+        renderItem={({ item }) =>
+          'post' in item ? (
+            <PostCard
+              post={item.post}
+              isHot={hot === item.key}
+              onDelete={isMine(item.post.auteur_id) ? () => onDelPost(item.post) : undefined}
+            />
+          ) : (
+            <EventRow
+              evt={item.evt}
+              isHot={hot === item.key}
+              onPress={
+                isMine(item.evt.auteur_id)
+                  ? () => router.push({ pathname: '/modal', params: { kind: 'event', id: String(item.evt.id) } })
+                  : undefined
+              }
+            />
+          )
+        }
+        onScrollToIndexFailed={() => {}}
         ItemSeparatorComponent={Gap}
         ListHeaderComponent={
           <View style={s.head}>
+            <NotifCard />
             <CheckInCard
               liens={liens}
               nbDone={nbDone}

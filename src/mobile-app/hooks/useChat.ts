@@ -1,12 +1,17 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { POLL } from '@/constants/config';
 import { api, errMsg } from '@/hooks/useApi';
 import { useSession } from '@/hooks/useSession';
-import type { Message } from '@/types';
+import type { Membre, Message } from '@/types';
+import { fold } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
 export const MAX_MSG = 2000;
+const MAX_MENTIONS = 10;
+const TAIL = /(^|\s)@([^\s@]*)$/;
+
+export const tagOf = (m: Membre) => `@${m.prenom} ${m.nom}`;
 
 export function useChat() {
   const { club, moi } = useSession();
@@ -14,6 +19,21 @@ export function useChat() {
   const [draft, setDraft] = useState('');
   const [isReady, setReady] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [membres, setMembres] = useState<Membre[]>([]);
+
+  useEffect(() => {
+    api.get<Membre[]>('/chat/membres').then(setMembres, () => {});
+  }, []);
+
+  // Typing « @Lé » proposes the matching members (never oneself).
+  const sugg = useMemo(() => {
+    const q = draft.match(TAIL);
+    if (!q) return [];
+    const k = fold(q[2]);
+    return membres.filter(m => m.id !== moi?.id && fold(`${m.prenom} ${m.nom}`).startsWith(k)).slice(0, 5);
+  }, [draft, membres, moi?.id]);
+
+  const pick = (m: Membre) => setDraft(d => d.replace(TAIL, (_, sp: string) => `${sp}${tagOf(m)} `));
 
   const fetchMsgs = useCallback(async () => {
     try {
@@ -37,8 +57,12 @@ export function useChat() {
     const contenu = draft.trim();
     if (!contenu) return;
     setDraft('');
+    const mentions = membres
+      .filter(m => m.id !== moi?.id && contenu.includes(tagOf(m)))
+      .slice(0, MAX_MENTIONS)
+      .map(m => m.id);
     try {
-      await api.post('/chat', { contenu });
+      await api.post('/chat', { contenu, mentions });
       hap.tap();
       fetchMsgs();
     } catch {
@@ -47,5 +71,5 @@ export function useChat() {
     }
   };
 
-  return { club, msgs, draft, setDraft, send, isReady, err, meId: moi?.id ?? null };
+  return { club, msgs, draft, setDraft, send, isReady, err, meId: moi?.id ?? null, membres, sugg, pick };
 }

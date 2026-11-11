@@ -10,6 +10,7 @@ Il s'arrête sans rien écrire si la base contient déjà des comptes.
 """
 import asyncio
 import base64
+import contextlib
 import csv
 import io
 import json
@@ -30,11 +31,16 @@ SECRET = "secret-de-test-pingmaster-0123456789abcdef"
 os.environ["ADMIN_EMAIL"] = ADMIN
 os.environ["JWT_SECRET"] = SECRET
 os.environ["BCRYPT_ROUNDS"] = "4"
+TASKS = "tache-de-test-inventee-0123456789-abcdefghij"  # 44 caractères
+os.environ["TASKS_TOKEN"] = TASKS
+for variable in ("PUSH_POUR", "EXPO_ACCESS_TOKEN"):
+    os.environ.pop(variable, None)
 if not os.getenv("DATABASE_URL"):
     os.environ["SQLITE_PATH"] = os.path.join(tempfile.mkdtemp(), "test_pingmaster.db")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jwt  # noqa: E402
 import openpyxl  # noqa: E402
+from fastapi import BackgroundTasks, FastAPI  # noqa: E402
 from fastapi.routing import APIRoute  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -42,10 +48,54 @@ import api  # noqa: E402
 import database  # noqa: E402
 import fftt  # noqa: E402
 import import_licencies  # noqa: E402
+import push  # noqa: E402
 import securite  # noqa: E402
 
 ENGINE = "PostgreSQL" if os.getenv("DATABASE_URL") else "SQLite"
 ok_count = 0
+
+
+class FauxExpo:
+    """Remplace push.poster : aucun appel réseau. Enregistre chaque appel, puis répond par le premier élément de
+    `reponses` ((statut, json), exception, fonction du corps, ou None = réponse par défaut). Par défaut : un ticket
+    par message (`tickets` : jeton -> ticket, « ok » sinon) ; pour les reçus, ceux de `recus` (absent = pas prêt)."""
+
+    def __init__(self):
+        self.appels, self.reponses, self.tickets, self.recus, self.n = [], deque(), {}, {}, 0
+
+    def __call__(self, url, corps, entetes, delai=push.DELAI):
+        self.appels.append({"url": url, "corps": corps, "entetes": dict(entetes), "delai": delai})
+        r = self.reponses.popleft() if self.reponses else None
+        if isinstance(r, Exception):
+            raise r
+        if callable(r):
+            return r(corps)
+        if r is not None:
+            return r
+        if url == push.URL_ENVOI:
+            return 200, {"data": [self.tickets.get(m["to"]) or self.ticket() for m in corps]}
+        return 200, {"data": {i: self.recus[i] for i in corps["ids"] if i in self.recus}}
+
+    def ticket(self):
+        self.n += 1
+        return {"status": "ok", "id": f"tk-{self.n:05}"}
+
+    def envois(self):
+        return [a for a in self.appels if a["url"] == push.URL_ENVOI]
+
+    def messages(self):
+        return [m for a in self.envois() for m in a["corps"]]
+
+    def vider(self):
+        for liste in (self.appels, self.reponses):
+            liste.clear()
+        self.tickets.clear()
+        self.recus.clear()
+
+
+# Aucune section ne touche le réseau : sans appareil enregistré, poster n'est même pas appelé
+poster_reel, expo, pauses = push.poster, FauxExpo(), []
+push.poster, push.attendre = expo, pauses.append
 
 
 def ok(cond, msg):
@@ -127,7 +177,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == [1, 2, 3], f"schema_version = [1, 2, 3] (passage {passage})")
+        ok(versions() == [1, 2, 3, 4], f"schema_version = [1, 2, 3, 4] (passage {passage})")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -149,6 +199,24 @@ if vierge:
         ok("auteur_id" in cols("posts") and "auteur_id" in cols("messages"), "colonnes auteur_id")
         ok(sql("SELECT auteur_id, club_id FROM messages") == [(None, 1)] * 4,
            "anciens messages (clubs de démonstration compris) rattachés au club 1, sans auteur_id")
+        ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le"},
+           "migration 4 : table appareils (colonnes exactes)")
+        ok(cols("preferences_notif") == {"utilisateur_id", "categorie", "active"}, "table preferences_notif (colonnes exactes)")
+        ok(cols("tickets_push") == {"id", "appareil_id", "cree_le"}, "table tickets_push : aucune donnée personnelle")
+        ok("important" in cols("posts") and "mentions" in cols("messages")
+           and {"statut", "motif_annulation", "maj_le", "auteur_id"} <= cols("evenements"), "migration 4 : nouvelles colonnes")
+        ok(sql("SELECT important FROM posts") == [(0,)], "ancienne annonce : important = 0")
+        ok(sql("SELECT statut, motif_annulation, maj_le, auteur_id FROM evenements") == [("prevu", None, None, None)],
+           "ancien événement : prévu, sans motif, sans auteur")
+        ok(sql("SELECT DISTINCT mentions FROM messages") == [(None,)], "anciens messages : sans mentions")
+        ok(all(sql(f"SELECT COUNT(*) FROM {t}") == [(0,)] for t in ("appareils", "preferences_notif", "tickets_push")),
+           "nouvelles tables vides")
+    conn = database.get_db_connection()
+    database._notifications(conn.cursor())
+    conn.commit()
+    conn.close()
+    ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le"}
+       and sql("SELECT statut FROM evenements") == [("prevu",)], "migration 4 rejouée : sans effet")
     # Envois groupés : marqueurs « ? », « % » littéral, points en double précision, index unique (joueur, jour, source)
     a_id = sql("SELECT id FROM joueurs WHERE licence = ?", ("OLD-1",))[0][0]
     HISTO = "INSERT INTO points_historique (joueur_id, date, points, source) VALUES (?, ?, ?, 'test-%')"
@@ -258,7 +326,9 @@ def valider(lien_id, accepte=True, qui="bur"):
     return post(f"/admin/rattachements/{lien_id}/valider", tok(qui), json={"accepte": accepte})
 
 
-PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connexion")}
+# Sans session : retrait d'un appareil (possession du jeton Expo) et tâche quotidienne (en-tête X-Tasks-Token)
+PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connexion"),
+             ("POST", "/appareils/retrait"), ("POST", "/taches/quotidiennes")}
 PROTEGEES = sorted(
     {(m, re.sub(r"\{[^}]+\}", "1", r.path)) for r in api.app.routes if isinstance(r, APIRoute) for m in r.methods}
     - PUBLIQUES
@@ -276,7 +346,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.3.1", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.4.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -435,7 +505,8 @@ with TestClient(api.app) as anon:
         msgs = c.get("/chat").json()
         ok(len(msgs) == 50 and msgs[0]["contenu"] == "m10" and msgs[-1]["contenu"] == "m59", "50 derniers messages")
         ok(all(m["club_id"] == 1 and m["auteur"] == "Gabriel Chef" for m in msgs), "club et auteur imposés par le serveur")
-        ok(set(msgs[0]) == {"id", "club_id", "auteur", "auteur_id", "contenu", "date"}, f"forme d'un message {msgs[0]}")
+        ok(set(msgs[0]) == {"id", "club_id", "auteur", "auteur_id", "contenu", "date", "mentions"}
+           and msgs[0]["mentions"] == [], f"forme d'un message (mentions : liste vide) {msgs[0]}")
         ok(c.get("/chat/1").status_code == 404, "ancienne route GET /chat/{club_id} supprimée")
 
         # --- Lives
@@ -561,6 +632,10 @@ with TestClient(api.app) as anon:
         ("POST", f"/tournois/{t2}/generation", None),
         ("POST", f"/tournois/{t2}/cloture-poules", None),
         ("POST", "/tournois/match", {"match_id": 1, "score1": 3, "score2": 0}),
+        ("PATCH", "/evenements/1", {"titre": "Pirate"}),
+        ("POST", "/evenements/1/annulation", {"motif": "Pirate"}),
+        ("DELETE", "/evenements/1", None),
+        ("DELETE", "/vestiaire/1", None),
     ]
     BUREAU = [("POST", "/joueur/ajouter", {"nom": "Interdit", "prenom": "Y"}),
               ("POST", "/admin/licencies/import", None),
@@ -583,10 +658,18 @@ with TestClient(api.app) as anon:
             r = req(method, path, tok(qui), json=body)
             ok(r.status_code == 403 and r.json()["detail"].startswith("Action réservée"),
                f"{qui} : {method} {path} -> {r.status_code}")
+    for qui, detail in (("mem", "Action réservée : entraîneur."), ("ent", "Action réservée : bureau.")):
+        r = post("/vestiaire", tok(qui), json={"titre": "Importante interdite", "contenu": "x", "important": True})
+        ok(r.status_code == 403 and r.json()["detail"] == detail, f"{qui} : annonce importante refusée {r.text}")
+    ok(sql("SELECT COUNT(*) FROM posts WHERE titre = ?", ("Importante interdite",)) == [(0,)],
+       "annonce importante refusée : rien d'enregistré")
+    ok(sql("SELECT COUNT(*) FROM evenements WHERE id = 1 AND titre <> 'Pirate' AND statut = 'prevu'") == [(1,)]
+       and sql("SELECT COUNT(*) FROM posts WHERE id = 1") == [(1,)], "événement et annonce n°1 intacts")
     ok(get("/club", tok("mem")).json()["nom"] == "Club Test", "réglages du club inchangés")
     ok(get("/moi", tok("mem")).json()["role"] == "membre", "rôle inchangé")
     for path in ("/joueurs", "/vestiaire", "/evenements", "/tournois", "/stats/assiduite", "/club", "/lives", "/chat",
-                 f"/tournois/{t2}/participants", f"/tournois/{t2}/poules", f"/joueur/{ids[0]}/historique", "/moi"):
+                 f"/tournois/{t2}/participants", f"/tournois/{t2}/poules", f"/joueur/{ids[0]}/historique", "/moi",
+                 "/chat/membres", "/moi/notifications"):
         ok(get(path, tok("mem")).status_code == 200, f"lecture membre {path}")
     r = get("/club", tok("mem"))
     ok(set(r.json()) == CHAMPS_CLUB and "code_defini" not in r.json(), "GET /club pour un membre")
@@ -956,6 +1039,18 @@ with TestClient(api.app) as anon:
     post("/vestiaire", tok("eph"), json={"titre": "Annonce éphémère", "contenu": "x"})
     post("/chat", tok("eph"), json={"contenu": "message éphémère"})
     rattacher("eph", (V, "moi"))
+    J_EPH = "ExponentPushToken[test-eph]"
+    r = post("/moi/appareils", tok("eph"), json={"token": J_EPH, "plateforme": "android"})
+    ok(r.status_code == 200, f"eph : appareil enregistré {r.text}")
+    ok(req("PUT", "/moi/notifications/evenements", tok("eph"), json={"active": True}).status_code == 200,
+       "eph : préférence enregistrée")
+    A_EPH = sql("SELECT id FROM appareils WHERE expo_token = ?", (J_EPH,))[0][0]
+    sql("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)", ("ticket-eph", A_EPH, push.horodatage()))
+    expo.appels.clear()
+    r = post("/evenements", tok("eph"), json={"titre": "Événement éphémère", "date": "2099-03-01", "type": "match"})
+    ok(r.status_code == 200 and expo.appels == [], f"eph crée un événement (l'auteur n'est jamais prévenu) {r.text}")
+    E_EPH = r.json()["id"]
+    ok(sql("SELECT auteur_id FROM evenements WHERE id = ?", (E_EPH,)) == [(eid,)], "auteur de l'événement enregistré")
     ok(req("DELETE", "/moi", tok("eph"), json={"mdp": "mauvais"}).status_code == 400, "mot de passe faux : 400")
     ok(get("/moi", tok("eph")).status_code == 200, "mot de passe faux : session conservée")
     r = req("DELETE", "/moi", tok("eph"), json={"mdp": MDP})
@@ -969,6 +1064,12 @@ with TestClient(api.app) as anon:
     ok(sql("SELECT COUNT(*) FROM messages WHERE auteur_id = ?", (eid,))[0][0] == 0, "auteur_id effacé")
     ok(sql("SELECT COUNT(*) FROM utilisateur_joueurs WHERE utilisateur_id = ?", (eid,))[0][0] == 0, "rattachements effacés")
     ok(sql("SELECT COUNT(*) FROM utilisateurs WHERE id = ?", (eid,))[0][0] == 0, "compte effacé")
+    ok([sql(q, (p,))[0][0] for q, p in (("SELECT COUNT(*) FROM appareils WHERE utilisateur_id = ?", eid),
+                                        ("SELECT COUNT(*) FROM preferences_notif WHERE utilisateur_id = ?", eid),
+                                        ("SELECT COUNT(*) FROM tickets_push WHERE id = ?", "ticket-eph"))] == [0, 0, 0],
+       "appareils, préférences de notification et tickets effacés avec le compte")
+    ok(sql("SELECT titre, auteur_id FROM evenements WHERE id = ?", (E_EPH,)) == [("Événement éphémère", None)],
+       "événement conservé, sans auteur")
     ok(V in {j["id"] for j in get("/joueurs", tok("mem")).json()}, "le licencié reste dans le club")
     ok(eid not in {u["id"] for u in get("/admin/utilisateurs", tok("chef")).json()}, "compte absent de l'administration")
     ok(inscrire("eph@test.fr", "Emma", "Ephemere", code=CODE).status_code == 200, "e-mail réutilisable après suppression")
@@ -1913,5 +2014,1393 @@ with TestClient(api.app) as anon:
            f"match d'un joueur sans points ({g} contre {p_}) : refusé, points intacts")
     sql("DELETE FROM joueurs WHERE id = ?", (VZ,))
 rl.aujourdhui = jour_reel
+
+# =====================================================================
+# Lot 3 (sections W à AA) : outils communs. Faux poster (expo), horloge réglable, appareils insérés directement.
+#    Comptes, jetons et contenus inventés.
+# =====================================================================
+heure_reelle = push.maintenant
+DEBUT = datetime(2026, 11, 14, 9, 0, tzinfo=timezone.utc)  # un samedi
+HORLOGE = [DEBUT]
+push.maintenant = lambda: HORLOGE[0]
+DNR ={"status": "error", "message": "\"ExponentPushToken[test-b1]\" is not a registered push notification recipient",
+       "details": {"error": "DeviceNotRegistered", "expoPushToken": "ExponentPushToken[test-b1]"}}
+CREDENTIALS = {"status": "error", "message": "Unable to retrieve the FCM server key for ExponentPushToken[test-c1]",
+               "details": {"error": "InvalidCredentials"}}
+
+
+def nouvelle_section():
+    """Horloge au samedi 14/11/2026 à 9 h UTC ; compteurs, faux Expo et pauses vidés."""
+    HORLOGE[0] = DEBUT
+    push.reinitialiser()
+    expo.vider()
+    pauses.clear()
+
+
+def avancer(**duree):
+    HORLOGE[0] += timedelta(**duree)
+
+
+def sql_many(query, seq):
+    conn = database.get_db_connection()
+    try:
+        conn.cursor().executemany(query, seq)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def appareil(qui, nom, version=None, actif=1, age=timedelta(0)):
+    """Appareil inséré directement, à la version de session du compte (sauf version donnée)."""
+    uid = U[qui]["id"] if isinstance(qui, str) else qui
+    if version is None:
+        version = sql("SELECT jeton_version FROM utilisateurs WHERE id = ?", (uid,))[0][0]
+    jeton, t = f"ExponentPushToken[test-{nom}]", push.horodatage(push.maintenant() - age)
+    sql("INSERT INTO appareils (utilisateur_id, expo_token, plateforme, version, actif, cree_le, maj_le) "
+        "VALUES (?, ?, 'android', ?, ?, ?, ?)", (uid, jeton, version, actif, t, t))
+    return sql("SELECT id FROM appareils WHERE expo_token = ?", (jeton,))[0][0], jeton
+
+
+def reenregistrer(*jetons):
+    for jeton in jetons:
+        sql("UPDATE appareils SET actif = 1, maj_le = ?, version = "
+            "(SELECT jeton_version FROM utilisateurs WHERE id = appareils.utilisateur_id) WHERE expo_token = ?",
+            (push.horodatage(), jeton))
+
+
+def pref(qui, categorie, active):
+    sql("INSERT INTO preferences_notif (utilisateur_id, categorie, active) VALUES (?, ?, ?) "
+        "ON CONFLICT (utilisateur_id, categorie) DO UPDATE SET active = excluded.active", (U[qui]["id"], categorie, active))
+
+
+def actif(appareil_id):
+    return sql("SELECT actif FROM appareils WHERE id = ?", (appareil_id,))[0][0]
+
+
+def tickets_x():
+    return {r_[0] for r_ in sql("SELECT id FROM tickets_push")}
+
+
+def journal_de(fonction, *args, **kw):
+    sortie = io.StringIO()
+    with contextlib.redirect_stdout(sortie):
+        resultat = fonction(*args, **kw)
+    return resultat, sortie.getvalue()
+
+
+def fond(fonction, *args):
+    """Exécute les tâches de fond planifiées, comme après la réponse d'une route."""
+    taches = BackgroundTasks()
+    fonction(taches, *args)
+    asyncio.run(taches())
+
+
+def nb(table, condition="1 = 1", params=()):
+    return sql(f"SELECT COUNT(*) FROM {table} WHERE {condition}", params)[0][0]
+
+
+# =====================================================================
+# W. Appareils (enregistrement, retrait sans session), préférences, notification d'essai : les routes
+# =====================================================================
+nouvelle_section()
+
+
+def jeton_w(nom):
+    return f"ExponentPushToken[test-{nom}]"
+
+
+def enregistrer(qui, token, plateforme="android", session=None):
+    return post("/moi/appareils", session or tok(qui), json={"token": token, "plateforme": plateforme})
+
+
+def retirer(token, ip=None, session=None):
+    return post("/appareils/retrait", session, ip=ip, json={"token": token})
+
+
+def brut(path, texte, session=None):
+    """Corps JSON écrit à la main : httpx ne sait pas encoder un demi-caractère UTF-16 isolé (\\ud800)."""
+    return post(path, session, entetes={"content-type": "application/json"}, content=texte.encode())
+
+
+# Échappements JSON : NUL, autre caractère de contrôle, DEL, demi-caractère UTF-16 isolé, lettre accentuée
+HORS_ASCII = ("\\u0000", "\\u001f", "\\u007f", "\\ud800", "\\u00e9")
+
+
+def ligne_w(token):
+    """(compte, plateforme, version, actif, cree_le, maj_le) de l'appareil de ce jeton, ou None."""
+    r_ = sql("SELECT utilisateur_id, plateforme, version, actif, cree_le, maj_le FROM appareils WHERE expo_token = ?",
+             (token,))
+    return r_[0] if r_ else None
+
+
+def choisir(qui, categorie, corps):
+    return req("PUT", f"/moi/notifications/{categorie}", tok(qui), json=corps)
+
+
+with TestClient(api.app) as anon:
+    for cle, prenom, nom in (("wa", "Wanda", "Alpha"), ("wb", "Walter", "Beta"), ("wc", "Wes", "Compteur"),
+                             ("wn", "Wendy", "Neant"), ("wt", "Wilma", "Temp")):
+        nouveau_compte(cle, prenom, nom)
+    WA, WB, WC, WN, WT = (U[k]["id"] for k in ("wa", "wb", "wc", "wn", "wt"))
+    reponses = []  # W8 : aucune réponse de ces routes ne contient de jeton
+
+    # --- W1. Enregistrement : réponse sans le jeton ; formats et plateformes refusés (422)
+    J_WA, J_COURT, J_LONG = jeton_w("wa-1"), "ExpoPushToken[test-wa-court]", "ExponentPushToken[" + "x" * 200 + "]"
+    T0 = push.horodatage()
+    r = enregistrer("wa", J_WA)
+    reponses.append(r)
+    ok(r.status_code == 200 and r.json() == {"status": "enregistré"}, f"appareil enregistré {r.text}")
+    ok(ligne_w(J_WA) == (WA, "android", 0, 1, T0, T0), f"compte, plateforme, version, actif, dates {ligne_w(J_WA)}")
+    ok(enregistrer("wa", J_COURT).status_code == 200 and enregistrer("wa", J_LONG).status_code == 200,
+       "préfixe ExpoPushToken accepté ; 200 caractères entre crochets acceptés")
+    for token in ("abc", "ExponentPushToken[test-sans-crochet", "ExponentPushToken[test espace]", "ExponentPushToken[]",
+                  "ExponentPushToken[" + "x" * 201 + "]", "ExponentPushToken[" + "x" * 237 + "]", "AutrePushToken[test-w]",
+                  "ExponentPushToken[test-w]\n", " ExponentPushToken[test-w]", "ExponentPushToken[test]w]",
+                  "ExponentPushToken[test-w]]", "ExponentPushToken[test\tw]"):
+        r = enregistrer("wa", token)
+        reponses.append(r)
+        ok(r.status_code == 422 and r.json() == {"detail": "Jeton de notification invalide."},
+           f"jeton refusé {token[:40]!r} ({len(token)} caractères) -> {r.status_code}")
+    for corps in ({"token": jeton_w("wa-ios"), "plateforme": "ios"}, {"token": jeton_w("wa-sans-plateforme")},
+                  {"plateforme": "android"}, {"token": None, "plateforme": "android"}, {"token": 12, "plateforme": "android"}):
+        r = post("/moi/appareils", tok("wa"), json=corps)
+        reponses.append(r)
+        ok(r.status_code == 422, f"corps refusé {list(corps)} -> {r.status_code} {r.text}")
+    for echappe in HORS_ASCII:
+        r = brut("/moi/appareils", f'{{"token": "ExponentPushToken[test-{echappe}w]", "plateforme": "android"}}', tok("wa"))
+        reponses.append(r)
+        ok(r.status_code == 422 and r.json() == {"detail": "Jeton de notification invalide."},
+           f"jeton avec {echappe} : 422, jamais 500 -> {r.status_code}")
+    ok(nb("appareils") == 3, "seuls les jetons valides sont enregistrés")
+
+    # --- W2. Même jeton enregistré de nouveau : une seule ligne, maj_le avancée, cree_le inchangée
+    avancer(minutes=5)
+    T1 = push.horodatage()
+    ok(enregistrer("wa", J_WA).status_code == 200 and nb("appareils", "expo_token = ?", (J_WA,)) == 1
+       and ligne_w(J_WA)[4:] == (T0, T1), f"une seule ligne, maj_le avancée, cree_le inchangée {ligne_w(J_WA)}")
+
+    # --- W3. Jeton repris par un autre compte (autre compte connecté sur le même téléphone)
+    r = post("/moi/mdp", tok("wb"), json={"ancien": MDP, "nouveau": "nouveaumdpW1"})
+    U["wb"]["tok"] = r.json()["jeton"]
+    ok(enregistrer("wb", J_WA).status_code == 200 and ligne_w(J_WA) == (WB, "android", 1, 1, T0, T1),
+       f"jeton réattribué au nouveau compte, avec la version de sa session {ligne_w(J_WA)}")
+    for compte, attendus in ((WA, {J_COURT, J_LONG}), (WB, {J_WA})):
+        expo.appels.clear()
+        push.diffuser(1, "annonces", "Titre W", "Corps W", "/", comptes=(compte,))
+        ok({m["to"] for m in expo.messages()} == attendus, f"compte {compte} : seuls ses appareils actuels sont visés")
+
+    # --- W4. 10 appareils au plus par compte : les plus anciens (maj_le) effacés avec leurs tickets
+    for i in range(11):
+        avancer(seconds=1)
+        ok(enregistrer("wc", jeton_w(f"wc-{i:02}")).status_code == 200, f"appareil n°{i + 1} de wc")
+        if i == 0:
+            sql("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+                ("ticket-wc-00", sql("SELECT id FROM appareils WHERE expo_token = ?", (jeton_w("wc-00"),))[0][0],
+                 push.horodatage()))
+    ok(nb("appareils", "utilisateur_id = ?", (WC,)) == 10 and ligne_w(jeton_w("wc-00")) is None
+       and ligne_w(jeton_w("wc-01")) is not None and nb("tickets_push", "id = ?", ("ticket-wc-00",)) == 0,
+       "11 appareils : 10 lignes, le plus ancien effacé avec ses tickets")
+    avancer(seconds=1)
+    enregistrer("wc", jeton_w("wc-01"))
+    enregistrer("wc", jeton_w("wc-11"))
+    ok(nb("appareils", "utilisateur_id = ?", (WC,)) == 10 and ligne_w(jeton_w("wc-01")) is not None
+       and ligne_w(jeton_w("wc-02")) is None, "appareil rafraîchi : gardé ; le plus ancien suivant effacé")
+
+    # --- W5. Après un changement de mot de passe, le réenregistrement met version à jour ; désinscrit -> actif de nouveau
+    r = post("/moi/mdp", tok("wa"), json={"ancien": MDP, "nouveau": "nouveaumdpW2"})
+    U["wa"]["tok"] = r.json()["jeton"]
+    sql("UPDATE appareils SET actif = 0 WHERE expo_token = ?", (J_COURT,))  # comme après DeviceNotRegistered
+    ok(ligne_w(J_COURT)[2:4] == (0, 0), "avant : version de l'ancienne session, désinscrit")
+    ok(enregistrer("wa", J_COURT).status_code == 200 and ligne_w(J_COURT)[2:4] == (1, 1),
+       "réenregistré : version de la nouvelle session, actif de nouveau")
+    enregistrer("wa", J_LONG)
+
+    # --- W6. Retrait sans session, par possession du jeton : réponse toujours identique
+    J_RET = jeton_w("wb-retrait")
+    enregistrer("wb", J_RET)
+    sql("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+        ("ticket-ret", sql("SELECT id FROM appareils WHERE expo_token = ?", (J_RET,))[0][0], push.horodatage()))
+    avant = (nb("appareils"), nb("tickets_push"))
+    for token in (jeton_w("inconnu"), "ExponentPushToken[test inconnu]", "mal formé", "", "x" * 255):
+        r = retirer(token)
+        reponses.append(r)
+        ok(r.status_code == 200 and r.json() == {"status": "retiré"},
+           f"jeton inconnu ou mal formé {token[:30]!r} : même réponse")
+    for echappe in HORS_ASCII:
+        r = brut("/appareils/retrait", f'{{"token": "ExponentPushToken[test-{echappe}w]"}}')
+        reponses.append(r)
+        ok(r.status_code == 200 and r.json() == {"status": "retiré"}, f"jeton avec {echappe} : même réponse -> {r.status_code}")
+    ok((nb("appareils"), nb("tickets_push")) == avant, "jeton inconnu ou mal formé : rien d'effacé")
+    r = retirer(J_RET)
+    reponses.append(r)
+    ok(r.status_code == 200 and r.json() == {"status": "retiré"} and ligne_w(J_RET) is None
+       and nb("tickets_push", "id = ?", ("ticket-ret",)) == 0 and nb("appareils") == avant[0] - 1,
+       "jeton connu, sans session : l'appareil et ses tickets effacés, rien d'autre")
+    ok(retirer(J_RET).json() == {"status": "retiré"}, "déjà retiré : même réponse")
+    for corps in ({}, {"jeton": J_WA}, {"token": None}, {"token": "x" * 256}, {"token": J_WA + "x" * 240}):
+        r = post("/appareils/retrait", json=corps)
+        reponses.append(r)
+        ok(r.status_code == 422, f"retrait : corps refusé {[(k, len(str(v))) for k, v in corps.items()]} -> {r.status_code}")
+    ok(ligne_w(J_WA) is not None, "corps refusé : rien d'effacé")
+    r = post(f"/admin/utilisateurs/{WT}/mdp-temporaire", tok("chef"))
+    t_temp_w = connexion(U["wt"]["email"], r.json()["mdp_temporaire"]).json()["jeton"]
+    _, J_WT = appareil("wt", "wt-1")
+    r = enregistrer("wt", jeton_w("wt-2"), session=t_temp_w)
+    ok(r.status_code == 403 and r.json()["detail"] == "Change ton mot de passe temporaire avant de continuer."
+       and ligne_w(jeton_w("wt-2")) is None, "W7. mot de passe temporaire : enregistrement refusé (403)")
+    ok(retirer(J_WT, session=t_temp_w).json() == {"status": "retiré"} and ligne_w(J_WT) is None,
+       "mot de passe temporaire : retrait permis")
+    _, J_WT = appareil("wt", "wt-3")
+    ok(retirer(J_WT, session="abc.def.ghi").status_code == 200 and ligne_w(J_WT) is None, "session invalide : ignorée")
+    securite.reinitialiser_limite()
+
+    push.reinitialiser()
+    for i in range(30):
+        ok(retirer(jeton_w("inconnu"), ip="198.51.100.77").status_code == 200, f"retrait n°{i + 1} de la même adresse")
+    r = retirer(J_WA, ip="198.51.100.77")
+    ok(r.status_code == 429 and r.json()["detail"] == "Trop de demandes. Réessaie plus tard." and ligne_w(J_WA) is not None,
+       "31e retrait de la même adresse dans l'heure : 429, rien d'effacé")
+    ok(retirer(jeton_w("inconnu"), ip="198.51.100.78").status_code == 200, "autre adresse : 200")
+    avancer(minutes=59, seconds=59)
+    ok(retirer(jeton_w("inconnu"), ip="198.51.100.77").status_code == 429, "59 min 59 s plus tard : encore 429")
+    avancer(seconds=1)
+    ok(retirer(jeton_w("inconnu"), ip="198.51.100.77").status_code == 200, "une heure plus tard (horloge) : 200")
+
+    # --- W9. Préférences : seules les annonces importantes sont actives par défaut
+    DEFAUT = [{"categorie": "annonces", "libelle": "Annonces importantes", "active": True},
+              {"categorie": "evenements", "libelle": "Événements", "active": False},
+              {"categorie": "mentions", "libelle": "Mentions", "active": False},
+              {"categorie": "messages", "libelle": "Tous les messages", "active": False}]
+    r = get("/moi/notifications", tok("wb"))
+    reponses.append(r)
+    ok(r.status_code == 200 and r.json() == DEFAUT, f"valeurs par défaut, libellés et ordre {r.text}")
+    r = choisir("wb", "evenements", {"active": True})
+    ok(r.status_code == 200 and r.json() == {"categorie": "evenements", "libelle": "Événements", "active": True},
+       f"réponse : la catégorie modifiée {r.text}")
+    ok(get("/moi/notifications", tok("wb")).json() == [DEFAUT[0], {**DEFAUT[1], "active": True}, *DEFAUT[2:]],
+       "seule cette catégorie change")
+    ok(choisir("wb", "evenements", {"active": True}).status_code == 200
+       and nb("preferences_notif", "utilisateur_id = ?", (WB,)) == 1, "même valeur deux fois : une seule ligne")
+    ok(choisir("wb", "annonces", {"active": False}).json()["active"] is False
+       and get("/moi/notifications", tok("wb")).json()[0]["active"] is False, "annonces importantes coupées")
+    ok(get("/moi/notifications", tok("wa")).json() == DEFAUT, "les choix d'un compte ne touchent pas les autres")
+    for categorie in ("inconnue", "general", "ANNONCES"):
+        r = choisir("wb", categorie, {"active": True})
+        ok(r.status_code == 404 and r.json()["detail"] == "Catégorie inconnue.", f"catégorie {categorie} : 404")
+    for corps in ({"active": "oui"}, {"active": 1}, {"active": "true"}, {"active": None}, {}):
+        ok(choisir("wb", "mentions", corps).status_code == 422, f"valeur non booléenne {corps} : 422")
+    ok(nb("preferences_notif", "utilisateur_id = ? AND categorie IN ('general', 'mentions')", (WB,)) == 0,
+       "refus : rien d'enregistré")
+
+    # --- W10. Notification d'essai : ses seuls appareils, même toutes catégories coupées ; reçus relus 5 s après
+    choisir("wa", "annonces", {"active": False})
+    sql("DELETE FROM tickets_push")
+    expo.appels.clear()
+    pauses.clear()
+    expo.reponses.extend([None, lambda corps: (200, {"data": {corps["ids"][0]: CREDENTIALS}})])
+    r = post("/moi/notifications/essai", tok("wa"))
+    reponses.append(r)
+    ok(r.status_code == 200 and r.json() == {"appareils": 2, "acceptes": 2, "ecartes": 0, "erreurs": {"InvalidCredentials": 1}},
+       f"essai : InvalidCredentials remonte dans la réponse {r.text}")
+    ok(len(expo.envois()) == 1 and {m["to"] for m in expo.messages()} == {J_COURT, J_LONG},
+       "un seul envoi, vers ses seuls appareils (toutes catégories coupées)")
+    m = expo.messages()[0]
+    ok((m["title"], m["channelId"], m["data"], m["priority"]) == (
+        "PingMaster", "general", {"lien": "/notifications", "categorie": "general"}, "high"), f"essai : contenu {m}")
+    ok(pauses == [5] and [a["url"] for a in expo.appels] == [push.URL_ENVOI, push.URL_RECUS], "reçus relus 5 s après l'envoi")
+    expo.appels.clear()
+    r = post("/moi/notifications/essai", tok("wa"))
+    ok(r.status_code == 429 and r.json()["detail"] == "Une notification d'essai par minute au plus." and expo.appels == [],
+       "deuxième essai dans la minute : 429, aucun envoi")
+    avancer(seconds=59)
+    ok(post("/moi/notifications/essai", tok("wa")).status_code == 429, "59 s plus tard : encore 429")
+    avancer(seconds=2)
+    r = post("/moi/notifications/essai", tok("wa"))
+    reponses.append(r)
+    ok(r.status_code == 200 and r.json() == {"appareils": 2, "acceptes": 2, "ecartes": 0, "erreurs": {}},
+       f"61 s plus tard : 200 (reçus pas encore prêts) {r.text}")
+    avancer(seconds=61)
+    os.environ["PUSH_POUR"] = "aucun"
+    expo.appels.clear()
+    r = post("/moi/notifications/essai", tok("wa"))
+    ok(r.json() == {"appareils": 0, "acceptes": 0, "ecartes": 2, "erreurs": {}} and expo.appels == [],
+       f"PUSH_POUR = aucun : l'essai n'envoie rien, ses appareils sont comptés écartés {r.text}")
+    del os.environ["PUSH_POUR"]
+    expo.appels.clear()
+    r = post("/moi/notifications/essai", tok("wn"))
+    ok(r.status_code == 200 and r.json() == {"appareils": 0, "acceptes": 0, "ecartes": 0, "erreurs": {}} and expo.appels == [],
+       "sans appareil : appareils 0, aucun appel")
+
+    # --- W8. Aucune réponse de ces routes ne contient de jeton
+    ok(all("PushToken" not in r_.text and "test-" not in r_.text for r_ in reponses),
+       f"aucune réponse ne contient de jeton ({len(reponses)} réponses)")
+    for table in ("tickets_push", "appareils", "preferences_notif"):
+        sql(f"DELETE FROM {table}")
+
+# =====================================================================
+# X. Service d'envoi (push.py), sans réseau : destinataires, PUSH_POUR, lots, nouveaux essais, tickets et reçus,
+#    journal (X1 à X11 du plan), puis le moteur de la discussion, de l'essai et de la tâche quotidienne (X12 à X16 ;
+#    leurs routes sont testées en W, Y et AA).
+# =====================================================================
+nouvelle_section()
+TITRE_X, CORPS_X = "Titre secret X", "Corps secret X"
+
+
+def annonce(sauf="xa", categorie="annonces", **kw):
+    """Envoi direct (corps de la tâche de fond) ; renvoie les jetons visés."""
+    expo.appels.clear()
+    pauses.clear()
+    push.diffuser(1, categorie, TITRE_X, CORPS_X, "/?tab=feed&post=1", sauf=(U[sauf]["id"],) if sauf else (), **kw)
+    return set(m["to"] for m in expo.messages())
+
+
+def chat_x(auteur="xa", mentions=()):
+    """Message de la discussion : {jeton: (canal, corps)} des notifications parties."""
+    expo.appels.clear()
+    fond(push.discussion, 1, U[auteur]["id"], push.nom_court(*U[auteur]["nom"].split()), mentions)
+    return {m["to"]: (m["channelId"], m["body"]) for m in expo.messages()}
+
+
+mini = FastAPI()
+
+
+@mini.post("/annonce")
+def annonce_mini(taches: BackgroundTasks):
+    push.notifier(taches, 1, "annonces", TITRE_X, CORPS_X, "/?tab=feed&post=1", sauf=(U["xa"]["id"],))
+    return {"status": "publié"}
+
+
+with TestClient(api.app) as anon:
+    for cle, prenom, nom in (("xa", "Xavier", "Auteur"), ("xb", "Bérénice", "Bleu"), ("xc", "Céleste", "Cyan"),
+                             ("xd", "Dorian", "Doré"), ("xl", "Lot", "Nombreux")):
+        nouveau_compte(cle, prenom, nom)
+    XA, XB, XC, XD, XL = (U[k]["id"] for k in ("xa", "xb", "xc", "xd", "xl"))
+
+    # --- Catégories : seules les annonces importantes sont actives par défaut ; « general » sans interrupteur
+    ok([(c.code, c.libelle, c.defaut, c.priorite, c.ttl) for c in push.CATEGORIES] == [
+        ("annonces", "Annonces importantes", True, "high", 259200), ("evenements", "Événements", False, "high", 259200),
+        ("mentions", "Mentions", False, "high", 86400), ("messages", "Tous les messages", False, "normal", 86400)],
+       "catégories : libellés, défauts, priorité, durée")
+    ok((push.GENERAL.code, push.GENERAL.priorite, push.GENERAL.ttl) == ("general", "high", 3600), "notification d'essai")
+    ok(push.nom_court(" Jean  Paul ", " de la Tour") == "Jean Paul D." and push.nom_court("Ana", " ") == "Ana",
+       "« Prénom N. »")
+    ok(push.horodatage() == "2026-11-14T09:00:00Z", "dates en texte ISO UTC à la seconde")
+
+    # --- X1. Aucun appareil : aucun appel
+    ok(annonce() == set() and expo.appels == [], "aucun appareil visé : aucun appel à poster")
+
+    A1, JA1 = appareil("xa", "a1")
+    B1, JB1 = appareil("xb", "b1")
+    B2, JB2 = appareil("xb", "b2")
+    C1, JC1 = appareil("xc", "c1")
+    D1, JD1 = appareil("xd", "d1")
+    TOUS = {JB1, JB2, JC1, JD1}
+    try:
+        appareil("xc", "b1")
+        doublon = False
+    except database.INTEGRITY_ERRORS:
+        doublon = True
+    ok(doublon, "un jeton n'appartient qu'à un appareil (unicité)")
+
+    # --- X2. Destinataires
+    ok(annonce() == TOUS, "annonce : tous les appareils actifs du club, sauf ceux de l'auteur")
+    ok(annonce(sauf=None) == TOUS | {JA1} and annonce(comptes=(XA,)) == set(), "l'auteur, exclu, n'est jamais visé")
+    m = expo.messages()[0] if annonce() else {}
+    ok(m == {"to": m.get("to"), "title": TITRE_X, "body": CORPS_X,
+             "data": {"lien": "/?tab=feed&post=1", "categorie": "annonces"}, "channelId": "annonces",
+             "sound": "default", "priority": "high", "ttl": 259200}, f"forme d'un message Expo {m}")
+    e = expo.envois()[0]
+    ok(e["url"] == "https://exp.host/--/api/v2/push/send" and e["delai"] == (5, 15)
+       and e["entetes"] == {"accept": "application/json", "accept-encoding": "gzip, deflate",
+                            "content-type": "application/json"}, "adresse, délais et en-têtes de l'envoi")
+    pref("xb", "annonces", 0)
+    ok(annonce() == {JC1, JD1}, "catégorie coupée : absent")
+    pref("xb", "annonces", 1)
+    pref("xb", "annonces", 1)
+    ok(annonce() == TOUS and sql("SELECT COUNT(*) FROM preferences_notif WHERE utilisateur_id = ?", (XB,)) == [(1,)],
+       "catégorie réactivée : présent ; un seul choix enregistré par catégorie")
+    for code in ("evenements", "mentions", "messages"):
+        ok(annonce(categorie=code) == set() and expo.appels == [], f"{code} : coupée par défaut, aucun appel")
+    pref("xc", "evenements", 1)
+    ok(annonce(categorie="evenements") == {JC1}, "événements : seulement qui les a activés")
+    ok(expo.messages()[0]["channelId"] == "evenements" and expo.messages()[0]["data"]["categorie"] == "evenements",
+       "canal Android = catégorie")
+    ok(patch(f"/admin/utilisateurs/{XD}", tok("chef"), json={"actif": False}).status_code == 200, "xd désactivé")
+    ok(annonce() == {JB1, JB2, JC1}, "compte désactivé : absent")
+    ok(patch(f"/admin/utilisateurs/{XD}", tok("chef"), json={"actif": True}).status_code == 200, "xd réactivé")
+    ok(annonce() == {JB1, JB2, JC1}, "réactivé sans réenregistrement : toujours absent (session coupée)")
+    reenregistrer(JD1)
+    ok(annonce() == TOUS, "réenregistré : présent")
+    r = post("/moi/mdp", tok("xc"), json={"ancien": MDP, "nouveau": "nouveaumdpX1"})
+    ok(r.status_code == 200, f"xc change son mot de passe {r.text}")
+    U["xc"]["tok"] = r.json()["jeton"]
+    ok(annonce() == {JB1, JB2, JD1}, "mot de passe changé : ancien appareil absent")
+    reenregistrer(JC1)
+    r = post(f"/admin/utilisateurs/{XB}/mdp-temporaire", tok("chef"))
+    ok(r.status_code == 200, "mot de passe de xb réinitialisé par l'admin")
+    ok(annonce() == {JC1, JD1}, "mot de passe réinitialisé par l'admin : anciens appareils absents")
+    r = post("/moi/mdp", connexion(U["xb"]["email"], r.json()["mdp_temporaire"]).json()["jeton"],
+             json={"ancien": r.json()["mdp_temporaire"], "nouveau": MDP})
+    U["xb"]["tok"] = r.json()["jeton"]
+    reenregistrer(JB1, JB2)
+    ok(annonce() == TOUS, "réenregistrés après le nouveau mot de passe : présents")
+    sql("UPDATE appareils SET actif = 0 WHERE id = ?", (B2,))
+    ok(annonce() == {JB1, JC1, JD1}, "appareil désinscrit (actif = 0) : absent")
+    reenregistrer(JB2)
+    ok(actif(B2) == 1 and annonce() == TOUS, "réenregistré : actif de nouveau")
+    sql("INSERT INTO club (nom) VALUES (?)", ("Club X ailleurs",))
+    CLUB_X2 = sql("SELECT id FROM club WHERE nom = ?", ("Club X ailleurs",))[0][0]
+    sql("INSERT INTO utilisateurs (club_id, email, mdp_hash, prenom, nom) VALUES (?, ?, 'x', 'Zoltan', 'Ailleurs')",
+        (CLUB_X2, "zed@test.fr"))
+    XZ = sql("SELECT id FROM utilisateurs WHERE email = ?", ("zed@test.fr",))[0][0]
+    Z1, JZ1 = appareil(XZ, "z1")
+    ok(annonce() == TOUS and annonce(comptes=(XZ, XB)) == {JB1, JB2}, "compte d'un autre club : jamais visé")
+
+    # --- X3. PUSH_POUR : tout le monde, personne, ou seulement certains comptes ; relue à chaque envoi
+    for valeur in ("", "  "):
+        os.environ["PUSH_POUR"] = valeur
+        ok(annonce() == TOUS, f"PUSH_POUR {valeur!r} : tout le monde")
+    os.environ["PUSH_POUR"] = f" {XB} , {XC}"
+    vises, journal = journal_de(annonce)
+    ok(vises == {JB1, JB2, JC1} and "3 appareils, 3 acceptés, 1 écarté (PUSH_POUR)" in journal,
+       f"PUSH_POUR = deux comptes : seulement eux, les autres comptés écartés {journal}")
+    for valeur in ("aucun", "AUCUN", "tous", f"{XB};{XC}", f"{XB},", "-1", "1_0", "²"):
+        os.environ["PUSH_POUR"] = valeur
+        vises, journal = journal_de(annonce)
+        ok(vises == set() and expo.appels == [] and "0 appareil, 0 accepté, 4 écartés (PUSH_POUR)" in journal,
+           f"PUSH_POUR {valeur!r} : aucun envoi {journal}")
+    os.environ["PUSH_POUR"] = "aucun"
+    ok(push.essai(1, XB) == {"appareils": 0, "acceptes": 0, "ecartes": 2, "erreurs": {}} and expo.appels == [],
+       "PUSH_POUR = aucun : pas même la notification d'essai")
+    del os.environ["PUSH_POUR"]
+    ok(annonce() == TOUS, "PUSH_POUR retirée : prise en compte sans redémarrage")
+
+    # --- X4. Lots de 100, messages courts
+    t_lot = push.horodatage()
+    sql_many("INSERT INTO appareils (utilisateur_id, expo_token, plateforme, version, actif, cree_le, maj_le) "
+             "VALUES (?, ?, 'android', 0, 1, ?, ?)", [(XL, f"ExponentPushToken[test-lot-{i:03}]", t_lot, t_lot)
+                                                      for i in range(230)])
+    expo.appels.clear()
+    push.diffuser(1, "annonces", "Titre 🏓 très\nlong " * 20, "Corps é😀\r\n" * 100, "/?tab=feed&post=12", comptes=(XL,))
+    ok([len(a["corps"]) for a in expo.appels] == [100, 100, 30], "230 appareils : 3 envois (100, 100, 30)")
+    msgs = expo.messages()
+    ok(len({m["to"] for m in msgs}) == 230 and all(len(json.dumps(m, ensure_ascii=False).encode()) < 4096 for m in msgs),
+       "un message par appareil, chacun sous 4 096 octets")
+    m = msgs[0]
+    ok(len(m["title"]) == 100 and m["title"].endswith("…") and len(m["body"]) <= 240 and m["body"].endswith("…")
+       and not {"\n", "\r"} & set(m["title"] + m["body"]), f"titre (100) et corps (240) coupés avec « … » {m['title']!r}")
+    ok(sql("SELECT COUNT(*) FROM tickets_push t JOIN appareils a ON a.id = t.appareil_id WHERE a.utilisateur_id = ?",
+           (XL,)) == [(230,)], "230 tickets enregistrés")
+    sql("DELETE FROM tickets_push WHERE appareil_id IN (SELECT id FROM appareils WHERE utilisateur_id = ?)", (XL,))
+    sql("DELETE FROM appareils WHERE utilisateur_id = ?", (XL,))
+    pire = push.message_expo("ExponentPushToken[" + "😀" * 236 + "]", push.PAR_CODE["evenements"], "😀" * 300,
+                             "😀" * 300, "/?tab=agenda&evt=123456789", "evt-123456789")
+    ok(len(json.dumps(pire, ensure_ascii=False).encode()) < 4096 and pire["tag"] == "evt-123456789",
+       "pire cas (jeton de 255 caractères, titre et corps en émojis) : sous 4 096 octets")
+
+    # --- Le vrai poster, sans réseau : JSON en UTF-8, délais, réponse sans JSON
+    class ReponseX:
+        def __init__(self, contenu):
+            self.status_code, self.contenu = 200, contenu
+
+        def json(self):
+            if self.contenu is None:
+                raise ValueError("pas du JSON")
+            return self.contenu
+
+    capture = {}
+
+    def post_capture(url, data=None, headers=None, timeout=None):
+        capture.update(url=url, data=data, headers=headers, timeout=timeout)
+        return ReponseX(capture.get("rep"))
+
+    vrai_post, push.requests.post = push.requests.post, post_capture
+    try:
+        capture["rep"] = {"data": []}
+        r = poster_reel(push.URL_ENVOI, [pire], push.entetes())
+        ok(r == (200, {"data": []}) and capture["timeout"] == (5, 15) and json.loads(capture["data"]) == [pire]
+           and len(capture["data"]) < 4096 and "😀".encode() in capture["data"],
+           "poster : JSON en UTF-8 (accents et émojis non échappés), délais 5 s + 15 s")
+        capture["rep"] = None
+        ok(poster_reel(push.URL_RECUS, {"ids": []}, {}, push.DELAI_COURT) == (200, None) and capture["timeout"] == (5, 10),
+           "poster : réponse illisible -> None ; délai court")
+    finally:
+        push.requests.post = vrai_post
+
+    # --- X5 et X10. Tickets : « ok » enregistré, DeviceNotRegistered désactivé, autre erreur sans effet ; journal sans donnée
+    sql("DELETE FROM tickets_push")
+    expo.tickets.update({JB1: DNR, JC1: CREDENTIALS})
+    _, journal = journal_de(annonce)
+    expo.tickets.clear()
+    ok({(r_[1], r_[2]) for r_ in sql("SELECT id, appareil_id, cree_le FROM tickets_push")}
+       == {(B2, "2026-11-14T09:00:00Z"), (D1, "2026-11-14T09:00:00Z")}, "tickets « ok » enregistrés (appareil, date)")
+    ok((actif(B1), actif(C1)) == (0, 1), "DeviceNotRegistered : appareil désactivé ; InvalidCredentials : rien de changé")
+    ok("[notif] annonces : 4 appareils, 2 acceptés, 0 écarté (PUSH_POUR), erreurs {DeviceNotRegistered: 1, "
+       "InvalidCredentials: 1}" in journal and "configuration FCM" in journal, f"journal : compteurs {journal}")
+    ok(not any(x in journal for x in ("PushToken", "test-", TITRE_X, CORPS_X, "Bérénice", "Bleu", "@test.fr",
+                                      "registered", "FCM server key", "/?tab")),
+       "journal : ni jeton, ni titre, ni texte, ni nom, ni e-mail, ni message d'Expo")
+    reenregistrer(JB1)
+    # Un ticket de moins (ou de plus) que de messages : impossible de savoir quel ticket va avec quel appareil
+    for ecart in (-1, 1):
+        sql("DELETE FROM tickets_push")
+        expo.reponses.append(lambda corps, n=len(TOUS) + ecart: (
+            200, {"data": [DNR] + [{"status": "ok", "id": f"tk-ecart-{i}"} for i in range(n - 1)]}))
+        _, journal = journal_de(annonce)
+        ok(f"erreurs {{tickets manquants: {len(TOUS)}}}" in journal and tickets_x() == set()
+           and all(actif(x) == 1 for x in (B1, B2, C1, D1)),
+           f"{len(TOUS) + ecart} tickets pour {len(TOUS)} messages : journal seulement, aucun ticket, aucun appareil désactivé")
+
+    # --- X6. Réseau : 3 essais (erreur réseau, 429, 5xx), pauses de 2 puis 4 s ; autre 4xx : un seul essai
+    def essais_x(*reponses):
+        expo.reponses.extend(reponses)
+        _, journal_ = journal_de(annonce)
+        expo.reponses.clear()
+        return len(expo.envois()), list(pauses), journal_
+
+    erreur_reseau = push.requests.ConnectionError("ExponentPushToken[test-b1] injoignable")
+    ok(essais_x(erreur_reseau)[:2] == (2, [2]), "erreur réseau puis succès : 2 essais")
+    ok(essais_x((500, None))[:2] == (2, [2]), "500 puis 200 : 2 essais")
+    ok(essais_x((502, None), (503, None))[:2] == (3, [2, 4]), "502, 503 puis 200 : 3 essais")
+    ok(essais_x((429, {"errors": [{"code": "TOO_MANY_REQUESTS"}]}))[:2] == (2, [2]), "429 : nouvel essai")
+    n, p, journal = essais_x((500, None), (500, None), (500, None))
+    ok((n, p) == (3, [2, 4]) and "erreurs {HTTP 500: 4}" in journal, f"500 trois fois : abandon après 3 essais {journal}")
+    n, p, journal = essais_x(erreur_reseau, erreur_reseau, erreur_reseau)
+    ok((n, p) == (3, [2, 4]) and "erreurs {réseau: 4}" in journal and "injoignable" not in journal,
+       f"réseau injoignable : abandon après 3 essais {journal}")
+    n, p, journal = essais_x((400, {"errors": [{"code": "VALIDATION_ERROR", "message": "ExponentPushToken[test-b1]"}]}))
+    ok((n, p) == (1, []) and "erreurs {VALIDATION_ERROR: 4}" in journal and "PushToken" not in journal,
+       f"400 : un seul essai {journal}")
+
+    # --- X7. PUSH_TOO_MANY_EXPERIENCE_IDS : jetons d'un autre projet désactivés, le reste renvoyé une seule fois
+    F1, JF1 = appareil("xd", "autre-app")
+
+    def projets(groupes):
+        return 400, {"errors": [{"code": "PUSH_TOO_MANY_EXPERIENCE_IDS", "isTransient": False, "details": groupes,
+                                 "message": "All push notification messages in the same request must be for the same project"}]}
+
+    expo.reponses.append(projets({"@nimro59/pingmaster": sorted(TOUS), "@quelquun/autre-app": [JF1]}))
+    _, journal = journal_de(annonce)
+    envois = expo.envois()
+    ok(len(envois) == 2 and {x["to"] for x in envois[0]["corps"]} == TOUS | {JF1}
+       and {x["to"] for x in envois[1]["corps"]} == TOUS, "jetons de plusieurs projets : un seul renvoi, sans l'étranger")
+    ok(actif(F1) == 0 and all(actif(x) == 1 for x in (B1, B2, C1, D1)), "jeton étranger désactivé, les autres non")
+    ok("autre projet : 1" in journal and "autre-app" not in journal and "4 acceptés" in journal,
+       f"journal : nombre de jetons écartés seulement {journal}")
+    reenregistrer(JF1)
+    expo.reponses.extend([projets({"@nimro59/pingmaster": sorted(TOUS), "@x/y": [JF1]})] * 2)
+    annonce()
+    expo.reponses.clear()
+    ok(len(expo.envois()) == 2 and actif(F1) == 0, "même erreur au renvoi : pas de troisième envoi")
+    reenregistrer(JF1)
+    expo.reponses.append(projets({"@a/x": [JF1], "@b/y": sorted(TOUS)}))
+    ok(annonce() == TOUS | {JF1} and len(expo.envois()) == 2 and actif(F1) == 0 and actif(B1) == 1,
+       "projet de l'app absent des détails : le groupe le plus nombreux est gardé")
+    reenregistrer(JF1)
+    expo.reponses.append((400, {"errors": [{"code": "PUSH_TOO_MANY_EXPERIENCE_IDS"}]}))
+    annonce()
+    ok(len(expo.envois()) == 1 and actif(F1) == 1, "détails illisibles : rien de désactivé, pas de renvoi")
+    sql("DELETE FROM tickets_push WHERE appareil_id = ?", (F1,))
+    sql("DELETE FROM appareils WHERE id = ?", (F1,))
+
+    # --- X8. Reçus lus après l'envoi : un seul essai, délai court, tickets de plus de 15 minutes
+    sql("DELETE FROM tickets_push")
+    t = push.maintenant()
+    for id_, age in (("vieux-1", 20), ("jeune-1", 5)):
+        sql("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+            (id_, B1, push.horodatage(t - timedelta(minutes=age))))
+    expo.recus["vieux-1"] = {"status": "ok"}
+    _, journal = journal_de(annonce)
+    ok([a["url"] for a in expo.appels] == [push.URL_ENVOI, push.URL_RECUS] and expo.appels[1]["corps"] == {"ids": ["vieux-1"]}
+       and expo.appels[1]["delai"] == (5, 10), "l'envoi d'abord, puis les reçus de plus de 15 minutes (délai court)")
+    ok("vieux-1" not in tickets_x() and "jeune-1" in tickets_x() and "[notif] reçus : {ok: 1}" in journal,
+       f"reçu lu : ticket effacé ; ticket récent gardé {journal}")
+    sql("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+        ("vieux-2", B1, push.horodatage(t - timedelta(minutes=20))))
+    expo.reponses.extend([None, (500, None)])
+    avant = len(tickets_x())
+    annonce()
+    ok([a["url"] for a in expo.appels] == [push.URL_ENVOI, push.URL_RECUS] and pauses == []
+       and "vieux-2" in tickets_x() and len(tickets_x()) == avant + 4, "500 à la lecture : pas de nouvel essai, envoi fait")
+
+    # --- X9. Tâche de fond : une erreur imprévue n'atteint ni l'auteur ni le journal (classe seulement)
+    with TestClient(mini) as client_mini:
+        expo.appels.clear()
+        expo.reponses.append(ValueError("ExponentPushToken[test-secret] refusé"))
+        sortie = io.StringIO()
+        with contextlib.redirect_stdout(sortie):
+            r = client_mini.post("/annonce")
+        ok(r.status_code == 200 and r.json() == {"status": "publié"} and len(expo.appels) == 1,
+           "exception imprévue dans la tâche de fond : la route répond 200")
+        ok("[notif] échec : ValueError" in sortie.getvalue() and "secret" not in sortie.getvalue(),
+           f"journal : la classe de l'erreur, jamais son message {sortie.getvalue()}")
+        expo.reponses.extend([erreur_reseau] * 3)
+        pauses.clear()
+        expo.appels.clear()
+        r = client_mini.post("/annonce")
+        ok(r.status_code == 200 and len(expo.appels) == 3 and pauses == [2, 4], "réseau injoignable : la route répond 200")
+        ok("vieux-2" in tickets_x() and all(a["url"] == push.URL_ENVOI for a in expo.appels),
+           "aucun envoi accepté : pas de lecture des reçus (ticket de plus de 15 minutes en attente)")
+    try:
+        push.notifier(BackgroundTasks(), 1, "inconnue", "t", "c", "/")
+        inconnue = False
+    except ValueError:
+        inconnue = True
+    ok(inconnue, "catégorie inconnue : refusée dès l'appel")
+
+    # --- X11. EXPO_ACCESS_TOKEN : en-tête seulement si la variable existe
+    os.environ["EXPO_ACCESS_TOKEN"] = " jeton-expo-invente "
+    annonce()
+    ok(expo.envois()[0]["entetes"].get("authorization") == "Bearer jeton-expo-invente", "EXPO_ACCESS_TOKEN : en-tête Bearer")
+    del os.environ["EXPO_ACCESS_TOKEN"]
+    annonce()
+    ok("authorization" not in expo.envois()[0]["entetes"], "sans EXPO_ACCESS_TOKEN : pas d'en-tête Authorization")
+
+    # --- X12. Discussion : « Tous les messages », une notification toutes les 10 minutes par personne
+    push.reinitialiser()
+    ok(chat_x() == {} and expo.appels == [], "« Tous les messages » coupé par défaut : aucun appel")
+    pref("xb", "messages", 1)
+    ok(chat_x() == {JB1: ("messages", "Nouveau message de Xavier A."), JB2: ("messages", "Nouveau message de Xavier A.")},
+       "abonné : « Nouveau message de Prénom N. »")
+    m = expo.messages()[0]
+    ok((m["title"], m["data"], m["priority"], m["ttl"], m["tag"]) == (
+        "Discussion du club", {"lien": "/chat", "categorie": "messages"}, "normal", 86400, "discussion"),
+       f"message : lien /chat, priorité normale, 1 jour, tag discussion {m}")
+    avancer(minutes=9, seconds=59)
+    r, journal = journal_de(chat_x)
+    ok(r == {} and expo.envois() == [] and "2 retenus (limites)" in journal, f"deuxième message dans les 10 minutes : rien {journal}")
+    avancer(seconds=1)
+    ok(set(chat_x()) == {JB1, JB2}, "10 minutes plus tard : envoyé")
+
+    # --- X13. Mentions (identifiants envoyés par l'app) : une seule notification par personne
+    push.reinitialiser()
+    pref("xc", "mentions", 1)
+    ok(chat_x(mentions=(XC,)) == {JC1: ("mentions", "Xavier A. t'a mentionné"), JB1: ("messages", "Nouveau message de Xavier A."),
+                                  JB2: ("messages", "Nouveau message de Xavier A.")}, "mention : « Prénom N. t'a mentionné »")
+    m = next(x for x in expo.messages() if x["to"] == JC1)
+    ok((m["priority"], m["data"]["lien"], "tag" in m) == ("high", "/chat", False), "mention : priorité haute, sans tag")
+    ok([a["corps"][0]["channelId"] for a in expo.envois()] == ["mentions", "messages"], "mentions d'abord, puis abonnés")
+    push.reinitialiser()
+    pref("xb", "mentions", 1)
+    ok(chat_x(mentions=(XB,)) == {JB1: ("mentions", "Xavier A. t'a mentionné"), JB2: ("mentions", "Xavier A. t'a mentionné")},
+       "mentionné et abonné : une seule notification")
+    push.reinitialiser()
+    pref("xb", "mentions", 0)
+    ok(chat_x(mentions=(XB,)) == {JB1: ("messages", "Nouveau message de Xavier A."),
+                                  JB2: ("messages", "Nouveau message de Xavier A.")},
+       "« Mentions » coupée mais abonné : « Nouveau message de … »")
+    push.reinitialiser()
+    pref("xd", "mentions", 1)
+    sql("UPDATE utilisateurs SET actif = 0 WHERE id = ?", (XD,))
+    pref("xa", "mentions", 1)
+    ok(set(chat_x(mentions=(XA, XZ, XD, 999999))) == {JB1, JB2} and len(push.MENTION_AUTEUR) == 0,
+       "mention de soi, d'un autre club, d'un compte inactif ou inexistant : aucune notification, rien de compté")
+    sql("UPDATE utilisateurs SET actif = 1 WHERE id = ?", (XD,))
+
+    # --- X14. Limites des mentions : 1 par couple auteur-destinataire / 2 min ; 30 par auteur / heure
+    push.reinitialiser()
+    pref("xb", "messages", 0)
+    pref("xb", "mentions", 1)
+    ok(set(chat_x(mentions=(XB,))) == {JB1, JB2}, "première mention : envoyée")
+    avancer(minutes=1, seconds=59)
+    r, journal = journal_de(chat_x, mentions=(XB,))
+    ok(r == {} and "[notif] mentions : 0 appareil, 0 accepté, 0 écarté (PUSH_POUR), 2 retenus (limites)" in journal,
+       f"même auteur, même destinataire dans les 2 minutes : rien {journal}")
+    avancer(seconds=1)
+    ok(set(chat_x(mentions=(XB,))) == {JB1, JB2}, "2 minutes plus tard : envoyée")
+    push.reinitialiser()
+    for i in range(10):
+        ok(set(chat_x(mentions=(XB, XC, XD))) == TOUS, f"mention de 3 comptes n°{i + 1} : 3 notifications")
+        avancer(minutes=2)
+    ok(chat_x(mentions=(XB, XC, XD)) == {}, "31e notification de mention du même auteur dans l'heure : non envoyée")
+    avancer(minutes=40)
+    ok(set(chat_x(mentions=(XB, XC, XD))) == TOUS, "une heure après les premières : de nouveau envoyées")
+    push.reinitialiser()
+    ok(chat_x(mentions=(XL,)) == {} and len(push.MENTION_AUTEUR) == 0, "mentionné sans appareil : rien de compté")
+    borne = push.Compteur(1, timedelta(minutes=1), max_cles=3)
+    for cle in range(10):
+        borne.noter(cle)
+    ok(len(borne) == 3 and not borne.libre(9) and borne.libre(0), "compteurs : mémoire bornée")
+    avancer(minutes=1)
+    ok(borne.prendre(9) and not borne.prendre(9), "compteurs : fenêtre glissante réglée sur l'horloge remplaçable")
+    for code in ("mentions", "messages", "evenements"):
+        sql("DELETE FROM preferences_notif WHERE categorie = ?", (code,))
+
+    # --- X15. Notification d'essai : à soi seul, même catégories coupées ; reçus relus 5 s après
+    pref("xb", "annonces", 0)
+    sql("DELETE FROM tickets_push")
+    expo.appels.clear()
+    pauses.clear()
+    expo.reponses.extend([None, lambda corps: (200, {"data": {corps["ids"][0]: CREDENTIALS}})])
+    r, journal = journal_de(push.essai, 1, XB)
+    ok(r == {"appareils": 2, "acceptes": 2, "ecartes": 0, "erreurs": {"InvalidCredentials": 1}},
+       f"essai : InvalidCredentials remonte tout de suite {r}")
+    ok({m["to"] for m in expo.messages()} == {JB1, JB2} and len(expo.envois()) == 1, "essai : ses seuls appareils")
+    m = expo.messages()[0]
+    ok((m["title"], m["body"], m["data"], m["channelId"], m["priority"], m["ttl"]) == (
+        "PingMaster", "Notification d'essai : tout fonctionne.", {"lien": "/notifications", "categorie": "general"},
+        "general", "high", 3600), f"essai : contenu {m}")
+    ok(pauses == [5] and expo.appels[1]["url"] == push.URL_RECUS and len(expo.appels[1]["corps"]["ids"]) == 2
+       and expo.appels[1]["delai"] == (5, 10), "essai : reçus relus après 5 s, un seul essai, délai court")
+    ok(len(tickets_x()) == 1 and "configuration FCM" in journal and "PushToken" not in journal,
+       "essai : reçu pas encore prêt gardé ; alerte FCM au journal")
+    expo.appels.clear()
+    ok(push.essai(1, XL) == {"appareils": 0, "acceptes": 0, "ecartes": 0, "erreurs": {}} and expo.appels == [],
+       "essai sans appareil : aucun appel")
+    expo.reponses.append(ValueError("ExponentPushToken[test-b1]"))
+    r, journal = journal_de(push.essai, 1, XB)
+    ok(r["erreurs"] == {"échec": 1} and "[notif] échec : ValueError" in journal and "PushToken" not in journal,
+       f"essai : erreur imprévue, classe seulement {journal}")
+    pref("xb", "annonces", 1)
+
+    # --- X16. Tâche quotidienne : reçus de 15 minutes à 24 h, par 1 000 ; ménage des tickets et des appareils
+    sql("DELETE FROM tickets_push")
+    t = push.maintenant()
+    sql("UPDATE appareils SET maj_le = ? WHERE id = ?", (push.horodatage(t - timedelta(minutes=5)), D1))
+    sql_many("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+             [(id_, app_, push.horodatage(t - age)) for id_, app_, age in (
+                 ("r-jeune", B1, timedelta(minutes=10)), ("r-ok", B1, timedelta(minutes=20)),
+                 ("r-dnr", C1, timedelta(minutes=30)), ("r-dnr-revenu", D1, timedelta(minutes=30)),
+                 ("r-cred", B2, timedelta(minutes=40)), ("r-pas-pret", B2, timedelta(minutes=50)),
+                 ("r-ancien", B1, timedelta(hours=25)))])
+    expo.recus.update({"r-ok": {"status": "ok"}, "r-dnr": DNR, "r-dnr-revenu": DNR, "r-cred": CREDENTIALS})
+    expo.appels.clear()
+    conn = database.get_db_connection()
+    try:
+        (recus, lus), journal = journal_de(push.lire_recus, conn)
+    finally:
+        conn.close()
+    ok(len(expo.appels) == 1 and set(expo.appels[0]["corps"]["ids"]) == {"r-ok", "r-dnr", "r-dnr-revenu", "r-cred", "r-pas-pret"}
+       and expo.appels[0]["delai"] == (5, 15), "lecture : tickets de 15 minutes à 24 h seulement")
+    ok(dict(recus) == {"ok": 1, "DeviceNotRegistered": 2, "InvalidCredentials": 1} and lus == 4
+       and tickets_x() == {"r-jeune", "r-pas-pret", "r-ancien"}, f"reçus lus : tickets effacés, pas prêt gardé {recus}")
+    ok((actif(C1), actif(D1), actif(B2)) == (0, 1, 1),
+       "DeviceNotRegistered : désactivé, sauf réenregistré depuis le ticket ; InvalidCredentials : actif")
+    expo.recus.clear()
+    V1, _ = appareil("xb", "vieux-mdp", version=-1)
+    C181, _ = appareil("xc", "c181", age=timedelta(days=181))
+    C179, _ = appareil("xc", "c179", age=timedelta(days=179))
+    sql("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)", ("r-c181", C181, push.horodatage(t)))
+    expo.appels.clear()
+    r, journal = journal_de(push.quotidien)
+    ok(r == {"recus": {}, "tickets_effaces": 2, "appareils_effaces": 3}, f"tâche quotidienne : compteurs {r}")
+    restants = {r_[0] for r_ in sql("SELECT id FROM appareils")}
+    ok(not {C1, V1, C181} & restants and {C179, B1, B2, D1, Z1} <= restants,
+       "effacés : désinscrit, session coupée, 181 jours ; gardé : 179 jours")
+    ok(tickets_x() == {"r-jeune", "r-pas-pret"}, "tickets de plus de 24 h et tickets des appareils effacés : effacés")
+    ok("[notif] tâche quotidienne" in journal and "PushToken" not in journal and "r-" not in journal,
+       f"tâche quotidienne : compteurs seuls au journal {journal}")
+    ok(push.quotidien() == {"recus": {}, "tickets_effaces": 0, "appareils_effaces": 0}, "deuxième appel : rien de plus")
+    sql("DELETE FROM tickets_push")
+    sql_many("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+             [(f"r-{i:04}", B1, push.horodatage(t - timedelta(minutes=20))) for i in range(1001)])
+    expo.appels.clear()
+    push.quotidien()
+    ok([len(a["corps"]["ids"]) for a in expo.appels] == [1000, 1], "1 001 tickets : 2 lectures")
+    annonce()
+    ok([a["url"] for a in expo.appels] == [push.URL_ENVOI, push.URL_RECUS] and len(expo.appels[1]["corps"]["ids"]) == 1000,
+       "après un envoi : 1 000 reçus au plus")
+    expo.reponses.extend([(500, None)] * 3)
+    pauses.clear()
+    r = push.quotidien()
+    ok(r["recus"] == {"HTTP 500": 1} and pauses == [2, 4] and len(tickets_x()) == 1001 + 4,
+       f"tâche quotidienne, Expo en panne : 3 essais, tickets gardés {r}")
+
+    # Bornes : ticket de 15 minutes tout juste lu, de 14 min 59 s non ; de 24 h tout juste effacé sans lecture ;
+    # appareil rafraîchi il y a 180 jours tout juste effacé, une seconde de moins gardé
+    sql("DELETE FROM tickets_push")
+    t = push.maintenant()
+    sql_many("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+             [(id_, B1, push.horodatage(t - age)) for id_, age in (
+                 ("b-15min", timedelta(minutes=15)), ("b-14min59", timedelta(minutes=14, seconds=59)),
+                 ("b-24h", timedelta(hours=24)), ("b-24h-1s", timedelta(hours=24, seconds=-1)))])
+    C180, _ = appareil("xc", "c180", age=timedelta(days=180))
+    C180M, _ = appareil("xc", "c180-moins", age=timedelta(days=180, seconds=-1))
+    expo.appels.clear()
+    r = push.quotidien()
+    ok([set(a["corps"]["ids"]) for a in expo.appels] == [{"b-15min", "b-24h-1s"}],
+       "reçus : 15 minutes tout juste lu ; 14 min 59 s et 24 h tout juste non lus")
+    ok(tickets_x() == {"b-15min", "b-14min59", "b-24h-1s"} and r["tickets_effaces"] == 1,
+       f"ticket de 24 h tout juste : effacé ; reçus pas prêts : gardés {r}")
+    restants = {r_[0] for r_ in sql("SELECT id FROM appareils")}
+    ok(C180 not in restants and C180M in restants and r["appareils_effaces"] == 1,
+       "appareil de 180 jours tout juste : effacé ; une seconde de moins : gardé")
+
+    # --- X17. Aucune transaction ouverte pendant un appel à Expo (jusqu'à 51 s avec les essais) : sous PostgreSQL,
+    #     même une lecture en ouvre une, dont les verrous feraient attendre une migration, puis toutes les routes.
+    #     Sous SQLite, une lecture n'en ouvre pas : le contrôle porte sur PostgreSQL.
+    ouvertes, etats = [], []
+    connexion_reelle = push.get_db_connection
+
+    def suivie():
+        conn_ = connexion_reelle()
+        ouvertes.append(conn_)
+        return conn_
+
+    def en_transaction(conn_):
+        if database.IS_PG:
+            return conn_.conn is not None and (
+                conn_.conn.get_transaction_status() != database.psycopg2.extensions.TRANSACTION_STATUS_IDLE)
+        try:
+            return conn_.in_transaction
+        except database.sqlite3.ProgrammingError:  # connexion fermée
+            return False
+
+    def poster_suivi(url, corps, entetes, delai=push.DELAI):
+        etats.append((url, any(en_transaction(c_) for c_ in ouvertes)))
+        return expo(url, corps, entetes, delai)
+
+    sql_many("INSERT INTO appareils (utilisateur_id, expo_token, plateforme, version, actif, cree_le, maj_le) "
+             "VALUES (?, ?, 'android', 0, 1, ?, ?)", [(XL, f"ExponentPushToken[test-tx-{i:03}]", push.horodatage(),
+                                                      push.horodatage()) for i in range(150)])
+    push.reinitialiser()
+    pref("xb", "mentions", 1)
+    pref("xc", "messages", 1)
+    push.get_db_connection, push.poster = suivie, poster_suivi
+    try:
+        annonce()  # plus de 100 appareils : 2 lots, puis les reçus (tickets de plus de 15 minutes, pas encore prêts)
+        chat_x(mentions=(XB,))  # mentions puis abonnés : 2 envois, puis les reçus
+        push.essai(1, XB)  # 1 envoi, puis ses reçus
+        push.quotidien()  # les reçus
+    finally:
+        push.get_db_connection, push.poster = connexion_reelle, expo
+    urls = [u_ for u_, _ in etats]
+    ok((urls.count(push.URL_ENVOI), urls.count(push.URL_RECUS)) == (5, 4) and not any(tx for _, tx in etats),
+       f"aucune transaction ouverte pendant les {len(etats)} appels à Expo {etats}")
+    for table in ("tickets_push", "appareils", "preferences_notif"):
+        sql(f"DELETE FROM {table}")
+
+# =====================================================================
+# Y. Annonces importantes et discussion (mentions) : les routes et leurs notifications
+# =====================================================================
+nouvelle_section()
+
+
+def chat_y(qui, contenu="Message Y", mentions=None):
+    """POST /chat : {jeton: (canal, corps)} des notifications parties."""
+    expo.appels.clear()
+    r_ = post("/chat", tok(qui), json={"contenu": contenu, **({} if mentions is None else {"mentions": mentions})})
+    ok(r_.status_code == 200 and r_.json() == {"status": "envoyé"}, f"message de {qui} {r_.text}")
+    return {m_["to"]: (m_["channelId"], m_["body"]) for m_ in expo.messages()}
+
+
+def dernier_message():
+    """Dernier message lu par GET /chat, et ses mentions telles qu'enregistrées en base."""
+    m_ = get("/chat", tok("xa")).json()[-1]
+    return m_, sql("SELECT mentions FROM messages WHERE id = ?", (m_["id"],))[0][0]
+
+
+with TestClient(api.app) as anon:
+    ENT, BUR = U["ent"]["id"], U["bur"]["id"]
+    nouveau_compte("ent2", "Erwan", "Second", "entraineur")
+    _, JYB = appareil("xb", "y-b")
+    _, JYC = appareil("xc", "y-c")
+    _, JYD = appareil("xd", "y-d")
+    _, JYBUR = appareil("bur", "y-bur")
+    _, JYENT = appareil("ent", "y-ent")
+    CLUB_Y = {JYB, JYC, JYD, JYBUR, JYENT}
+
+    # --- Y1. Annonces : normale sans envoi ; importante (bureau, admin) vers tout le club, sauf l'auteur
+    r = post("/vestiaire", tok("bur"), json={"titre": "Annonce normale Y", "contenu": "Rien d'urgent"})
+    ok(r.status_code == 200 and set(r.json()) == {"message", "id"} and expo.appels == [],
+       f"annonce normale : aucun envoi {r.text}")
+    TEXTE_Y = "Assemblée générale vendredi à 19 h, salle du club.\n" * 12
+    r = post("/vestiaire", tok("bur"), json={"titre": "AG du club", "contenu": TEXTE_Y, "important": True})
+    ok(r.status_code == 200, f"annonce importante du bureau {r.text}")
+    P_IMP = r.json()["id"]
+    msgs = expo.messages()
+    ok({m["to"] for m in msgs} == CLUB_Y - {JYBUR} and len(msgs) == 4, "tout le club, sauf l'auteur")
+    m = msgs[0]
+    ok((m["title"], m["data"], m["channelId"], m["priority"], m["ttl"], "tag" in m) == (
+        "Important : AG du club", {"lien": f"/?tab=feed&post={P_IMP}", "categorie": "annonces"}, "annonces", "high",
+        259200, False), f"annonce importante : titre, lien, canal, priorité haute, 3 jours, sans tag {m}")
+    ok(len(m["body"]) <= 240 and m["body"].endswith("…") and "\n" not in m["body"]
+       and m["body"].startswith("Assemblée générale vendredi à 19 h, salle du club. Assemblée"),
+       f"corps : début du texte, coupé {m['body'][:60]!r}")
+    expo.appels.clear()
+    r = post("/vestiaire", tok("chef"), json={"titre": "Info de l'admin", "contenu": "x", "important": True})
+    ok(r.status_code == 200 and {m_["to"] for m_ in expo.messages()} == CLUB_Y, "annonce importante de l'admin")
+    for valeur, attendus in ((str(XB), {JYB}), ("aucun", set())):
+        os.environ["PUSH_POUR"] = valeur
+        expo.appels.clear()
+        r = post("/vestiaire", tok("bur"), json={"titre": "Essai PUSH_POUR", "contenu": "x", "important": True})
+        ok(r.status_code == 200 and {m_["to"] for m_ in expo.messages()} == attendus,
+           f"PUSH_POUR {valeur!r} : annonce publiée, envoyée seulement à {attendus or 'personne'}")
+    del os.environ["PUSH_POUR"]
+    expo.appels.clear()
+    expo.reponses.append(ValueError("ExponentPushToken[test-y-secret] refusé"))
+    r, journal = journal_de(post, "/vestiaire", tok("bur"), json={"titre": "Panne Y", "contenu": "x", "important": True})
+    ok(r.status_code == 200 and len(expo.envois()) == 1 and nb("posts", "titre = ?", ("Panne Y",)) == 1,
+       "exception imprévue pendant l'envoi : l'annonce est publiée, la route répond 200")
+    ok("[notif] échec : ValueError" in journal and "secret" not in journal, f"journal : la classe seulement {journal}")
+    expo.appels.clear()
+    n_posts = nb("posts")
+    r = post("/vestiaire", tok("ent"), json={"titre": "Importante d'un entraîneur", "contenu": "x", "important": True})
+    ok(r.status_code == 403 and r.json()["detail"] == "Action réservée : bureau." and nb("posts") == n_posts
+       and expo.appels == [], "entraîneur : « Importante » refusée (403), rien d'enregistré, aucun envoi")
+    r = post("/vestiaire", tok("ent"), json={"titre": "Séance Y", "contenu": "x", "important": False})
+    ok(r.status_code == 200 and expo.appels == [], "entraîneur : annonce normale publiée, aucun envoi")
+    vs = {p["id"]: p for p in get("/vestiaire", tok("mem")).json()}
+    ok(all(isinstance(p["important"], bool) for p in vs.values()) and vs[P_IMP]["important"] is True
+       and vs[r.json()["id"]]["important"] is False, "GET /vestiaire : important en booléen")
+    for corps in ({"titre": "x" * 121, "contenu": "x"}, {"titre": "T", "contenu": "x" * 5001}, {"titre": "", "contenu": "x"},
+                  {"titre": "T", "contenu": ""}):
+        ok(post("/vestiaire", tok("bur"), json=corps).status_code == 422,
+           f"annonce vide ou trop longue : 422 {[len(v) for v in corps.values()]}")
+    ok(post("/vestiaire", tok("bur"), json={"titre": "x" * 120, "contenu": "x" * 5000}).status_code == 200,
+       "titre de 120 et texte de 5 000 caractères : acceptés")
+
+    # --- Y2. Suppression d'une annonce : son auteur, le bureau, l'admin ; personne n'est prévenu
+    def annonce_y(qui="ent"):
+        return post("/vestiaire", tok(qui), json={"titre": "À supprimer", "contenu": "x"}).json()["id"]
+
+    def supprimer(qui, pid):
+        return req("DELETE", f"/vestiaire/{pid}", tok(qui))
+
+    expo.appels.clear()
+    p1 = annonce_y()
+    r = supprimer("ent", p1)
+    ok(r.status_code == 200 and r.json() == {"status": "supprimé"} and nb("posts", "id = ?", (p1,)) == 0,
+       "l'auteur supprime son annonce")
+    p2 = annonce_y()
+    r = supprimer("ent2", p2)
+    ok(r.status_code == 403 and r.json()["detail"] == "Action réservée : auteur, bureau ou admin."
+       and nb("posts", "id = ?", (p2,)) == 1, "un autre entraîneur : 403")
+    ok(supprimer("bur", p2).status_code == 200 and nb("posts", "id = ?", (p2,)) == 0, "le bureau supprime")
+    p3 = annonce_y("bur")
+    ok(supprimer("chef", p3).status_code == 200 and nb("posts", "id = ?", (p3,)) == 0, "l'admin supprime")
+    ok(supprimer("ent", 1).status_code == 403, "annonce ancienne, sans auteur : refusée à un entraîneur")
+    sql("INSERT INTO posts (club_id, auteur, titre, contenu) VALUES (?, ?, ?, ?)", (CLUB_X2, "Ailleurs", "Annonce ailleurs", "x"))
+    P_AILLEURS = sql("SELECT id FROM posts WHERE titre = ?", ("Annonce ailleurs",))[0][0]
+    for pid in (999999, P_AILLEURS, p1):
+        r = supprimer("chef", pid)
+        ok(r.status_code == 404 and r.json()["detail"] == "Annonce introuvable.",
+           f"annonce {pid} inconnue, d'un autre club ou déjà supprimée : 404")
+    ok(nb("posts", "id = ?", (P_AILLEURS,)) == 1 and expo.appels == [], "rien d'autre supprimé ; personne n'est prévenu")
+
+    # --- Y3. Discussion : « Tous les messages », coupé par défaut ; jamais le texte du message
+    SECRET_Y = "Texte confidentiel Y3"
+    ok(chat_y("xa", SECRET_Y) == {} and expo.appels == [], "« Tous les messages » coupé par défaut : aucun appel")
+    pref("xb", "messages", 1)
+    ok(chat_y("xa", SECRET_Y) == {JYB: ("messages", "Nouveau message de Xavier A.")},
+       "abonné : « Nouveau message de Prénom N. »")
+    m = expo.messages()[0]
+    ok((m["title"], m["data"]["lien"], m["tag"], m["priority"]) == ("Discussion du club", "/chat", "discussion", "normal"),
+       f"message : titre, lien /chat, tag discussion, priorité normale {m}")
+    ok(SECRET_Y not in json.dumps(expo.appels, ensure_ascii=False), "le texte du message ne part jamais chez Expo")
+    avancer(minutes=9, seconds=59)
+    ok(chat_y("xa") == {} and expo.envois() == [], "deuxième message dans les 10 minutes : rien")
+    avancer(seconds=1)
+    ok(chat_y("xa") == {JYB: ("messages", "Nouveau message de Xavier A.")}, "10 minutes plus tard : envoyé")
+
+    # --- Y4. Mentions : identifiants de comptes, enregistrés ; une seule notification par personne
+    push.reinitialiser()
+    pref("xc", "mentions", 1)
+    ok(chat_y("xa", "Salut @Céleste Cyan et @Bérénice Bleu", [XC, XB, XC]) == {
+        JYC: ("mentions", "Xavier A. t'a mentionné"), JYB: ("messages", "Nouveau message de Xavier A.")},
+       "« Mentions » activée : « t'a mentionné » ; « Mentions » coupée mais abonné : « Nouveau message de … »")
+    m = next(x for x in expo.messages() if x["to"] == JYC)
+    ok((m["title"], m["priority"], m["data"]["lien"], "tag" in m) == ("Discussion du club", "high", "/chat", False),
+       f"mention : priorité haute, lien /chat, sans tag {m}")
+    m_, brut = dernier_message()
+    ok(m_["mentions"] == [XC, XB] and brut == f"{XC},{XB}",
+       f"mentions enregistrées, doublons retirés {m_['mentions']} {brut!r}")
+    push.reinitialiser()
+    pref("xb", "mentions", 1)
+    ok(chat_y("xa", "Re", [XB]) == {JYB: ("mentions", "Xavier A. t'a mentionné")},
+       "mentionné et abonné : une seule notification")
+    push.reinitialiser()
+    sql("UPDATE utilisateurs SET actif = 0 WHERE id = ?", (XD,))
+    pref("xd", "mentions", 1)
+    pref("xa", "mentions", 1)
+    ok(chat_y("xa", "Personne", [XA, XD, XZ, 999999]) == {JYB: ("messages", "Nouveau message de Xavier A.")},
+       "mention de soi, d'un compte inactif, d'un autre club ou inexistant : aucune notification de mention")
+    m_, brut = dernier_message()
+    ok(m_["mentions"] == [] and brut is None, "… ni enregistrée")
+    sql("UPDATE utilisateurs SET actif = 1 WHERE id = ?", (XD,))
+    chat_y("xa", "Mélange", [XZ, XC, XA])
+    ok(dernier_message()[0]["mentions"] == [XC], "seuls les comptes actifs du club, sans l'auteur, sont gardés")
+    for corps in ({"mentions": list(range(1, 12))}, {"mentions": [XB] * 11}, {"mentions": [0]}, {"mentions": ["abc"]},
+                  {"mentions": [2**31]}, {"mentions": XB}):
+        r = post("/chat", tok("xa"), json={"contenu": "Mentions refusées", **corps})
+        ok(r.status_code == 422, f"mentions refusées {str(corps)[:60]} -> {r.status_code}")
+    ok(nb("messages", "contenu = ?", ("Mentions refusées",)) == 0, "message refusé : rien d'enregistré")
+
+    # --- Y5. Limites des mentions : 1 par couple auteur-destinataire toutes les 2 minutes ; 30 par auteur et par heure
+    push.reinitialiser()
+    pref("xb", "messages", 0)
+    ok(set(chat_y("xa", "M1", [XB])) == {JYB}, "première mention : envoyée")
+    avancer(minutes=1, seconds=59)
+    ok(chat_y("xa", "M2", [XB]) == {} and dernier_message()[0]["mentions"] == [XB],
+       "même auteur, même destinataire dans les 2 minutes : rien envoyé, mention enregistrée")
+    avancer(seconds=1)
+    ok(set(chat_y("xa", "M3", [XB])) == {JYB}, "2 minutes plus tard : envoyée")
+    push.reinitialiser()
+    for i in range(10):
+        ok(set(chat_y("xa", f"Rafale {i + 1}", [XB, XC, XD])) == {JYB, JYC, JYD}, f"mention de 3 comptes n°{i + 1}")
+        avancer(minutes=2)
+    ok(chat_y("xa", "Rafale 11", [XB, XC, XD]) == {} and dernier_message()[0]["mentions"] == [XB, XC, XD],
+       "31e notification de mention du même auteur dans l'heure : non envoyée, mention enregistrée")
+    avancer(minutes=40)
+    ok(set(chat_y("xa", "Rafale 12", [XB, XC, XD])) == {JYB, JYC, JYD}, "une heure après les premières : envoyée")
+
+    # --- Y6. Membres proposés pour les mentions : comptes actifs du club, prénom et nom seulement
+    r = get("/chat/membres", tok("xa"))
+    membres = r.json()
+    actifs = {r_[0] for r_ in sql("SELECT id FROM utilisateurs WHERE club_id = 1 AND actif = 1")}
+    ok(r.status_code == 200 and all(set(x) == {"id", "prenom", "nom"} for x in membres)
+       and [x["id"] for x in membres if x["id"] in actifs] == [x["id"] for x in membres] and len(membres) == len(actifs),
+       f"GET /chat/membres : tous les comptes actifs du club, champs exacts {len(membres)} / {len(actifs)}")
+    ok({"id": XB, "prenom": "Bérénice", "nom": "Bleu"} in membres and XZ not in {x["id"] for x in membres}
+       and "@test.fr" not in r.text and "role" not in r.text, "ni compte d'un autre club, ni e-mail, ni rôle")
+    sql("UPDATE utilisateurs SET actif = 0 WHERE id = ?", (XD,))
+    ok(XD not in {x["id"] for x in get("/chat/membres", tok("xa")).json()}, "compte désactivé : absent")
+    sql("UPDATE utilisateurs SET actif = 1 WHERE id = ?", (XD,))
+    ok(all(isinstance(x["mentions"], list) for x in get("/chat", tok("mem")).json()), "GET /chat : mentions en liste")
+
+# =====================================================================
+# Z. Événements : création, modification, annulation, suppression, notifications « evenements »
+#    (horloge : samedi 14/11/2026 à 9 h UTC). Prévenus : ceux qui ont activé « Événements », sauf qui agit.
+# =====================================================================
+nouvelle_section()
+
+
+def evt_z(qui, **corps):
+    """POST /evenements (match du jour à 14 h par défaut) : (réponse, messages partis chez Expo)."""
+    expo.appels.clear()
+    r_ = post("/evenements", tok(qui), json={"titre": "Match Z", "date": "2026-11-14", "heure": "14:00", "type": "match",
+                                            "lieu": "Salle du club", **corps})
+    return r_, expo.messages()
+
+
+def action_z(qui, method, path, corps=None):
+    expo.appels.clear()
+    r_ = req(method, path, tok(qui), json=corps)
+    return r_, expo.messages()
+
+
+def modifier_z(qui, eid, **corps):
+    return action_z(qui, "PATCH", f"/evenements/{eid}", corps)
+
+
+def annuler_z(qui, eid, **corps):
+    return action_z(qui, "POST", f"/evenements/{eid}/annulation", corps)
+
+
+def textes(msgs):
+    """{(titre, corps)} des messages partis (identiques pour tous les destinataires)."""
+    return {(m_["title"], m_["body"]) for m_ in msgs}
+
+
+def evenement(eid):
+    return next((e_ for e_ in get("/evenements", tok("mem")).json() if e_["id"] == eid), None)
+
+
+def operations(eid):
+    return (("PATCH", f"/evenements/{eid}", {"heure": "18:00"}), ("POST", f"/evenements/{eid}/annulation", {}),
+            ("DELETE", f"/evenements/{eid}", None))
+
+
+with TestClient(api.app) as anon:
+    for qui in ("xb", "xc", "ent", "bur"):
+        pref(qui, "evenements", 1)
+    SUIVENT = {JYB, JYC, JYENT, JYBUR}
+
+    # --- Z1. Création : à venir et « Prévenir les membres » (défaut : faux pour un entraînement, vrai sinon)
+    r, msgs = evt_z("ent")
+    ok(r.status_code == 200 and set(r.json()) == {"message", "id"}, f"événement créé {r.text}")
+    E1 = r.json()["id"]
+    ok({m["to"] for m in msgs} == SUIVENT - {JYENT}, "match du jour sans « prevenir » : ceux qui suivent, sauf l'auteur")
+    m = msgs[0]
+    ok((m["title"], m["body"], m["tag"], m["data"], m["channelId"], m["priority"], m["ttl"]) == (
+        "Nouvel événement : Match Z", "Sam. 14/11 à 14:00 · Salle du club", f"evt-{E1}",
+        {"lien": f"/?tab=agenda&evt={E1}", "categorie": "evenements"}, "evenements", "high", 259200),
+       f"création : titre, jour en français, tag, lien, canal, priorité, 3 jours {m}")
+    e = evenement(E1)
+    ok({k: e[k] for k in ("statut", "motif_annulation", "auteur_id", "maj_le", "lieu")} == {
+        "statut": "prevu", "motif_annulation": None, "auteur_id": ENT, "maj_le": None, "lieu": "Salle du club"},
+       f"GET /evenements : statut, motif, auteur, maj_le {e}")
+    for corps, attendu, libelle in (
+            ({"type": "entrainement"}, None, "entraînement sans « prevenir » : rien"),
+            ({"type": "entrainement", "prevenir": True}, "Sam. 14/11 à 14:00 · Salle du club",
+             "entraînement avec « prevenir »"),
+            ({"prevenir": False}, None, "match avec « prevenir: false » : rien"),
+            ({"date": "2026-11-13"}, None, "date passée : rien"),
+            ({"date": "21-11-2026"}, "Sam. 21/11 à 14:00 · Salle du club", "date à venir au format JJ-MM-AAAA"),
+            ({"date": "samedi prochain"}, None, "date illisible : rien"),
+            ({"date": "2026-02-30"}, None, "date impossible : rien"),
+            ({"heure": ""}, "Sam. 14/11 · Salle du club", "sans heure"),
+            ({"lieu": "  "}, "Sam. 14/11 à 14:00", "sans lieu : pas de « · »"),
+            ({"date": "2026-11-16", "heure": " ", "lieu": ""}, "Lun. 16/11", "lundi, sans heure ni lieu")):
+        r, msgs = evt_z("ent", **corps)
+        ok(r.status_code == 200 and {m_["body"] for m_ in msgs} == ({attendu} if attendu else set()),
+           f"{libelle} {[m_['body'] for m_ in msgs]}")
+    ok(nb("evenements", "date = ? AND auteur_id = ?", ("samedi prochain", ENT)) == 1, "date illisible : enregistré quand même")
+    ok([push.quand(date(2026, 11, 16) + timedelta(days=i)) for i in range(7)] == [
+        "lun. 16/11", "mar. 17/11", "mer. 18/11", "jeu. 19/11", "ven. 20/11", "sam. 21/11", "dim. 22/11"],
+       "jours en français, écrits en dur")
+    for corps in ({"titre": "x" * 121}, {"lieu": "x" * 121}, {"description": "x" * 2001}, {"titre": ""},
+                  {"date": "x" * 21}, {"heure": "x" * 21}, {"type": "x" * 31}):
+        ok(evt_z("ent", **corps)[0].status_code == 422, f"événement sans titre ou trop long : 422 {list(corps)}")
+    r, _ = evt_z("ent", titre="x" * 120, lieu="y" * 120, description="z" * 2000, date="d" * 20, heure="h" * 20,
+                 type="t" * 30, prevenir=False)
+    ok(r.status_code == 200, "titre et lieu de 120, description de 2 000, date et heure de 20, type de 30 caractères : acceptés")
+    r, msgs = evt_z("ent", heure=" 14:00  ", lieu="  Salle   du club ")
+    ok(textes(msgs) == {("Nouvel événement : Match Z", "Sam. 14/11 à 14:00 · Salle du club")}
+       and (evenement(r.json()["id"])["heure"], evenement(r.json()["id"])["lieu"]) == ("14:00", "Salle du club"),
+       "heure et lieu enregistrés sans espaces en trop")
+
+    # --- Z2. Modification : seul un changement de date, d'heure ou de lieu prévient
+    avancer(minutes=1)
+    r, msgs = modifier_z("ent", E1, heure="15:00")
+    ok(r.status_code == 200
+       and (r.json()["heure"], r.json()["titre"], r.json()["maj_le"]) == ("15:00", "Match Z", push.horodatage()),
+       f"heure modifiée, maj_le écrite {r.text}")
+    ok({m_["to"] for m_ in msgs} == SUIVENT - {JYENT} and {(m_["title"], m_["body"], m_["tag"]) for m_ in msgs} == {
+        ("Événement modifié : Match Z", "Désormais sam. 14/11 à 15:00 · Salle du club", f"evt-{E1}")},
+       "heure changée : « Événement modifié », même tag que la création")
+    r, msgs = modifier_z("ent", E1, lieu="Gymnase")
+    ok(textes(msgs) == {("Événement modifié : Match Z", "Désormais sam. 14/11 à 15:00 · Gymnase")}, "lieu changé : envoi")
+    r, msgs = modifier_z("ent", E1, titre="Match Z (coupe)", description="Venez nombreux")
+    ok(r.status_code == 200 and msgs == [] and (evenement(E1)["titre"], evenement(E1)["description"]) == (
+        "Match Z (coupe)", "Venez nombreux"), "titre et description seuls : enregistrés, personne n'est prévenu")
+    r, msgs = modifier_z("ent", E1, date="2026-11-21", prevenir=False)
+    ok(r.status_code == 200 and msgs == [] and evenement(E1)["date"] == "2026-11-21", "« prevenir: false » : rien")
+    r, msgs = modifier_z("ent", E1, date="21-11-2026", heure="15:00", lieu="Gymnase")
+    ok(r.status_code == 200 and msgs == [], "mêmes date (autre format), heure et lieu : rien")
+    r, msgs = modifier_z("ent", E1, heure=" 15:00  ", lieu="  Gymnase ")
+    ok(r.status_code == 200 and msgs == [] and (r.json()["heure"], r.json()["lieu"]) == ("15:00", "Gymnase")
+       and (evenement(E1)["heure"], evenement(E1)["lieu"]) == ("15:00", "Gymnase"),
+       "heure et lieu qui ne diffèrent que par des espaces : enregistrés sans espaces, rien")
+    r, msgs = modifier_z("ent", E1, date="2026-11-28")
+    ok(textes(msgs) == {("Événement modifié : Match Z (coupe)", "Désormais sam. 28/11 à 15:00 · Gymnase")},
+       "date changée : envoi, avec le nouveau titre")
+    r, msgs = modifier_z("ent", E1, type="entrainement", heure="16:00")
+    ok(r.status_code == 200 and msgs == [], "devenu entraînement, sans « prevenir » : rien")
+    r, msgs = modifier_z("ent", E1, type="match", date="2026-11-13")
+    ok(r.status_code == 200 and msgs == [], "nouvelle date passée : rien")
+    r, msgs = modifier_z("ent", E1, date="2026-11-28", heure="15:00", titre=None, lieu=None)
+    ok(r.status_code == 200 and (r.json()["titre"], r.json()["lieu"]) == ("Match Z (coupe)", "Gymnase") and len(msgs) == 3,
+       "champs nuls : inchangés")
+    for corps in ({"titre": ""}, {"titre": "x" * 121}, {"lieu": "x" * 121}, {"description": "x" * 2001},
+                  {"prevenir": "peut-être"}, {"date": "x" * 21}, {"heure": "x" * 21}, {"type": "x" * 31}):
+        ok(modifier_z("ent", E1, **corps)[0].status_code == 422, f"modification invalide : 422 {list(corps)}")
+    ok((evenement(E1)["date"], evenement(E1)["heure"], evenement(E1)["type"]) == ("2026-11-28", "15:00", "match"),
+       "modification refusée : rien de changé")
+
+    # --- Z3. Annulation : le motif reste dans l'agenda, jamais dans la notification
+    avancer(minutes=1)
+    r, msgs = annuler_z("ent", E1, motif="  Salle indisponible  ")
+    ok(r.status_code == 200 and (r.json()["statut"], r.json()["motif_annulation"], r.json()["maj_le"]) == (
+        "annule", "Salle indisponible", push.horodatage()), f"annulation {r.text}")
+    ok({m_["to"] for m_ in msgs} == SUIVENT - {JYENT} and {(m_["title"], m_["body"], m_["tag"]) for m_ in msgs} == {
+        ("Événement annulé : Match Z (coupe)", "Prévu sam. 28/11 à 15:00. Motif dans l'app.", f"evt-{E1}")},
+       "« Événement annulé », « Motif dans l'app. » avec un motif, même tag")
+    ok("indisponible" not in json.dumps(expo.appels, ensure_ascii=False), "le motif ne part jamais chez Expo")
+    e = evenement(E1)
+    ok((e["statut"], e["motif_annulation"], e["maj_le"]) == ("annule", "Salle indisponible", push.horodatage()),
+       "GET /evenements : statut et motif d'annulation")
+    r, msgs = annuler_z("ent", E1, motif="Autre motif")
+    ok(r.status_code == 409 and r.json()["detail"] == "Événement déjà annulé." and msgs == []
+       and evenement(E1)["motif_annulation"] == "Salle indisponible", "deuxième annulation : 409, rien de changé")
+    r, msgs = modifier_z("ent", E1, heure="18:00")
+    ok(r.status_code == 409 and msgs == [] and evenement(E1)["heure"] == "15:00", "modification d'un événement annulé : 409")
+    E2 = evt_z("ent", prevenir=False)[0].json()["id"]
+    r, msgs = annuler_z("ent", E2, motif="   ")
+    ok(r.json()["motif_annulation"] is None
+       and textes(msgs) == {("Événement annulé : Match Z", "Prévu sam. 14/11 à 14:00.")},
+       "sans motif : pas de « Motif dans l'app. »")
+    E3 = evt_z("ent", type="entrainement")[0].json()["id"]
+    ok(annuler_z("ent", E3)[1] == [], "entraînement annulé, sans « prevenir » : rien")
+    E4 = evt_z("ent", type="entrainement")[0].json()["id"]
+    ok(textes(annuler_z("ent", E4, prevenir=True)[1]) == {("Événement annulé : Match Z", "Prévu sam. 14/11 à 14:00.")},
+       "entraînement annulé avec « prevenir » : envoi")
+    E5 = evt_z("ent", prevenir=False)[0].json()["id"]
+    ok(annuler_z("ent", E5, prevenir=False)[1] == [], "« prevenir: false » : rien")
+    E6 = evt_z("ent", date="2026-11-13")[0].json()["id"]
+    r, msgs = annuler_z("ent", E6, motif="x")
+    ok(r.status_code == 200 and msgs == [], "événement passé annulé : rien")
+    E7 = evt_z("ent", prevenir=False)[0].json()["id"]
+    ok(annuler_z("ent", E7, motif="x" * 201)[0].status_code == 422 and evenement(E7)["statut"] == "prevu",
+       "motif de plus de 200 caractères : 422")
+    expo.appels.clear()
+    r = post(f"/evenements/{E7}/annulation", tok("ent"))  # comme l'app sans motif : aucun corps, aucun Content-Type
+    ok(r.status_code == 200 and (r.json()["statut"], r.json()["motif_annulation"]) == ("annule", None)
+       and textes(expo.messages()) == {("Événement annulé : Match Z", "Prévu sam. 14/11 à 14:00.")},
+       f"annulation sans corps : 200, « prevenir » selon le type {r.text}")
+
+    # --- Z4. Droits : auteur, bureau, admin ; événement ancien sans auteur : bureau et admin ; autre club : 404
+    ER = evt_z("ent", prevenir=False)[0].json()["id"]
+    for method, path, corps in operations(ER):
+        for qui, detail in (("ent2", "Action réservée : auteur, bureau ou admin."),
+                            ("mem", "Action réservée : entraîneur.")):
+            r = req(method, path, tok(qui), json=corps)
+            ok(r.status_code == 403 and r.json()["detail"] == detail, f"{qui} : {method} {path} -> {r.status_code}")
+    ok((evenement(ER)["statut"], evenement(ER)["heure"]) == ("prevu", "14:00"), "refus : rien de changé")
+    r, msgs = modifier_z("bur", ER, heure="18:00")
+    ok(r.status_code == 200 and {m_["to"] for m_ in msgs} == SUIVENT - {JYBUR},
+       "le bureau modifie l'événement d'un entraîneur : prévenus, sauf qui agit")
+    r, msgs = modifier_z("chef", ER, lieu="Dojo")
+    ok(r.status_code == 200 and {m_["to"] for m_ in msgs} == SUIVENT, "l'admin modifie")
+    sql("INSERT INTO evenements (club_id, titre, date, heure, type, lieu) VALUES (1, ?, ?, ?, ?, ?)",
+        ("Ancien sans auteur", "2026-12-05", " 10:00 ", "match", "Salle  du Club "))
+    ANCIEN = sql("SELECT id FROM evenements WHERE titre = ?", ("Ancien sans auteur",))[0][0]
+    for method, path, corps in operations(ANCIEN):
+        r = req(method, path, tok("ent"), json=corps)
+        ok(r.status_code == 403, f"événement ancien sans auteur, entraîneur : {method} -> {r.status_code}")
+    r, msgs = modifier_z("bur", ANCIEN, heure="10:00", lieu="Salle du Club")
+    ok(r.status_code == 200 and msgs == [] and (r.json()["heure"], r.json()["lieu"]) == ("10:00", "Salle du Club"),
+       "événement ancien (heure et lieu avec espaces en trop) : mêmes heure et lieu affichés, rien")
+    r, msgs = modifier_z("bur", ANCIEN, heure="11:00")
+    ok(r.status_code == 200 and textes(msgs) == {
+        ("Événement modifié : Ancien sans auteur", "Désormais sam. 05/12 à 11:00 · Salle du Club")},
+       "événement ancien sans auteur : le bureau modifie")
+    sql("INSERT INTO evenements (club_id, titre, date, heure, auteur_id) VALUES (?, ?, ?, ?, ?)",
+        (CLUB_X2, "Événement ailleurs", "2026-12-05", "10:00", ENT))
+    AILLEURS = sql("SELECT id FROM evenements WHERE titre = ?", ("Événement ailleurs",))[0][0]
+    for eid in (999999, AILLEURS):
+        for qui in ("ent", "bur", "chef"):
+            for method, path, corps in operations(eid):
+                r = req(method, path, tok(qui), json=corps)
+                ok(r.status_code == 404 and r.json()["detail"] == "Événement introuvable.",
+                   f"{qui} : événement inconnu ou d'un autre club, {method} -> {r.status_code}")
+    ok(sql("SELECT statut, heure FROM evenements WHERE id = ?", (AILLEURS,)) == [("prevu", "10:00")],
+       "événement d'un autre club : intact")
+    r, msgs = annuler_z("bur", ER)
+    ok(r.status_code == 200 and {m_["to"] for m_ in msgs} == SUIVENT - {JYBUR}, "le bureau annule")
+
+    # --- Z5. Suppression : l'événement disparaît, personne n'est prévenu (pour prévenir, on annule)
+    r, msgs = action_z("ent", "DELETE", f"/evenements/{E1}")
+    ok(r.status_code == 200 and r.json() == {"status": "supprimé"} and msgs == [] and evenement(E1) is None,
+       "l'auteur supprime son événement (annulé) : aucun envoi")
+    ok(action_z("ent", "DELETE", f"/evenements/{E1}")[0].status_code == 404, "déjà supprimé : 404")
+    for qui, eid in (("chef", ER), ("bur", ANCIEN), ("ent", E2)):
+        r, msgs = action_z(qui, "DELETE", f"/evenements/{eid}")
+        ok(r.status_code == 200 and msgs == [] and evenement(eid) is None, f"{qui} supprime l'événement {eid}")
+
+# =====================================================================
+# AA. Tâche quotidienne (POST /taches/quotidiennes) : en-tête X-Tasks-Token, reçus, ménage, idempotence
+# =====================================================================
+nouvelle_section()
+securite.reinitialiser_limite()
+for table in ("tickets_push", "appareils", "preferences_notif"):
+    sql(f"DELETE FROM {table}")
+VIDE = {"recus": {}, "tickets_effaces": 0, "appareils_effaces": 0}
+
+
+def tache(entete=None, ip=None):
+    return post("/taches/quotidiennes", ip=ip, entetes=None if entete is None else {"X-Tasks-Token": entete})
+
+
+with TestClient(api.app) as anon:
+    # --- AA1. En-tête absent, faux ou non ASCII : 401, jamais 500 ; bon : 200, compteurs seulement ; .strip()
+    for entete in (None, "", "mauvais", TASKS[:-1], TASKS + "x", TASKS.upper(), ("é" + TASKS[1:]).encode(),
+                   "é".encode("latin-1")):
+        r = tache(entete)
+        ok(r.status_code == 401 and r.json() == {"detail": "Jeton de tâche invalide."},
+           f"en-tête {entete!r} -> {r.status_code}")
+    securite.reinitialiser_limite()
+    r = tache(TASKS)
+    ok(r.status_code == 200 and r.json() == VIDE, f"bon en-tête : compteurs aux clés exactes {r.text}")
+    ok(tache(f"  {TASKS}\t").status_code == 200, "en-tête entouré d'espaces : accepté")
+    os.environ["TASKS_TOKEN"] = f"  {TASKS} \n"
+    ok(tache(TASKS).status_code == 200, "variable entourée d'espaces : acceptée")
+
+    # --- AA2. Variable absente, vide ou trop courte : 503, même avec un en-tête vide
+    for valeur in (None, "", " " * 40, "x" * 31):
+        if valeur is None:
+            os.environ.pop("TASKS_TOKEN", None)
+        else:
+            os.environ["TASKS_TOKEN"] = valeur
+        for entete in (None, "", valeur):
+            r = tache(entete)
+            ok(r.status_code == 503 and r.json()["detail"] == "Tâches indisponibles : TASKS_TOKEN absente ou trop courte.",
+               f"TASKS_TOKEN {valeur!r}, en-tête {entete!r} -> {r.status_code}")
+    os.environ["TASKS_TOKEN"] = "x" * 32
+    ok(tache("x" * 32).status_code == 200, "variable de 32 caractères : acceptée")
+    os.environ["TASKS_TOKEN"] = TASKS
+    ok(tache(TASKS).status_code == 200, "variable rétablie : 200")
+
+    # --- AA3. Anti-force-brute de la connexion : 10 mauvais en-têtes depuis une adresse, puis 429
+    securite.reinitialiser_limite()
+    for i in range(10):
+        ok(tache("faux", ip="203.0.113.60").status_code == 401, f"mauvais en-tête n°{i + 1}")
+    r = tache(TASKS, ip="203.0.113.60")
+    ok(r.status_code == 429 and r.json()["detail"] == "Trop de tentatives. Réessaie dans quelques minutes.",
+       "11e appel de la même adresse : 429, même avec le bon en-tête")
+    ok(tache(TASKS, ip="203.0.113.61").status_code == 200, "autre adresse : 200")
+    securite.reinitialiser_limite()
+
+    # --- AA4. Reçus des tickets de 15 minutes à 24 h ; tickets de plus de 24 h effacés sans lecture
+    t = push.maintenant()
+    AB, _ = appareil("xb", "aa-b", age=timedelta(hours=1))
+    AB2, _ = appareil("xb", "aa-b2", age=timedelta(hours=1))
+    AC, _ = appareil("xc", "aa-c", age=timedelta(hours=1))
+    AD, _ = appareil("xd", "aa-d", age=timedelta(minutes=5))  # réenregistré après l'envoi
+    sql_many("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+             [(id_, app_, push.horodatage(t - age)) for id_, app_, age in (
+                 ("aa-jeune", AB, timedelta(minutes=10)), ("aa-ok", AB, timedelta(minutes=20)),
+                 ("aa-dnr", AC, timedelta(minutes=30)), ("aa-dnr-revenu", AD, timedelta(minutes=30)),
+                 ("aa-cred", AB2, timedelta(minutes=40)), ("aa-pas-pret", AB2, timedelta(minutes=50)),
+                 ("aa-ancien", AB, timedelta(hours=25)))])
+    expo.recus.update({"aa-ok": {"status": "ok"}, "aa-dnr": DNR, "aa-dnr-revenu": DNR, "aa-cred": CREDENTIALS})
+    expo.appels.clear()
+    r, journal = journal_de(tache, TASKS)
+    ok(r.status_code == 200 and r.json() == {"recus": {"ok": 1, "DeviceNotRegistered": 2, "InvalidCredentials": 1},
+                                             "tickets_effaces": 5, "appareils_effaces": 1}, f"tâche quotidienne {r.text}")
+    ok(len(expo.appels) == 1 and expo.appels[0]["url"] == push.URL_RECUS and expo.appels[0]["delai"] == (5, 15)
+       and set(expo.appels[0]["corps"]["ids"]) == {"aa-ok", "aa-dnr", "aa-dnr-revenu", "aa-cred", "aa-pas-pret"},
+       "une lecture : tickets de 15 minutes à 24 h seulement")
+    ok(tickets_x() == {"aa-jeune", "aa-pas-pret"},
+       "reçus lus : effacés ; récent et pas prêt : gardés ; plus de 24 h : effacé")
+    ok(nb("appareils", "id = ?", (AC,)) == 0 and (actif(AD), actif(AB2)) == (1, 1),
+       "DeviceNotRegistered : désactivé puis effacé ; réenregistré depuis : gardé ; InvalidCredentials : gardé actif")
+    ok("configuration FCM" in journal and not any(x in journal + r.text for x in ("PushToken", "aa-", "registered")),
+       f"journal et réponse : compteurs seuls {journal}")
+
+    # --- AA5. Appareils inutiles : désinscrit, session coupée (mot de passe, compte désactivé), 181 jours ; 179 jours gardé
+    nouveau_compte("aw", "Agathe", "Desactivee")
+    A_OFF, _ = appareil("xb", "aa-off", actif=0)
+    A_MDP, _ = appareil("xc", "aa-mdp", version=-1)
+    A_DES, _ = appareil("aw", "aa-desactive")
+    ok(patch(f"/admin/utilisateurs/{U['aw']['id']}", tok("chef"), json={"actif": False}).status_code == 200, "aw désactivé")
+    A181, _ = appareil("xc", "aa-181", age=timedelta(days=181))
+    A179, _ = appareil("xc", "aa-179", age=timedelta(days=179))
+    sql_many("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+             [(f"aa-t-{i}", a_, push.horodatage()) for i, a_ in enumerate((A_OFF, A_MDP, A_DES, A181, A179))])
+    r = tache(TASKS)
+    ok(r.json() == {"recus": {}, "tickets_effaces": 4, "appareils_effaces": 4}, f"ménage des appareils {r.text}")
+    restants = {r_[0] for r_ in sql("SELECT id FROM appareils")}
+    ok(not {A_OFF, A_MDP, A_DES, A181} & restants and {A179, AB, AB2, AD} <= restants,
+       "effacés : désinscrit, session coupée, compte désactivé, 181 jours ; gardé : 179 jours")
+    ok(tickets_x() == {"aa-jeune", "aa-pas-pret", "aa-t-4"}, "leurs tickets : effacés")
+
+    # --- AA6. Idempotente : un deuxième appel aussitôt ne change rien de plus
+    ok(tache(TASKS).json() == VIDE, "deuxième appel aussitôt : compteurs à zéro")
+    sql("DELETE FROM tickets_push")
+    sql_many("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
+             [(f"aa-lot-{i:04}", AB, push.horodatage(t - timedelta(minutes=20))) for i in range(1001)])
+    expo.appels.clear()
+    r = tache(TASKS)
+    ok(r.status_code == 200 and [len(a["corps"]["ids"]) for a in expo.appels] == [1000, 1] and r.json() == VIDE,
+       "1 001 tickets : 2 lectures ; reçus pas prêts, tickets gardés")
+
+    # --- Erreur imprévue : 500, la classe seulement au journal
+    expo.reponses.append(ValueError("ExponentPushToken[test-secret-aa] refusé"))
+    r, journal = journal_de(tache, TASKS)
+    ok(r.status_code == 500 and r.json() == {"detail": "Échec de la tâche quotidienne."}, f"erreur imprévue : 500 {r.text}")
+    ok("[notif] échec de la tâche quotidienne : ValueError" in journal and "secret" not in journal + r.text,
+       f"journal : la classe de l'erreur, jamais son message {journal}")
+    ok(tache(TASKS).status_code == 200 and nb("tickets_push") == 1001, "appel suivant : 200, rien de perdu")
+
+# --- AA7. Fin du lot 3 : horloge, variables, compteurs et tables rétablis
+for table in ("tickets_push", "appareils", "preferences_notif"):
+    sql(f"DELETE FROM {table}")
+os.environ["TASKS_TOKEN"] = TASKS
+securite.reinitialiser_limite()
+
+push.maintenant = heure_reelle
+push.reinitialiser()
+expo.vider()
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")
