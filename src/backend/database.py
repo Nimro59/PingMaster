@@ -5,9 +5,11 @@ Fonctionnement hybride :
 - variable d'environnement DATABASE_URL présente -> PostgreSQL (production, ex. Neon.tech)
 """
 import os
+import re
 import sqlite3
 import threading
 import time
+from datetime import date
 from typing import List, Optional, Set, Tuple
 
 try:
@@ -464,11 +466,109 @@ def _notifications(cursor):
     cursor.execute("UPDATE evenements SET statut = 'prevu' WHERE statut IS NULL")
 
 
+def _entrainements(cursor):
+    """Lot 4 : groupes, créneaux, fermetures, séances ; presences complétée sur place (seance_id, motif, auteur),
+    sans rien effacer : l'ancienne API lit encore la table. Chaque ancien jour pointé devient une séance ponctuelle."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS groupes (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        nom TEXT NOT NULL,
+        cree_le TEXT
+    )""")
+    # depuis : un joueur entré en cours de saison n'est compté que pour les séances qui suivent
+    cursor.execute("""CREATE TABLE IF NOT EXISTS joueur_groupes (
+        joueur_id INTEGER NOT NULL REFERENCES joueurs(id),
+        groupe_id INTEGER NOT NULL REFERENCES groupes(id),
+        depuis TEXT NOT NULL,
+        PRIMARY KEY (joueur_id, groupe_id)
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_jg_groupe ON joueur_groupes(groupe_id)")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS creneaux (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        groupe_id INTEGER NOT NULL REFERENCES groupes(id),
+        jour_semaine INTEGER NOT NULL,
+        heure_debut TEXT NOT NULL,
+        heure_fin TEXT NOT NULL,
+        lieu TEXT,
+        entraineur_id INTEGER,
+        saison TEXT NOT NULL,
+        actif INTEGER NOT NULL DEFAULT 1,
+        maj_le TEXT
+    )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS fermetures (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        groupe_id INTEGER REFERENCES groupes(id),
+        du TEXT NOT NULL,
+        au TEXT NOT NULL,
+        motif TEXT NOT NULL,
+        cree_par INTEGER,
+        cree_le TEXT NOT NULL
+    )""")
+    # maj_le non vide : séance retouchée à la main, qu'un changement de créneau ne remplace plus
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS seances (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        creneau_id INTEGER REFERENCES creneaux(id),
+        groupe_id INTEGER REFERENCES groupes(id),
+        fermeture_id INTEGER REFERENCES fermetures(id),
+        titre TEXT,
+        date TEXT NOT NULL,
+        heure_debut TEXT NOT NULL DEFAULT '',
+        heure_fin TEXT,
+        lieu TEXT,
+        statut TEXT NOT NULL DEFAULT 'prevue',
+        motif_annulation TEXT,
+        notes TEXT,
+        maj_le TEXT,
+        UNIQUE (creneau_id, date)
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_seances_date ON seances(club_id, date)")
+    for definition in ("seance_id INTEGER REFERENCES seances(id)", "motif TEXT", "motif_texte TEXT",
+                       "pointe_par INTEGER", "par_encadrement INTEGER DEFAULT 0", "pointe_le TEXT"):
+        ajouter_colonne(cursor, "presences", definition)
+
+    cursor.execute("SELECT club_id, joueur_id, date FROM presences WHERE seance_id IS NOT NULL")
+    repris = {(r[0] or 1, r[1], r[2]) for r in cursor.fetchall()}
+    cursor.execute("SELECT id, club_id, joueur_id, date, statut FROM presences WHERE seance_id IS NULL ORDER BY id")
+    retenus = {}
+    for r in rows(cursor):
+        jour = _jour_ancien(r["date"])
+        if r["joueur_id"] is not None and jour and (r["club_id"] or 1, r["joueur_id"], jour) not in repris:
+            retenus[(r["club_id"] or 1, r["joueur_id"], jour)] = r["id"]  # doublons : le plus récent gagne
+    seances = {}
+    for club_id, jour in sorted({(c, j) for c, _, j in retenus}):
+        seances[(club_id, jour)] = insert(
+            cursor, "INSERT INTO seances (club_id, titre, date, statut) VALUES (?, 'Entraînement', ?, 'prevue')",
+            (club_id, jour))
+    cursor.executemany(
+        "UPDATE presences SET seance_id = ?, date = ?, statut = CASE WHEN statut = 'present' THEN 'present' "
+        "ELSE 'absent' END, par_encadrement = 0 WHERE id = ?",
+        [(seances[(c, j)], j, pid) for (c, _, j), pid in retenus.items()])
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_presences_seance ON presences(seance_id, joueur_id)")
+
+
+def _jour_ancien(valeur) -> Optional[str]:
+    """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
+    texte = str(valeur or "").strip()[:10]
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", texte) or re.fullmatch(r"(\d{2})[-/](\d{2})[-/](\d{4})", texte)
+    if not m:
+        return None
+    a, b, c = (int(x) for x in m.groups())
+    try:
+        return (date(a, b, c) if a > 31 else date(c, b, a)).isoformat()
+    except ValueError:
+        return None
+
+
 MIGRATIONS = [
     (1, "socle", _socle),
     (2, "comptes", _comptes),
     (3, "licencies", _licencies),
     (4, "notifications", _notifications),
+    (5, "entrainements", _entrainements),
 ]
 
 

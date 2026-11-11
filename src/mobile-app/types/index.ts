@@ -374,3 +374,89 @@ export type Rattachement = {
   statut: Lien['statut'];
   cree_le: string;
 };
+
+export type StatutP = 'present' | 'absent_prevenu' | 'absent' | 'blesse';
+
+export type Motif = 'blessure' | 'malade' | 'ecole_travail' | 'indisponible' | 'autre';
+
+// statut null: no answer yet. par_encadrement: set by a coach, the member can no longer change it.
+export type MonPointage = {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  statut: StatutP | null;
+  motif: Motif | null;
+  motif_texte: string | null;
+  par_encadrement: boolean;
+};
+
+export type SeanceBase = {
+  id: number;
+  date: string;
+  heure_debut: string;
+  heure_fin: string | null;
+  lieu: string | null;
+  titre: string | null;
+  groupe_id: number | null;
+  groupe: string | null;
+  creneau_id: number | null;
+  statut: 'prevue' | 'annulee';
+  motif_annulation: string | null;
+  ouvre: string | null;
+  ferme: string | null;
+  mes: MonPointage[];
+};
+
+// nb_prevenus and nb_attendus: coaches only.
+export type Seance = SeanceBase & { nb_presents: number; nb_prevenus?: number; nb_attendus?: number };
+
+export type Seances = { seances: Seance[]; inscrit: boolean };
+
+export type Effectif = MonPointage & { categorie: string | null; attendu: boolean };
+
+// presents (first names): members; notes and effectif: coaches.
+export type SeanceDetail = SeanceBase & { presents?: string[]; notes?: string | null; effectif?: Effectif[] };
+
+export type Creneau = {
+  id: number;
+  jour_semaine: number;
+  heure_debut: string;
+  heure_fin: string;
+  lieu: string | null;
+  entraineur_id: number | null;
+  entraineur: string | null;
+  saison: string;
+};
+
+export type Groupe = { id: number; nom: string; nb_joueurs: number; mien: boolean; creneaux: Creneau[]; joueurs?: number[] };
+
+export type Fermeture = { id: number; groupe_id: number | null; groupe: string | null; du: string; au: string; motif: string };
+
+export type Entraineur = { id: number; prenom: string; nom: string; role: Role };
+
+export type LignePresence = {
+  joueur_id: number;
+  nom: string;
+  prenom: string;
+  categorie: string | null;
+  groupes: string[];
+  seances: number;
+  present: number;
+  absent_prevenu: number;
+  absent: number;
+  blesse: number;
+  sans_reponse: number;
+  pourcentage: number | null;
+  pourcentage_30j: number | null;
+};
+
+export type TauxPeriode = { seances: number; pourcentage: number | null };
+
+export type BilanPresences = TauxPeriode & {
+  du: string;
+  au: string;
+  joueurs: LignePresence[];
+  groupes: (TauxPeriode & { groupe_id: number; nom: string })[];
+  mois: (TauxPeriode & { mois: string })[];
+  motifs: Partial<Record<Motif, number>>;
+};

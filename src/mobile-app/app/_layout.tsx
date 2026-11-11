@@ -89,6 +89,9 @@ function RootStack() {
         <Stack.Screen name="compte" />
         <Stack.Screen name="admin" />
         <Stack.Screen name="notifications" />
+        <Stack.Screen name="seance/[id]" />
+        <Stack.Screen name="groupes" />
+        <Stack.Screen name="assiduite" />
       </Stack.Protected>
       <Stack.Protected guard={isAuth}>
         <Stack.Screen name="mdp" />

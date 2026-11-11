@@ -9,6 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
+import entrainements
 import push
 from securite import noter_echec, verifier_limite
 
@@ -19,8 +20,8 @@ MIN_SECRET = 32
 
 @router.post("/taches/quotidiennes")
 def taches_quotidiennes(request: Request, x_tasks_token: Optional[str] = Header(default=None)):
-    """Reçus en attente, tickets de plus de 24 h, appareils inutiles. La réponse s'affiche dans le journal GitHub :
-    elle ne contient que des compteurs. Idempotente."""
+    """Séances des 8 prochaines semaines, reçus en attente, tickets de plus de 24 h, appareils inutiles. La réponse
+    s'affiche dans le journal GitHub : elle ne contient que des compteurs. Idempotente."""
     secret = (os.getenv("TASKS_TOKEN") or "").strip()
     # Indispensable : compare_digest(b"", b"") vaut vrai, un en-tête vide ouvrirait la route
     if len(secret) < MIN_SECRET:
@@ -31,7 +32,7 @@ def taches_quotidiennes(request: Request, x_tasks_token: Optional[str] = Header(
         noter_echec(request)
         raise HTTPException(status_code=401, detail="Jeton de tâche invalide.")
     try:
-        return push.quotidien()
+        return {"seances_creees": entrainements.generer_clubs(), **push.quotidien()}
     except Exception as e:
         # Comme les tâches de fond : la classe seulement, le message pourrait contenir un jeton
         print(f"[notif] échec de la tâche quotidienne : {type(e).__name__}")

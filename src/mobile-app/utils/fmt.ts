@@ -21,6 +21,20 @@ export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n 
 
 export const today = () => new Date().toISOString().split('T')[0];
 
+export const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+// « JJ-MM-AAAA » typed by hand to « AAAA-MM-JJ », null when the date does not exist (31-02-2027).
+export function frToIso(s: string) {
+  const m = s.trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (!m) return null;
+  const d = new Date(+m[3], +m[2] - 1, +m[1]);
+  return d.getDate() === +m[1] && d.getMonth() === +m[2] - 1 ? isoDay(d) : null;
+}
+
+export const isHeure = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+
 export const todayFr = () => {
   const d = new Date();
   return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
@@ -72,6 +86,8 @@ export function dmy(s?: string | null) {
   const m = s?.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : s ?? '';
 }
+
+export const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export const stamp = (d: Date) =>
   `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;

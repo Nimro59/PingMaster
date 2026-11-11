@@ -1,12 +1,12 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
-import { CheckInCard } from '@/components/club/CheckInCard';
 import { EventRow } from '@/components/club/EventRow';
 import { IdentitySheet } from '@/components/club/IdentitySheet';
 import { NextEvent } from '@/components/club/NextEvent';
 import { NotifCard } from '@/components/club/NotifCard';
 import { PostCard } from '@/components/club/PostCard';
+import { SeanceCard } from '@/components/club/SeanceCard';
 import { ServerStatus } from '@/components/club/ServerStatus';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
@@ -48,7 +48,7 @@ export default function Home() {
   const { club, moi, liens, can, refresh } = useSession();
   const { srv, ping } = useServer();
   const { posts, agenda, next, isRefresh, status, reload } = useFeed();
-  const { isDone, nbDone, isPick, checkIn, send, closePick } = useCheckIn(liens);
+  const chk = useCheckIn();
   const [tab, setTab] = useState<Tab>('feed');
   const { delPost } = usePublish();
   const { tab: toTab, post: toPost, evt: toEvt } = useLocalSearchParams<{ tab?: string; post?: string; evt?: string }>();
@@ -99,6 +99,7 @@ export default function Home() {
     ping();
     reload();
     refresh();
+    chk.reload(true);
   };
 
   return (
@@ -141,11 +142,17 @@ export default function Home() {
         ListHeaderComponent={
           <View style={s.head}>
             <NotifCard />
-            <CheckInCard
+            <SeanceCard
               liens={liens}
-              nbDone={nbDone}
               isPending={isPending}
-              onPress={checkIn}
+              inscrit={chk.inscrit}
+              isReady={chk.isReady}
+              cible={chk.cible}
+              phase={chk.phase}
+              isDone={chk.isDone}
+              isBusy={chk.busy !== null}
+              onCheck={chk.checkIn}
+              onOpen={id => router.push({ pathname: '/seance/[id]', params: { id: String(id) } })}
               onLink={() => router.push('/qui')}
             />
             {!!next && <NextEvent evt={next} />}
@@ -171,7 +178,13 @@ export default function Home() {
           onPress={() => router.push({ pathname: '/modal', params: { kind: isFeed ? 'post' : 'event' } })}
         />
       )}
-      <IdentitySheet visible={isPick} liens={liens} isDone={isDone} onCheck={send} onClose={closePick} />
+      <IdentitySheet
+        visible={chk.isPick}
+        mes={chk.cible?.mes ?? []}
+        busy={chk.busy}
+        onCheck={chk.send}
+        onClose={chk.closePick}
+      />
     </Screen>
   );
 }

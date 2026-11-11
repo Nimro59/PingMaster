@@ -46,6 +46,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import api  # noqa: E402
 import database  # noqa: E402
+import entrainements  # noqa: E402
 import fftt  # noqa: E402
 import import_licencies  # noqa: E402
 import push  # noqa: E402
@@ -146,6 +147,9 @@ if vierge:
     b = database.insert(cur, "INSERT INTO joueurs (licence, nom, prenom, points) VALUES (?, ?, ?, ?)",
                         ("OLD-2", "Ancien", "Bob", 700))
     cur.execute("INSERT INTO presences (joueur_id, date, statut) VALUES (?, ?, ?)", (a, "2026-01-05", "present"))
+    # Doublon du même jour (le plus récent gagne), date « JJ-MM-AAAA » de l'ancienne app, date illisible
+    for j_, jour_, statut_ in ((a, "2026-01-05", "absent"), (b, "05-01-2026", "present"), (b, "hier", "present")):
+        cur.execute("INSERT INTO presences (joueur_id, date, statut) VALUES (?, ?, ?)", (j_, jour_, statut_))
     cur.execute("INSERT INTO posts (auteur, titre, contenu) VALUES (?, ?, ?)", ("Coach", "Ancien post", "x"))
     cur.execute("INSERT INTO evenements (titre, date, heure) VALUES (?, ?, ?)", ("Ancien évènement", "2026-01-05", "18:00"))
     cur.execute("INSERT INTO matchs (gagnant_id, perdant_id, points_echanges, points_perdus) VALUES (?, ?, ?, ?)",
@@ -177,7 +181,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == [1, 2, 3, 4], f"schema_version = [1, 2, 3, 4] (passage {passage})")
+        ok(versions() == [1, 2, 3, 4, 5], f"schema_version = [1, 2, 3, 4, 5] (passage {passage})")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -211,10 +215,27 @@ if vierge:
         ok(sql("SELECT DISTINCT mentions FROM messages") == [(None,)], "anciens messages : sans mentions")
         ok(all(sql(f"SELECT COUNT(*) FROM {t}") == [(0,)] for t in ("appareils", "preferences_notif", "tickets_push")),
            "nouvelles tables vides")
+        ok({"seance_id", "motif", "motif_texte", "pointe_par", "par_encadrement", "pointe_le", "date"} <= cols("presences"),
+           "migration 5 : presences complétée sur place (date gardée pour l'ancienne API)")
+        ok(cols("seances") == {"id", "club_id", "creneau_id", "groupe_id", "fermeture_id", "titre", "date", "heure_debut",
+                               "heure_fin", "lieu", "statut", "motif_annulation", "notes", "maj_le"}, "table seances")
+        ok(sql("SELECT date, titre, groupe_id, creneau_id, heure_debut, statut FROM seances")
+           == [("2026-01-05", "Entraînement", None, None, "", "prevue")], "anciens pointages : une séance ponctuelle par jour")
+        ok(sorted(sql("SELECT j.licence, p.statut, p.date, p.par_encadrement FROM presences p "
+                      "JOIN joueurs j ON j.id = p.joueur_id WHERE p.seance_id IS NOT NULL"))
+           == [("OLD-1", "absent", "2026-01-05", 0), ("OLD-2", "present", "2026-01-05", 0)],
+           "doublon : le plus récent gagne ; date JJ-MM-AAAA reprise")
+        ok(sql("SELECT COUNT(*) FROM presences WHERE seance_id IS NULL") == [(2,)],
+           "doublon ancien et date illisible : gardés, sans séance (ignorés)")
+        ok(all(sql(f"SELECT COUNT(*) FROM {t}") == [(0,)] for t in ("groupes", "joueur_groupes", "creneaux", "fermetures")),
+           "tables du lot 4 vides")
     conn = database.get_db_connection()
     database._notifications(conn.cursor())
+    database._entrainements(conn.cursor())
     conn.commit()
     conn.close()
+    ok(sql("SELECT COUNT(*) FROM seances") == [(1,)] and sql("SELECT COUNT(*) FROM presences WHERE seance_id IS NULL") == [(2,)],
+       "migration 5 rejouée : sans effet")
     ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le"}
        and sql("SELECT statut FROM evenements") == [("prevu",)], "migration 4 rejouée : sans effet")
     # Envois groupés : marqueurs « ? », « % » littéral, points en double précision, index unique (joueur, jour, source)
@@ -346,7 +367,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.4.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.5.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -483,13 +504,9 @@ with TestClient(api.app) as anon:
         ok(h["courbe"][0]["points"] == 500 and h["courbe"][-1]["points"] == 528, f"courbe {h['courbe']}")
         ok(h["stats"]["best_perf"] == 28 and h["stats"]["worst_contre"] == 0, "best/worst")
 
-        # --- Présences
-        for j in ids[:3]:
-            c.post("/presences", json={"joueur_id": j, "date": "2026-10-20", "statut": "present"})
-        c.post("/presences", json={"joueur_id": ids[0], "date": "2026-10-20", "statut": "absent"})  # mise à jour
-        c.post("/presences", json={"joueur_id": ids[0], "date": "2026-10-27", "statut": "present"})
-        a = {x["nom"]: x for x in c.get("/stats/assiduite").json()}
-        ok(a["P0 Nom0"]["total"] == 2 and a["P0 Nom0"]["pourcentage"] == 50, f"assiduité {a.get('P0 Nom0')}")
+        # --- Ancien pointage par date (app d'avant le lot 4)
+        r = c.post("/presences", json={"joueur_id": ids[0], "date": "2026-10-20", "statut": "present"})
+        ok(r.status_code == 410 and r.json()["detail"].startswith("Mets l'application à jour"), f"ancien pointage : 410 {r.text}")
 
         # --- Vestiaire / événements
         ok(c.post("/vestiaire", json={"auteur": "Coach", "titre": "T", "contenu": "C"}).status_code == 200, "post")
@@ -715,9 +732,6 @@ with TestClient(api.app) as anon:
     ok(set(lp) == {E1, E2} and all(set(x) == CHAMPS_LIEN for x in lp.values()), f"forme Lien {lp}")
     ok(all(x["statut"] == "en_attente" and x["lien"] == "enfant" for x in lp.values()), "liens en attente")
     ok(lp[E1]["prenom"] == "Enfant1" and lp[E1]["nom"] == "Famille", "nom du licencié dans le lien")
-    r = post("/presences", tok("par"), json={"joueur_id": E1, "date": AUJ, "statut": "present"})
-    ok(r.status_code == 403 and r.json()["detail"] == "Tu ne peux pointer que pour toi ou tes enfants rattachés.",
-       f"lien en attente : pointage refusé {r.text}")
     ok(rattacher("par", (E1, "enfant")).status_code == 409, "lien déjà demandé")
     ok(rattacher("par", (999999, "enfant")).status_code == 404, "licencié inexistant")
     ok(rattacher("par", (PARTI, "enfant")).json()["detail"] == "Licencié introuvable.", "licencié inactif")
@@ -745,38 +759,6 @@ with TestClient(api.app) as anon:
     ok(len(get("/admin/rattachements?statut=tous", tok("chef")).json()) >= 2, "filtre statut=tous (admin)")
     ok(get("/admin/rattachements?statut=autre", tok("bur")).status_code == 422, "filtre inconnu")
     ok(valider(999999).status_code == 404, "rattachement inexistant")
-    for j in (E1, E2):
-        r = post("/presences", tok("par"), json={"joueur_id": j, "date": AUJ, "statut": "present"})
-        ok(r.status_code == 200, f"parent pointe pour son enfant {j} {r.text}")
-    r = post("/presences", tok("par"), json={"joueur_id": X, "date": AUJ, "statut": "present"})
-    ok(r.status_code == 403, "parent ne pointe pas pour un licencié non rattaché")
-    ok(post("/presences", tok("ent"), json={"joueur_id": X, "date": AUJ, "statut": "present"}).status_code == 200,
-       "entraîneur pointe pour n'importe quel licencié")
-    ok(post("/presences", tok("ent"), json={"joueur_id": 999999, "date": AUJ}).status_code == 404,
-       "pointage d'un licencié inexistant")
-    ok(sql("SELECT club_id FROM presences WHERE date = ? AND joueur_id IN (?, ?, ?)", (AUJ, E1, E2, X)) == [(1,)] * 3,
-       "présences club_id = 1")
-
-    # Un membre ne pointe que la présence du jour ; corriger reste à l'encadrement
-    il_y_a_2j = (datetime.now(timezone.utc).date() - timedelta(days=2)).isoformat()
-    r = post("/presences", tok("par"), json={"joueur_id": E1, "date": il_y_a_2j, "statut": "present"})
-    ok(r.status_code == 403 and r.json()["detail"] == "Tu ne peux pointer que ta présence du jour : l'encadrement corrige le reste.",
-       f"membre : autre jour refusé {r.text}")
-    ok(post("/presences", tok("par"), json={"joueur_id": E1, "date": AUJ, "statut": "absent"}).status_code == 403,
-       "membre : statut « absent » réservé à l'encadrement")
-    ok(post("/presences", tok("ent"), json={"joueur_id": E2, "date": AUJ, "statut": "absent"}).status_code == 200,
-       "entraîneur corrige un pointage")
-    r = post("/presences", tok("par"), json={"joueur_id": E2, "date": AUJ, "statut": "present"})
-    ok(r.status_code == 409 and r.json()["detail"] == "Ce pointage a déjà été corrigé par l'encadrement.",
-       f"membre : correction de l'encadrement non écrasée {r.text}")
-    ok(sql("SELECT statut FROM presences WHERE joueur_id = ? AND date = ?", (E2, AUJ)) == [("absent",)], "correction conservée")
-    ok(post("/presences", tok("par"), json={"joueur_id": E1, "date": AUJ}).status_code == 200, "membre : nouveau pointage du jour")
-    ok(sql("SELECT COUNT(*) FROM presences WHERE joueur_id = ? AND date = ?", (E1, AUJ))[0][0] == 1, "un seul pointage par jour")
-    ok(post("/presences", tok("ent"), json={"joueur_id": E1, "date": il_y_a_2j, "statut": "absent"}).status_code == 200,
-       "entraîneur : toute date")
-    for corps in ({"date": "02-11-2026"}, {"date": "2026-13-01"}, {"date": "x" * 5000}, {"date": AUJ, "statut": "excuse"},
-                  {"date": AUJ, "statut": "p" * 5000}):
-        ok(post("/presences", tok("ent"), json={"joueur_id": E1, **corps}).status_code == 422, f"pointage invalide {corps}")
 
     # Refus puis nouvelle demande
     rattacher("par", (X, "enfant"))
@@ -784,8 +766,6 @@ with TestClient(api.app) as anon:
     ok(valider(lx["id"], accepte=False).json() == {"statut": "refuse"}, "bureau refuse")
     ok(liens_de("par")[X]["statut"] == "refuse", "lien refusé visible dans /moi")
     ok(any(x["id"] == lx["id"] for x in get("/admin/rattachements?statut=refuse", tok("bur")).json()), "filtre statut=refuse")
-    ok(post("/presences", tok("par"), json={"joueur_id": X, "date": AUJ}).status_code == 403,
-       "lien refusé : pointage refusé")
     r = rattacher("par", (X, "enfant"))
     ok(r.status_code == 200 and liens_de("par")[X]["statut"] == "en_attente", "nouvelle demande après refus")
     r = req("DELETE", f"/moi/joueurs/{lx['id']}", tok("mem"))
@@ -824,8 +804,6 @@ with TestClient(api.app) as anon:
        f"lien refusé ré-accepté : deux liens « moi » validés impossibles {r.text}")
     ok([(x["joueur_id"], x["statut"]) for x in liens_de("par2").values() if x["lien"] == "moi"] == [(D1, "refuse"), (D2, "valide")],
        "un seul lien « moi » validé")
-    ok(post("/presences", tok("mem"), json={"joueur_id": M, "date": AUJ}).status_code == 200,
-       "membre pointe pour lui-même")
     adm = {u["id"]: u for u in get("/admin/utilisateurs", tok("chef")).json()}
     ok({x["joueur_id"] for x in adm[U["par"]["id"]]["joueurs"]} == {E1, E2, Z}, "liens dans la liste des comptes")
 
@@ -1817,6 +1795,8 @@ rl.aujourdhui = jour_reel
 # =====================================================================
 FEVRIER, DECEMBRE = date(2027, 2, 10), date(2026, 12, 31)
 rl.aujourdhui = lambda: FEVRIER
+heure_ent = entrainements.maintenant
+entrainements.maintenant = lambda: datetime(2027, 2, 10, 12, 0, tzinfo=entrainements.PARIS)
 SPORTIF = {"clt", "rang", "classe", "progression", "depuis", "phase", "phases", "historique", "tournois", "equipes"}
 LIGNE_CLASSEMENT = {"id", "nom", "prenom", "points", "clt", "categorie", "sexe", "classe", "progression", "depuis"}
 
@@ -1828,7 +1808,11 @@ def joueur_v(prenom, licence, points, categorie, type_, sexe="M", histo=(), poin
     for jour, pts in histo:
         sql("INSERT INTO points_historique (club_id, joueur_id, date, points) VALUES (1, ?, ?, ?)", (jid, jour, pts))
     for jour, statut in pointages:
-        sql("INSERT INTO presences (club_id, joueur_id, date, statut) VALUES (1, ?, ?, ?)", (jid, jour, statut))
+        if not sql("SELECT id FROM seances WHERE date = ? AND groupe_id IS NULL", (jour,)):
+            sql("INSERT INTO seances (club_id, titre, date, heure_debut) VALUES (1, 'Séance VUE', ?, '18:00')", (jour,))
+        sid = sql("SELECT id FROM seances WHERE date = ? AND groupe_id IS NULL", (jour,))[0][0]
+        sql("INSERT INTO presences (club_id, seance_id, joueur_id, date, statut) VALUES (1, ?, ?, ?, ?)",
+            (sid, jid, jour, statut))
     return jid
 
 
@@ -2014,6 +1998,7 @@ with TestClient(api.app) as anon:
            f"match d'un joueur sans points ({g} contre {p_}) : refusé, points intacts")
     sql("DELETE FROM joueurs WHERE id = ?", (VZ,))
 rl.aujourdhui = jour_reel
+entrainements.maintenant = heure_ent
 
 # =====================================================================
 # Lot 3 (sections W à AA) : outils communs. Faux poster (expo), horloge réglable, appareils insérés directement.
@@ -2266,8 +2251,9 @@ with TestClient(api.app) as anon:
     avancer(seconds=1)
     ok(retirer(jeton_w("inconnu"), ip="198.51.100.77").status_code == 200, "une heure plus tard (horloge) : 200")
 
-    # --- W9. Préférences : seules les annonces importantes sont actives par défaut
+    # --- W9. Préférences : seuls les annonces importantes et les entraînements de ses groupes sont actifs par défaut
     DEFAUT = [{"categorie": "annonces", "libelle": "Annonces importantes", "active": True},
+              {"categorie": "entrainements", "libelle": "Entraînements", "active": True},
               {"categorie": "evenements", "libelle": "Événements", "active": False},
               {"categorie": "mentions", "libelle": "Mentions", "active": False},
               {"categorie": "messages", "libelle": "Tous les messages", "active": False}]
@@ -2277,7 +2263,7 @@ with TestClient(api.app) as anon:
     r = choisir("wb", "evenements", {"active": True})
     ok(r.status_code == 200 and r.json() == {"categorie": "evenements", "libelle": "Événements", "active": True},
        f"réponse : la catégorie modifiée {r.text}")
-    ok(get("/moi/notifications", tok("wb")).json() == [DEFAUT[0], {**DEFAUT[1], "active": True}, *DEFAUT[2:]],
+    ok(get("/moi/notifications", tok("wb")).json() == [*DEFAUT[:2], {**DEFAUT[2], "active": True}, *DEFAUT[3:]],
        "seule cette catégorie change")
     ok(choisir("wb", "evenements", {"active": True}).status_code == 200
        and nb("preferences_notif", "utilisateur_id = ?", (WB,)) == 1, "même valeur deux fois : une seule ligne")
@@ -2378,7 +2364,8 @@ with TestClient(api.app) as anon:
 
     # --- Catégories : seules les annonces importantes sont actives par défaut ; « general » sans interrupteur
     ok([(c.code, c.libelle, c.defaut, c.priorite, c.ttl) for c in push.CATEGORIES] == [
-        ("annonces", "Annonces importantes", True, "high", 259200), ("evenements", "Événements", False, "high", 259200),
+        ("annonces", "Annonces importantes", True, "high", 259200), ("entrainements", "Entraînements", True, "high", 86400),
+        ("evenements", "Événements", False, "high", 259200),
         ("mentions", "Mentions", False, "high", 86400), ("messages", "Tous les messages", False, "normal", 86400)],
        "catégories : libellés, défauts, priorité, durée")
     ok((push.GENERAL.code, push.GENERAL.priorite, push.GENERAL.ttl) == ("general", "high", 3600), "notification d'essai")
@@ -3285,7 +3272,7 @@ nouvelle_section()
 securite.reinitialiser_limite()
 for table in ("tickets_push", "appareils", "preferences_notif"):
     sql(f"DELETE FROM {table}")
-VIDE = {"recus": {}, "tickets_effaces": 0, "appareils_effaces": 0}
+VIDE = {"seances_creees": 0, "recus": {}, "tickets_effaces": 0, "appareils_effaces": 0}
 
 
 def tache(entete=None, ip=None):
@@ -3346,7 +3333,7 @@ with TestClient(api.app) as anon:
     expo.recus.update({"aa-ok": {"status": "ok"}, "aa-dnr": DNR, "aa-dnr-revenu": DNR, "aa-cred": CREDENTIALS})
     expo.appels.clear()
     r, journal = journal_de(tache, TASKS)
-    ok(r.status_code == 200 and r.json() == {"recus": {"ok": 1, "DeviceNotRegistered": 2, "InvalidCredentials": 1},
+    ok(r.status_code == 200 and r.json() == {**VIDE, "recus": {"ok": 1, "DeviceNotRegistered": 2, "InvalidCredentials": 1},
                                              "tickets_effaces": 5, "appareils_effaces": 1}, f"tâche quotidienne {r.text}")
     ok(len(expo.appels) == 1 and expo.appels[0]["url"] == push.URL_RECUS and expo.appels[0]["delai"] == (5, 15)
        and set(expo.appels[0]["corps"]["ids"]) == {"aa-ok", "aa-dnr", "aa-dnr-revenu", "aa-cred", "aa-pas-pret"},
@@ -3369,7 +3356,7 @@ with TestClient(api.app) as anon:
     sql_many("INSERT INTO tickets_push (id, appareil_id, cree_le) VALUES (?, ?, ?)",
              [(f"aa-t-{i}", a_, push.horodatage()) for i, a_ in enumerate((A_OFF, A_MDP, A_DES, A181, A179))])
     r = tache(TASKS)
-    ok(r.json() == {"recus": {}, "tickets_effaces": 4, "appareils_effaces": 4}, f"ménage des appareils {r.text}")
+    ok(r.json() == {**VIDE, "tickets_effaces": 4, "appareils_effaces": 4}, f"ménage des appareils {r.text}")
     restants = {r_[0] for r_ in sql("SELECT id FROM appareils")}
     ok(not {A_OFF, A_MDP, A_DES, A181} & restants and {A179, AB, AB2, AD} <= restants,
        "effacés : désinscrit, session coupée, compte désactivé, 181 jours ; gardé : 179 jours")
@@ -3400,6 +3387,450 @@ os.environ["TASKS_TOKEN"] = TASKS
 securite.reinitialiser_limite()
 
 push.maintenant = heure_reelle
+push.reinitialiser()
+expo.vider()
+
+# =====================================================================
+# AB. Lot 4 : entraînements et présences. Heure de Paris réglable (lundi 16/11/2026 à 10 h) ; comptes, joueurs,
+#     groupes et créneaux inventés. Les séances des sections précédentes sont effacées.
+# =====================================================================
+import routers.seances as rseances  # noqa: E402
+
+PARIS = entrainements.PARIS
+H4 = [datetime(2026, 11, 16, 10, 0, tzinfo=PARIS)]
+heure_ent = entrainements.maintenant
+entrainements.maintenant = lambda: H4[0]
+entrainements._genere.clear()
+for table in ("presences", "seances", "tickets_push", "appareils", "preferences_notif"):
+    sql(f"DELETE FROM {table}")
+push.reinitialiser()
+expo.vider()
+securite.reinitialiser_limite()
+FENETRE = "Le pointage ouvre 30 min avant la séance et ferme 2 h après son début."
+
+
+def horloge(jour, h=10, mi=0):
+    H4[0] = datetime.combine(date.fromisoformat(jour), datetime.min.time()).replace(hour=h, minute=mi, tzinfo=PARIS)
+
+
+def joueur_s(prenom, nom="SEANCE", categorie="S", actif=1):
+    conn_ = database.get_db_connection()
+    try:
+        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, nom, prenom, points, categorie, "
+                              "type_licence, actif) VALUES (1, ?, ?, 500, ?, 'competition', ?)", (nom, prenom, categorie, actif))
+        conn_.commit()
+    finally:
+        conn_.close()
+    return jid
+
+
+def lier(qui, jid, lien):
+    sql("INSERT INTO utilisateur_joueurs (utilisateur_id, joueur_id, lien, statut) VALUES (?, ?, ?, 'valide')",
+        (U[qui]["id"], jid, lien))
+
+
+def seance_de(creneau_id, jour):
+    return sql("SELECT id FROM seances WHERE creneau_id = ? AND date = ?", (creneau_id, jour))[0][0]
+
+
+def pointer4(qui, sid, jid, statut="present", **kw):
+    return post(f"/seances/{sid}/presences", tok(qui), json={"joueur_id": jid, "statut": statut, **kw})
+
+
+def envoi4(qui, method, path, corps=None):
+    expo.appels.clear()
+    r_ = req(method, path, tok(qui), json=corps)
+    return r_, expo.messages()
+
+
+def statut4(sid, jid):
+    r_ = sql("SELECT statut, motif, motif_texte, par_encadrement FROM presences WHERE seance_id = ? AND joueur_id = ?",
+             (sid, jid))
+    return r_[0] if r_ else None
+
+
+def tache4():
+    return post("/taches/quotidiennes", entetes={"X-Tasks-Token": TASKS})
+
+
+J1, J2 = joueur_s("Jade", "PETIT", "M1"), joueur_s("Jules", "PETIT", "B2")
+A1, A2, A3 = joueur_s("Adam"), joueur_s("Alice", "DUPONT"), joueur_s("Alice", "SIMON")
+A4, OFF = joueur_s("Arthur"), joueur_s("Inactif", actif=0)
+
+with TestClient(api.app) as anon:
+    for cle, prenom in (("pa4", "Pascal"), ("ad4", "Adam"), ("au4", "Aurore")):
+        nouveau_compte(cle, prenom, "Quatre")
+    nouveau_compte("co4", "Coralie", "Coach", "entraineur")
+    lier("pa4", J1, "enfant")
+    lier("pa4", J2, "enfant")
+    lier("ad4", A1, "moi")
+
+    # --- AB1. Groupes : bureau seulement, nom unique, joueurs actifs du club
+    for qui in ("mem", "ent"):
+        r = post("/groupes", tok(qui), json={"nom": "Pirates"})
+        ok(r.status_code == 403 and r.json()["detail"].startswith("Action réservée"), f"{qui} : groupe refusé {r.status_code}")
+    r = post("/groupes", tok("bur"), json={"nom": "  Jeunes "})
+    ok(r.status_code == 200 and r.json()["nom"] == "Jeunes", f"bureau crée un groupe {r.text}")
+    GJ = r.json()["id"]
+    GA = post("/groupes", tok("bur"), json={"nom": "Adultes"}).json()["id"]
+    ok(post("/groupes", tok("chef"), json={"nom": "JEUNES"}).status_code == 409, "nom déjà pris (casse ignorée)")
+    ok(post("/groupes", tok("bur"), json={"nom": ""}).status_code == 422, "nom vide")
+    ok(patch(f"/groupes/{GA}", tok("bur"), json={"nom": "jeunes"}).status_code == 409, "renommage vers un nom pris")
+    ok(patch(f"/groupes/{GA}", tok("bur"), json={"nom": "Adultes compétition"}).json()["nom"] == "Adultes compétition",
+       "groupe renommé")
+    ok(patch("/groupes/999999", tok("bur"), json={"nom": "X"}).status_code == 404, "groupe introuvable")
+    r = req("PUT", f"/groupes/{GJ}/joueurs", tok("bur"), json={"joueur_ids": [J1, J2, OFF]})
+    ok(r.status_code == 404 and r.json()["detail"] == "Licencié introuvable.", "joueur inactif refusé")
+    ok(req("PUT", f"/groupes/{GJ}/joueurs", tok("bur"), json={"joueur_ids": [J1, 999999]}).status_code == 404,
+       "joueur inconnu refusé")
+    ok(sql("SELECT COUNT(*) FROM joueur_groupes") == [(0,)], "refus : rien d'enregistré")
+    ok(req("PUT", f"/groupes/{GJ}/joueurs", tok("ent"), json={"joueur_ids": [J1]}).status_code == 403,
+       "entraîneur : composition des groupes refusée")
+    r = req("PUT", f"/groupes/{GJ}/joueurs", tok("bur"), json={"joueur_ids": [J2, J1, J1]})
+    ok(r.status_code == 200 and r.json() == {"id": GJ, "joueurs": sorted([J1, J2])}, f"joueurs du groupe {r.text}")
+    ok(req("PUT", f"/groupes/{GA}/joueurs", tok("bur"), json={"joueur_ids": [A1, A2, A3]}).status_code == 200,
+       "groupe adultes")
+    ok(sql("SELECT DISTINCT depuis FROM joueur_groupes") == [("2026-11-16",)], "entrée dans le groupe : aujourd'hui (Paris)")
+
+    # --- AB2. Créneaux : bureau, horaires valides, entraîneur de l'encadrement ; séances des 8 semaines suivantes
+    r = get("/entraineurs", tok("bur"))
+    ok(r.status_code == 200 and {U[q]["id"] for q in ("ent", "bur", "chef", "co4")} <= {x["id"] for x in r.json()}
+       and U["mem"]["id"] not in {x["id"] for x in r.json()} and set(r.json()[0]) == {"id", "prenom", "nom", "role"},
+       "liste des entraîneurs possibles")
+    ok(get("/entraineurs", tok("ent")).status_code == 403, "liste des entraîneurs : bureau")
+    CR = {"groupe_id": GJ, "jour_semaine": 1, "heure_debut": "18:00", "heure_fin": "19:30", "lieu": " Salle  G ",
+          "entraineur_id": U["co4"]["id"]}
+    for corps, code in (({"heure_debut": "25:00"}, 422), ({"heure_fin": "8:00"}, 422), ({"jour_semaine": 7}, 422),
+                        ({"heure_fin": "18:00"}, 400), ({"entraineur_id": U["mem"]["id"]}, 400),
+                        ({"groupe_id": 999999}, 404), ({"saison": "2026"}, 422)):
+        ok(post("/creneaux", tok("bur"), json={**CR, **corps}).status_code == code, f"créneau invalide {corps} -> {code}")
+    ok(post("/creneaux", tok("ent"), json=CR).status_code == 403, "créneau : bureau")
+    r = post("/creneaux", tok("bur"), json=CR)
+    ok(r.status_code == 200 and r.json()["seances_creees"] == 8 and r.json()["saison"] == "2026-2027"
+       and r.json()["lieu"] == "Salle G", f"créneau du mardi : 8 séances, saison en cours, lieu nettoyé {r.text}")
+    CJ = r.json()["id"]
+    CA = post("/creneaux", tok("bur"), json={**CR, "groupe_id": GA, "heure_debut": "20:00", "heure_fin": "22:00",
+                                             "entraineur_id": None}).json()["id"]
+    r = post("/creneaux", tok("bur"), json={**CR, "groupe_id": GA, "jour_semaine": 4, "heure_debut": "20:00",
+                                            "heure_fin": "22:00"})
+    CV = r.json()["id"]
+    ok(r.json()["seances_creees"] == 8, "créneau du vendredi : 8 séances")
+    ok([d for (d,) in sql("SELECT date FROM seances WHERE creneau_id = ? ORDER BY date", (CJ,))]
+       == ["2026-11-17", "2026-11-24", "2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22", "2026-12-29", "2027-01-05"],
+       "mardis du 17/11 au 05/01 (8 semaines)")
+    ok(sql("SELECT groupe_id, heure_debut, heure_fin, lieu, statut, maj_le FROM seances WHERE creneau_id = ? AND "
+           "date = '2026-11-17'", (CJ,)) == [(GJ, "18:00", "19:30", "Salle G", "prevue", None)], "séance générée : copie du créneau")
+    r = post("/creneaux", tok("bur"), json={**CR, "saison": "2025-2026"})
+    ok(r.status_code == 200 and r.json()["seances_creees"] == 0, "créneau d'une saison finie : aucune séance")
+    ok(req("DELETE", f"/creneaux/{r.json()['id']}", tok("bur")).status_code == 200
+       and sql("SELECT COUNT(*) FROM creneaux WHERE id = ?", (r.json()["id"],)) == [(0,)], "créneau sans séance : effacé")
+    conn = database.get_db_connection()
+    ok(entrainements.generer(conn.cursor(), 1) == 0, "génération rejouée : rien de plus")
+    conn.close()
+    ok(tache4().json()["seances_creees"] == 0, "tâche quotidienne : aucune séance manquante")
+
+    g = {x["id"]: x for x in get("/groupes", tok("pa4")).json()}
+    ok("joueurs" not in g[GJ] and g[GJ]["mien"] and not g[GA]["mien"] and g[GJ]["nb_joueurs"] == 2,
+       f"GET /groupes (parent) : sans la liste des joueurs, « mien » {g[GJ]}")
+    ok(g[GJ]["creneaux"] == [{"id": CJ, "jour_semaine": 1, "heure_debut": "18:00", "heure_fin": "19:30", "lieu": "Salle G",
+                              "entraineur_id": U["co4"]["id"], "saison": "2026-2027", "entraineur": "Coralie C."}],
+       f"créneau affiché avec l'entraîneur « Prénom N. » {g[GJ]['creneaux']}")
+    ok({x["id"]: x["joueurs"] for x in get("/groupes", tok("ent")).json()}[GJ] == sorted([J1, J2]),
+       "encadrement : liste des joueurs")
+
+    # --- AB3. Listes : le membre voit les séances de ses joueurs, l'encadrement toutes
+    S1, S2 = seance_de(CJ, "2026-11-17"), seance_de(CJ, "2026-11-24")
+    SA1 = seance_de(CA, "2026-11-17")
+    r = get("/seances", tok("pa4")).json()
+    ok(r["inscrit"] and [s["date"] for s in r["seances"]] == ["2026-11-17", "2026-11-24", "2026-12-01", "2026-12-08"],
+       f"parent : mardis des Jeunes sur 4 semaines {[s['date'] for s in r['seances']]}")
+    s = r["seances"][0]
+    ok(set(s) == {"id", "date", "heure_debut", "heure_fin", "lieu", "titre", "groupe_id", "groupe", "creneau_id", "statut",
+                  "motif_annulation", "ouvre", "ferme", "mes", "nb_presents"}, f"forme d'une séance (membre) {sorted(s)}")
+    ok((s["ouvre"], s["ferme"], s["groupe"]) == ("2026-11-17T17:30:00+01:00", "2026-11-17T20:00:00+01:00", "Jeunes"),
+       "fenêtre de pointage : 30 min avant, 2 h après, heure de Paris")
+    ok([(m["prenom"], m["statut"]) for m in s["mes"]] == [("Jade", None), ("Jules", None)], "ses deux enfants, sans réponse")
+    ok(len(get("/seances", tok("ad4")).json()["seances"]) == 8, "adulte : mardis et vendredis")
+    ok(get("/seances", tok("au4")).json() == {"seances": [], "inscrit": False}, "compte sans joueur : rien")
+    r = get("/seances", tok("ent")).json()
+    ok(len(r["seances"]) == 12 and r["seances"][0]["nb_attendus"] in (2, 3) and "nb_prevenus" in r["seances"][0],
+       "encadrement : toutes les séances, compteurs")
+    ok(len(get("/seances?du=2026-12-01&au=2026-12-01", tok("ent")).json()["seances"]) == 2, "filtre du / au")
+    for q in ("du=2026-12-02&au=2026-12-01", "du=2026-01-01&au=2026-12-31"):
+        ok(get(f"/seances?{q}", tok("ent")).status_code == 400, f"période invalide {q}")
+
+    # --- AB4. Absence prévenue avant la séance ; « Je suis là » de 30 min avant à 2 h après le début
+    r = pointer4("pa4", S1, J1)
+    ok(r.status_code == 403 and r.json()["detail"] == FENETRE, "lundi : présence refusée (hors fenêtre)")
+    r = pointer4("pa4", S1, J1, "absent_prevenu")
+    ok(r.status_code == 400 and r.json()["detail"] == "Indique le motif de l'absence.", "absence sans motif")
+    ok(pointer4("pa4", S1, J1, "absent_prevenu", motif="autre", motif_texte="  ").status_code == 400, "« autre » sans précision")
+    for corps in ({"statut": "excuse"}, {"statut": "absent_prevenu", "motif": "vacances"},
+                  {"statut": "absent_prevenu", "motif": "autre", "motif_texte": "x" * 201}):
+        ok(post(f"/seances/{S1}/presences", tok("pa4"), json={"joueur_id": J1, **corps}).status_code == 422, f"invalide {corps}")
+    r = pointer4("pa4", S1, J1, "absent_prevenu", motif="malade", motif_texte="ignoré")
+    ok(r.status_code == 200 and r.json() == {"seance_id": S1, "joueur_id": J1, "statut": "absent_prevenu", "motif": "malade",
+                                             "motif_texte": None, "par_encadrement": False}, f"absence prévenue {r.text}")
+    r = pointer4("pa4", S1, J2, "absent_prevenu", motif="blessure")
+    ok(r.json()["statut"] == "blesse" and statut4(S1, J2) == ("blesse", "blessure", None, 0), "motif blessure : statut « blessé »")
+    ok(pointer4("pa4", S2, J1, "absent_prevenu", motif="autre", motif_texte=" Sortie  scolaire ").json()["motif_texte"]
+       == "Sortie scolaire", "motif « autre » précisé")
+    for qui, jid in (("ad4", J1), ("pa4", A1), ("au4", J1)):
+        r = pointer4(qui, S1, jid, "absent_prevenu", motif="malade")
+        ok(r.status_code == 403 and r.json()["detail"] == "Tu ne peux pointer que pour toi ou tes enfants rattachés.",
+           f"{qui} pour {jid} : refusé")
+    r = pointer4("pa4", SA1, J1, "absent_prevenu", motif="malade")
+    ok(r.status_code == 403 and r.json()["detail"] == "Cette séance n'est pas celle de son groupe.", "autre groupe : refusé")
+    ok(pointer4("pa4", 999999, J1).status_code == 404, "séance introuvable")
+    r = pointer4("pa4", S1, J1, "absent")
+    ok(r.status_code == 403 and r.json()["detail"] == "Seul l'encadrement note une absence non prévenue.", "membre : « absent »")
+
+    horloge("2026-11-17", 17, 29)
+    ok(pointer4("pa4", S1, J1).json()["detail"] == FENETRE, "17 h 29 : trop tôt")
+    horloge("2026-11-17", 17, 30)
+    r = pointer4("pa4", S1, J1)
+    ok(r.status_code == 200 and statut4(S1, J1) == ("present", None, None, 0), "17 h 30 : présent (remplace son absence)")
+    horloge("2026-11-17", 18, 0)
+    ok(pointer4("pa4", S2, J2, "absent_prevenu", motif="malade").status_code == 200, "absence pour la semaine suivante")
+    r = pointer4("pa4", S1, J2, "absent_prevenu", motif="malade")
+    ok(r.status_code == 403 and r.json()["detail"] == "Une absence se signale avant le début de la séance.",
+       "18 h : absence trop tard")
+    r = pointer4("ent", S1, J2, "absent")
+    ok(r.status_code == 200 and r.json()["par_encadrement"] is True, "entraîneur corrige : absent")
+    r = pointer4("pa4", S1, J2)
+    ok(r.status_code == 409 and r.json()["detail"] == "Ce pointage a déjà été corrigé par l'encadrement.",
+       "membre : correction de l'encadrement non écrasée")
+    ok(req("DELETE", f"/seances/{S1}/presences/{J2}", tok("pa4")).status_code == 409, "membre : ne l'efface pas non plus")
+    ok(statut4(S1, J2)[0] == "absent", "correction conservée")
+    ok(req("DELETE", f"/seances/{S1}/presences/{J1}", tok("pa4")).status_code == 200 and statut4(S1, J1) is None,
+       "membre : annule son pointage pendant la fenêtre")
+    horloge("2026-11-17", 20, 0)
+    ok(pointer4("pa4", S1, J1).status_code == 200, "20 h : dernier moment (2 h après le début)")
+    horloge("2026-11-17", 20, 1)
+    ok(pointer4("pa4", S1, J1).json()["detail"] == FENETRE, "20 h 01 : fermé")
+    r = req("DELETE", f"/seances/{S1}/presences/{J1}", tok("pa4"))
+    ok(r.status_code == 403 and r.json()["detail"] == "Le pointage de cette séance est fermé.", "effacement fermé")
+    ok(pointer4("ent", S1, A2).status_code == 200, "entraîneur : joueur d'un autre groupe (venu en plus)")
+    ok(pointer4("ent", S1, OFF).status_code == 404 and pointer4("ent", S1, 999999).status_code == 404,
+       "joueur inactif ou inconnu : 404")
+    for jid in (A1, A2, A3):
+        ok(pointer4("ent", SA1, jid).status_code == 200, "adultes : présents")
+
+    # --- AB5. Détail : prénoms des présents pour les membres, effectif complet pour l'encadrement
+    r = get(f"/seances/{S1}", tok("pa4")).json()
+    ok(r["presents"] == ["Alice", "Jade"] and "effectif" not in r and "notes" not in r,
+       f"parent : prénoms des présents, ni absences ni notes {r}")
+    ok([(m["prenom"], m["statut"], m["par_encadrement"]) for m in r["mes"]] == [("Jade", "present", False),
+                                                                                 ("Jules", "absent", True)],
+       "parent : ses enfants, statut et correction")
+    ok(get(f"/seances/{SA1}", tok("ad4")).json()["presents"] == ["Adam", "Alice D.", "Alice S."],
+       "deux prénoms identiques : initiale du nom")
+    for qui in ("ad4", "au4"):
+        ok(get(f"/seances/{S1}", tok(qui)).status_code == 404, f"{qui} : séance d'un autre groupe introuvable")
+    r = get(f"/seances/{S1}", tok("ent")).json()
+    eff = {x["joueur_id"]: x for x in r["effectif"]}
+    ok(set(eff) == {J1, J2, A2} and eff[A2]["attendu"] is False and eff[J1]["attendu"] is True and r["notes"] is None,
+       "encadrement : joueurs du groupe et joueur venu en plus")
+    ok(set(eff[J2]) == {"joueur_id", "prenom", "nom", "categorie", "attendu", "statut", "motif", "motif_texte",
+                        "par_encadrement"}, f"forme de l'effectif {sorted(eff[J2])}")
+    r = get(f"/seances/{S2}", tok("ent")).json()
+    ok({x["joueur_id"]: (x["statut"], x["motif"], x["motif_texte"]) for x in r["effectif"]}
+       == {J1: ("absent_prevenu", "autre", "Sortie scolaire"), J2: ("absent_prevenu", "malade", None)},
+       "encadrement : motifs des absences prévenues")
+    ok(patch(f"/seances/{S1}", tok("pa4"), json={"notes": "x"}).status_code == 403, "notes : encadrement")
+    r = patch(f"/seances/{S1}", tok("ent"), json={"notes": "  Service court, remise  "})
+    ok(r.status_code == 200 and r.json()["notes"] == "Service court, remise", f"notes de séance {r.text}")
+    ok(sql("SELECT COUNT(*) FROM seances WHERE id = ? AND maj_le IS NOT NULL", (S1,)) == [(1,)], "séance retouchée (maj_le)")
+    ok(patch(f"/seances/{S1}", tok("ent"), json={"heure_fin": "17:00"}).status_code == 400, "fin avant le début")
+    ok("notes" not in get(f"/seances/{S1}", tok("pa4")).json(), "notes invisibles des membres")
+
+    # --- AB6. Annulation et rétablissement : seuls les comptes du groupe sont prévenus, sauf qui agit
+    _, DPA = appareil("pa4", "s-pa4")
+    _, DAD = appareil("ad4", "s-ad4")
+    appareil("au4", "s-au4")
+    appareil("co4", "s-co4")
+    ok(post(f"/seances/{S2}/annulation", tok("pa4"), json={}).status_code == 403, "annulation : encadrement")
+    r, msgs = envoi4("co4", "POST", f"/seances/{S2}/annulation", {"motif": " Salle prise "})
+    ok(r.status_code == 200 and r.json()["statut"] == "annulee" and r.json()["motif_annulation"] == "Salle prise",
+       f"séance annulée {r.text}")
+    ok([m["to"] for m in msgs] == [DPA], f"prévenu : le parent du groupe seulement {[m['to'] for m in msgs]}")
+    m = msgs[0]
+    ok((m["title"], m["body"], m["tag"], m["data"], m["channelId"]) == (
+        "Entraînement annulé : Jeunes", "Prévu mar. 24/11 à 18:00. Motif dans l'app.", f"seance-{S2}",
+        {"lien": f"/seance/{S2}", "categorie": "entrainements"}, "entrainements"), f"notification d'annulation {m}")
+    ok(envoi4("co4", "POST", f"/seances/{S2}/annulation", {})[0].status_code == 409, "déjà annulée")
+    r = pointer4("pa4", S2, J1, "absent_prevenu", motif="malade")
+    ok(r.status_code == 409 and r.json()["detail"] == "Séance annulée.", "pointage d'une séance annulée")
+    pref("pa4", "entrainements", 0)
+    r, msgs = envoi4("co4", "POST", f"/seances/{S2}/retablissement", {})
+    ok(r.status_code == 200 and r.json()["statut"] == "prevue" and msgs == [], "catégorie coupée : aucun envoi")
+    pref("pa4", "entrainements", 1)
+    ok(envoi4("co4", "POST", f"/seances/{S2}/retablissement")[0].status_code == 409, "pas annulée : 409")
+    envoi4("co4", "POST", f"/seances/{S2}/annulation", {"prevenir": False})
+    r, msgs = envoi4("co4", "POST", f"/seances/{S2}/retablissement")
+    ok([(m["to"], m["title"], m["body"]) for m in msgs] == [(DPA, "Entraînement maintenu : Jeunes", "Mar. 24/11 à 18:00 · Salle G")],
+       f"rétablie : prévenu {msgs}")
+    r, msgs = envoi4("ent", "POST", f"/seances/{S1}/annulation", {})
+    ok(r.status_code == 200 and msgs == [], "séance passée annulée : personne n'est prévenu")
+    envoi4("ent", "POST", f"/seances/{S1}/retablissement", {"prevenir": False})
+    ok(get(f"/seances/{S1}", tok("ent")).json()["statut"] == "prevue", "séance passée rétablie")
+
+    # --- AB7. Séance ponctuelle (ouverte à tout le club sans groupe) ; heure d'été
+    ok(post("/seances", tok("pa4"), json={"date": "2026-11-21", "heure_debut": "10:00"}).status_code == 403,
+       "séance ponctuelle : encadrement")
+    r = post("/seances", tok("ent"), json={"date": "2026-11-21", "heure_debut": "10:00", "heure_fin": "16:00",
+                                           "titre": "Stage", "lieu": "Salle G"})
+    ok(r.status_code == 200 and r.json()["groupe_id"] is None and r.json()["titre"] == "Stage", f"stage {r.text}")
+    ST = r.json()["id"]
+    ok(ST in {s["id"] for s in get("/seances", tok("pa4")).json()["seances"]}
+       and ST in {s["id"] for s in get("/seances", tok("ad4")).json()["seances"]}
+       and get("/seances", tok("au4")).json()["seances"] == [], "séance sans groupe : visible de tous ceux qui ont un joueur")
+    horloge("2026-11-21", 9, 45)
+    ok(pointer4("pa4", ST, J1).status_code == 200 and pointer4("ad4", ST, A1).status_code == 200,
+       "séance sans groupe : chacun pointe ses joueurs")
+    ok(get(f"/seances/{ST}", tok("ad4")).json()["presents"] == ["Adam", "Jade"], "présents du stage")
+    r = post("/seances", tok("ent"), json={"date": "2027-04-06", "heure_debut": "18:00", "groupe_id": GJ})
+    ok(r.json()["ouvre"] == "2027-04-06T17:30:00+02:00", "heure d'été : décalage +02:00")
+    ok(req("DELETE", f"/seances/{S1}", tok("ent")).status_code == 409, "séance d'un créneau : on l'annule")
+    ok(req("DELETE", f"/seances/{r.json()['id']}", tok("pa4")).status_code == 403, "suppression : encadrement")
+    ok(req("DELETE", f"/seances/{r.json()['id']}", tok("ent")).status_code == 200, "séance ponctuelle supprimée")
+    ok(post("/seances", tok("ent"), json={"date": "2026-11-21", "heure_debut": "10:00", "groupe_id": 999999}).status_code
+       == 404, "groupe inconnu")
+    req("PUT", f"/groupes/{GA}/joueurs", tok("bur"), json={"joueur_ids": [A1, A2, A3, A4]})
+    ok(sql("SELECT depuis FROM joueur_groupes WHERE joueur_id = ?", (A4,)) == [("2026-11-21",)], "arrivée le 21/11")
+    avant = sql("SELECT COUNT(*) FROM seances")[0][0]
+    r = tache4()
+    ok(r.json()["seances_creees"] == sql("SELECT COUNT(*) FROM seances")[0][0] - avant > 0
+       and sql("SELECT MAX(date) FROM seances WHERE creneau_id IS NOT NULL") == [("2027-01-15",)],
+       f"tâche quotidienne : séances jusqu'à 8 semaines {r.text}")
+
+    # --- AB8. Fermetures : bureau ; séances des créneaux annulées (pas les ponctuelles), prévenus les groupes
+    FV = {"du": "2026-12-19", "au": "2027-01-03", "motif": "Vacances de Noël"}
+    ok(post("/fermetures", tok("ent"), json=FV).status_code == 403, "fermeture : bureau")
+    for corps, code in (({"au": "2026-12-18"}, 400), ({"au": "2028-01-01"}, 400), ({"motif": " "}, 422),
+                        ({"groupe_id": 999999}, 404), ({"du": "19/12/2026"}, 422)):
+        ok(post("/fermetures", tok("bur"), json={**FV, **corps}).status_code == code, f"fermeture invalide {corps}")
+    STAGE = post("/seances", tok("ent"), json={"date": "2026-12-28", "heure_debut": "10:00", "titre": "Stage"}).json()["id"]
+    r, msgs = envoi4("bur", "POST", "/fermetures", FV)
+    ok(r.status_code == 200 and r.json()["seances_annulees"] == 6, f"6 séances annulées {r.text}")
+    FN = r.json()["id"]
+    ok(sorted(m["to"] for m in msgs) == sorted([DPA, DAD]), "prévenus : les comptes des joueurs des groupes")
+    ok((msgs[0]["title"], msgs[0]["body"], msgs[0]["data"]["lien"]) == (
+        "Pas d'entraînement : Vacances de Noël", "Du sam. 19/12 au dim. 03/01", "/seances"), f"texte {msgs[0]}")
+    ok(sql("SELECT statut FROM seances WHERE id = ?", (STAGE,)) == [("prevue",)], "stage pendant les vacances : maintenu")
+    ok(sql("SELECT statut, motif_annulation FROM seances WHERE creneau_id = ? AND date = '2026-12-22'", (CJ,))
+       == [("annulee", "Vacances de Noël")], "séance du 22/12 annulée avec le motif")
+    r, msgs = envoi4("bur", "POST", "/fermetures", {"du": "2026-12-29", "au": "2027-01-19", "groupe_id": GJ,
+                                                    "motif": "Salle indisponible"})
+    FJ = r.json()["id"]
+    ok(r.json()["groupe"] == "Jeunes" and [m["to"] for m in msgs] == [DPA] and msgs[0]["body"].endswith("· Jeunes"),
+       f"fermeture d'un groupe : ses comptes seulement {msgs}")
+    ok([f["id"] for f in get("/fermetures", tok("mem")).json()] == [FN, FJ], "GET /fermetures (membre)")
+    horloge("2026-11-24", 10)
+    ok(tache4().status_code == 200, "tâche du 24/11")
+    ok(sql("SELECT statut, motif_annulation FROM seances WHERE creneau_id = ? AND date = '2027-01-19'", (CJ,))
+       == [("annulee", "Salle indisponible")], "séance générée dans une fermeture : née annulée")
+    ok(req("DELETE", f"/fermetures/{FN}", tok("bur")).status_code == 200, "fermeture supprimée")
+    ok(sql("SELECT date, statut FROM seances WHERE creneau_id = ? AND date IN ('2026-12-22', '2026-12-29') ORDER BY date",
+           (CJ,)) == [("2026-12-22", "prevue"), ("2026-12-29", "annulee")],
+       "séances rouvertes, sauf celle couverte par une autre fermeture")
+    ok(req("DELETE", f"/fermetures/{FN}", tok("bur")).status_code == 404, "fermeture déjà supprimée")
+
+    # --- AB9. Modification d'un créneau : séances à venir jamais retouchées seulement
+    S3, S4 = seance_de(CJ, "2026-12-01"), seance_de(CJ, "2026-12-08")
+    patch(f"/seances/{S3}", tok("ent"), json={"notes": "Préparer le tournoi"})
+    pointer4("pa4", S4, J1, "absent_prevenu", motif="malade")
+    r = patch(f"/creneaux/{CJ}", tok("bur"), json={"heure_debut": "18:15", "lieu": None})
+    ok(r.status_code == 200 and r.json()["heure_debut"] == "18:15" and r.json()["lieu"] is None, f"créneau modifié {r.text}")
+    ok(sql("SELECT date, heure_debut, lieu FROM seances WHERE creneau_id = ? AND date IN ('2026-11-24', '2026-12-01', "
+           "'2026-12-08') ORDER BY date", (CJ,))
+       == [("2026-11-24", "18:00", "Salle G"), ("2026-12-01", "18:00", "Salle G"), ("2026-12-08", "18:15", None)],
+       "même jour : aujourd'hui et la séance retouchée inchangées, les suivantes mises à jour")
+    ok(statut4(S4, J1)[0] == "absent_prevenu", "absence prévenue gardée")
+    ok(patch(f"/creneaux/{CJ}", tok("bur"), json={"heure_fin": "18:00"}).status_code == 400, "fin avant le début")
+    ok(patch(f"/creneaux/{CJ}", tok("bur"), json={"groupe_id": None}).status_code == 400, "groupe obligatoire")
+    ok(patch(f"/creneaux/{CJ}", tok("ent"), json={"lieu": "X"}).status_code == 403, "modification : bureau")
+    ok(patch(f"/creneaux/{CJ}", tok("bur"), json={"jour_semaine": 2}).status_code == 200, "créneau déplacé au mercredi")
+    jours = [d for (d,) in sql("SELECT date FROM seances WHERE creneau_id = ? AND date > '2026-11-24' ORDER BY date", (CJ,))]
+    ok(jours[:3] == ["2026-11-25", "2026-12-01", "2026-12-02"] and "2026-12-08" not in jours,
+       f"mardis effacés (sauf la séance retouchée), mercredis créés {jours[:4]}")
+    ok(sql("SELECT COUNT(*) FROM presences WHERE seance_id = ?", (S4,)) == [(0,)], "absences des séances effacées : effacées")
+    ok(req("DELETE", f"/creneaux/{CJ}", tok("bur")).status_code == 200, "créneau supprimé")
+    ok(sql("SELECT actif FROM creneaux WHERE id = ?", (CJ,)) == [(0,)]
+       and sql("SELECT COUNT(*) FROM seances WHERE creneau_id = ? AND date > '2026-11-24' AND maj_le IS NULL", (CJ,))
+       == [(0,)] and sql("SELECT COUNT(*) FROM seances WHERE id IN (?, ?, ?)", (S1, S2, S3)) == [(3,)],
+       "créneau gardé désactivé (il a des séances) ; séances à venir effacées ; passées et retouchées gardées")
+    ok(all(c["id"] != CJ for x in get("/groupes", tok("mem")).json() for c in x["creneaux"]), "créneau désactivé : plus affiché")
+
+    # --- AB10. Statistiques : séances commencées de ses groupes, appel fait, blessé hors du taux
+    horloge("2026-11-28", 12)
+    SV1, SV2, SA2 = seance_de(CV, "2026-11-20"), seance_de(CV, "2026-11-27"), seance_de(CA, "2026-11-24")
+    for sid, jid, statut, motif in ((SA1, A3, "absent", None), (SV1, A1, "present", None),
+                                    (SV1, A2, "absent_prevenu", "malade"), (SA2, A1, "blesse", None),
+                                    (SA2, A2, "present", None), (SA2, A3, "present", None), (SA2, A4, "present", None),
+                                    (SA2, J1, "present", None), (SV2, A3, "absent_prevenu", "indisponible")):
+        ok(pointer4("ent", sid, jid, statut, **({"motif": motif} if motif else {})).status_code == 200, f"pointage {sid} {jid}")
+    r = get(f"/stats/presences?groupe_id={GA}", tok("ent"))
+    ok(r.status_code == 200, f"stats {r.text}")
+    b = r.json()
+    st = {x["joueur_id"]: x for x in b["joueurs"]}
+    ok((b["du"], b["au"], b["seances"], b["pourcentage"]) == ("2026-07-01", "2026-11-28", 3, 67),
+       f"saison : 3 séances comptées (le 27/11 sans appel exclu), 6 présences sur 9 {b['seances']} {b['pourcentage']}")
+    ok({j: (x["seances"], x["present"], x["blesse"], x["sans_reponse"], x["pourcentage"]) for j, x in st.items()} == {
+        A1: (3, 2, 1, 0, 100), A2: (3, 2, 0, 0, 67), A3: (3, 1, 0, 1, 33), A4: (1, 1, 0, 0, 100)},
+       f"par joueur : blessé hors du taux, sans réponse compté, arrivée en cours de route {st}")
+    ok(set(st[A1]) == {"joueur_id", "nom", "prenom", "categorie", "groupes", "seances", "present", "absent_prevenu", "absent",
+                       "blesse", "sans_reponse", "pourcentage", "pourcentage_30j"} and st[A1]["groupes"] == ["Adultes compétition"],
+       "forme d'une ligne")
+    ok([x["joueur_id"] for x in b["joueurs"]] == [A1, A4, A2, A3], "tri : meilleur taux d'abord")
+    ok(b["mois"] == [{"mois": "2026-11", "seances": 3, "pourcentage": 67}]
+       and b["groupes"] == [{"groupe_id": GA, "nom": "Adultes compétition", "seances": 3, "pourcentage": 67}]
+       and b["motifs"] == {"malade": 1, "blessure": 1}, f"par mois, par groupe, motifs {b['mois']} {b['motifs']}")
+    ok(J1 not in st, "venu à une séance d'un autre groupe : pas compté dans ce groupe")
+    tout = get("/stats/presences", tok("ent")).json()
+    ok({x["joueur_id"] for x in tout["joueurs"]} >= {J1, J2, A1} and {g_["groupe_id"] for g_ in tout["groupes"]} == {GJ, GA},
+       "tous les groupes")
+    ok(get("/stats/presences?periode=30j", tok("ent")).json()["du"] == "2026-10-29", "période 30 jours")
+    ok(get("/stats/presences?periode=annee", tok("ent")).status_code == 422, "période inconnue")
+    ok(get("/stats/presences?groupe_id=999999", tok("ent")).status_code == 404, "groupe inconnu")
+    ok(get("/stats/presences", tok("pa4")).status_code == 403, "stats détaillées : encadrement")
+    fa = get(f"/joueurs/{A2}", tok("au4")).json()
+    ok(fa["assiduite"] == {"total": 3, "present": 2, "pourcentage": 67}, f"fiche : assiduité de la saison {fa['assiduite']}")
+    ok(get(f"/joueurs/{A1}", tok("au4")).json()["assiduite"] == {"total": 3, "present": 3, "pourcentage": 100},
+       "fiche : blessé hors du taux, stage ouvert à tous compté")
+    ok("assiduite" not in get(f"/joueurs/{J1}", tok("au4")).json()
+       and get(f"/joueurs/{J1}", tok("pa4")).json()["assiduite"]["present"] >= 1, "mineure : assiduité pour ses proches")
+
+    # --- AB11. Export CSV : bureau, séparateur « ; », BOM, pas de formule
+    ok(get("/stats/presences.csv", tok("ent")).status_code == 403, "export : bureau")
+    r = get(f"/stats/presences.csv?groupe_id={GA}", tok("bur"))
+    lignes_csv = r.content.decode("utf-8").splitlines()
+    ok(r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and lignes_csv[0].startswith("﻿Nom;Prénom")
+       and 'filename="presences-2026-07-01-2026-11-28.csv"' in r.headers["content-disposition"], f"export {lignes_csv[:1]}")
+    ok(lignes_csv[1] == "SEANCE;Adam;S;Adultes compétition;3;2;0;0;1;0;100;100" and len(lignes_csv) == 5,
+       f"ligne de l'export {lignes_csv[1]}")
+    ok(rseances._cellule("=1+1") == "'=1+1" and rseances._cellule("@x") == "'@x" and rseances._cellule("Ana") == "Ana",
+       "cellule commençant par = ou @ neutralisée")
+
+    # --- AB12. Suppressions : groupe avec présences refusé, groupe vide effacé ; compte supprimé (RGPD)
+    ok(req("DELETE", f"/groupes/{GA}", tok("bur")).status_code == 409, "groupe avec présences : gardé")
+    GL = post("/groupes", tok("bur"), json={"nom": "Loisirs"}).json()["id"]
+    CL = post("/creneaux", tok("bur"), json={**CR, "groupe_id": GL, "jour_semaine": 3}).json()["id"]
+    post("/fermetures", tok("bur"), json={"du": "2026-12-01", "au": "2026-12-31", "groupe_id": GL, "motif": "Pause",
+                                          "prevenir": False})
+    r = req("DELETE", f"/groupes/{GL}", tok("bur"))
+    ok(r.status_code == 200 and sql("SELECT COUNT(*) FROM seances WHERE creneau_id = ?", (CL,)) == [(0,)]
+       and sql("SELECT COUNT(*) FROM creneaux WHERE groupe_id = ?", (GL,)) == [(0,)]
+       and sql("SELECT COUNT(*) FROM fermetures WHERE groupe_id = ?", (GL,)) == [(0,)], "groupe sans présence : tout effacé")
+    post("/creneaux", tok("bur"), json={**CR, "groupe_id": GA, "jour_semaine": 5, "entraineur_id": U["co4"]["id"]})
+    for qui in ("ad4", "co4"):
+        ok(req("DELETE", "/moi", tok(qui), json={"mdp": MDP}).status_code == 200, f"{qui} supprime son compte")
+    ok(sql("SELECT COUNT(*) FROM presences WHERE pointe_par IN (?, ?)", (U["ad4"]["id"], U["co4"]["id"])) == [(0,)]
+       and sql("SELECT COUNT(*) FROM creneaux WHERE entraineur_id = ?", (U["co4"]["id"],)) == [(0,)]
+       and statut4(ST, A1)[0] == "present", "compte supprimé : plus de trace de qui a pointé, pointages gardés")
+
+entrainements.maintenant = heure_ent
+entrainements._genere.clear()
 push.reinitialiser()
 expo.vider()
 

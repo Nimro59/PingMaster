@@ -2,6 +2,37 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.5.0] — Lot 4 : entraînements et présences — 2026-11-11
+
+**Pas de nouvel APK** : l'application reste en 1.2.0 et reçoit ce lot par `eas update` (aucun module natif ajouté ;
+l'export CSV utilise `expo-file-system`, déjà dans l'APK). L'API passe en 1.5.0, avec une dépendance Python pure,
+`tzdata` (fuseau `Europe/Paris`). Décisions et mise en service : `docs/plan/07-plan-lot4.md`.
+
+### Serveur
+- Migration 5 « entrainements » : tables `groupes`, `joueur_groupes`, `creneaux`, `fermetures`, `seances` ; `presences`
+  complétée sur place (séance, motif, auteur, correction de l'encadrement). Chaque ancien jour pointé devient une séance
+  ponctuelle ; rien n'est supprimé.
+- Séances générées 8 semaines à l'avance depuis les créneaux (création ou modification d'un créneau, tâche quotidienne,
+  première lecture du jour). Fermetures (vacances, salle) : séances des créneaux annulées, celles d'après naissent annulées.
+- Pointage « Je suis là » de 30 min avant à 2 h après le début (heure de Paris), aux séances des groupes de ses joueurs ;
+  absence prévenue avec motif jusqu'au début ; un parent pointe pour ses enfants ; corrections de l'encadrement protégées.
+- Vue entraîneur : effectif, motifs, corrections, joueur venu en plus, notes, séance ponctuelle, annulation et
+  rétablissement (notification au groupe : nouvelle catégorie « Entraînements », activée par défaut).
+- Statistiques : taux par joueur (saison et 30 jours), par groupe, par mois, motifs ; blessé hors du taux ; une séance
+  sans appel n'est pas comptée. Export CSV pour le bureau (sans motif, sans formule). Assiduité du classement et des
+  fiches calculée de la même façon, sur la saison en cours.
+- Droits : structure (groupes, joueurs, créneaux, fermetures) bureau et admin ; séances entraîneur et plus.
+- `POST /presences` (pointage par date) répond `410` ; `DELETE /moi` efface aussi l'auteur des pointages et des fermetures.
+
+### Application
+- Nouvel onglet **Séances** (à venir, passées), écran de la séance (pointage, absence avec motif, vue entraîneur, notes,
+  annulation), carte de l'accueil suivant la séance du jour ou la prochaine.
+- Réglages → **Groupes et créneaux** (bureau) et **Présences** (statistiques, export CSV) ; « Appel manuel » retiré.
+- Notifications : canal Android « Entraînements », ouverture de la séance ou de l'onglet Séances. Confidentialité mise à jour.
+
+### À faire pour la mise en service
+- Gabriel : créer les groupes, leurs joueurs et leurs créneaux réels dans l'app (Réglages → Groupes et créneaux).
+
 ## [1.4.0] — Lot 3 : notifications push — 2026-11-11
 
 **Pas de nouvel APK** (expo-notifications, Firebase et l'autorisation Android sont déjà dans l'APK 1.2.0). L'API passe en

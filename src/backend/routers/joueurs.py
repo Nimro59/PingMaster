@@ -6,11 +6,11 @@ from typing import Dict, List, Literal, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+import entrainements as ent
 from comptes import horodatage, regard
 from database import INTEGRITY_ERRORS, get_db_connection, one, rows, verrou_club
 from fftt import Phase, arrondi, calculer_points_fftt, clt, est_classe, phase_de, points_par_phase, progression
 from routers import licencies
-from routers.presences import assiduites
 from securite import exiger, utilisateur_courant
 
 router = APIRouter(dependencies=[Depends(utilisateur_courant)])
@@ -111,7 +111,7 @@ def get_classement(u: dict = Depends(utilisateur_courant)):
         )
         joueurs = rows(cursor)
         historiques = _historiques(cursor, club_id)
-        stats = assiduites(cursor, club_id)
+        stats = ent.assiduites(cursor, club_id)
         cursor.execute("SELECT date FROM imports WHERE club_id = ? ORDER BY id DESC LIMIT 1", (club_id,))
         maj = cursor.fetchone()
     finally:
@@ -151,7 +151,7 @@ def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
             ORDER BY t.date DESC, t.id DESC
         """, (joueur_id, club_id))
         tournois = [{**t, "date": horodatage(t["date"])} for t in rows(cursor)]
-        assiduite = assiduites(cursor, club_id, joueur_id).get(joueur_id)
+        assiduite = ent.assiduites(cursor, club_id, joueur_id).get(joueur_id)
     finally:
         conn.close()
     sportif = _sportif(j, historique, phase)

@@ -83,8 +83,11 @@ La fonction `initialiser_db()` est appelée au **démarrage de l'API** (gestionn
 | 2 | `comptes` | Lot 1 : tables `club` (créée avec **une ligne** : id `1`, nom `'Mon club'`, le vrai nom étant saisi dans l'écran d'administration), `utilisateurs` et `utilisateur_joueurs` ; colonnes `club_id INTEGER DEFAULT 1` sur `joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs` ; `actif INTEGER DEFAULT 1`, `sexe`, `categorie`, `type_licence` sur `joueurs` ; `auteur_id` sur `posts` et `messages` ; index `idx_uj_joueur` et `idx_messages_club`. Les lignes existantes reçoivent `club_id = 1` et `actif = 1` (valeurs par défaut). Les anciens messages dont `club_id` n'est pas `1` (l'ancienne application envoyait l'identifiant d'un club de démonstration : `2`, `Date.now()`…) ou est `NULL` sont rattachés au club 1 (`UPDATE messages SET club_id = 1`). Rien n'est supprimé ; aucune autre donnée n'est réécrite. |
 | 3 | `licencies` | Lot 2 : colonne `joueurs.maj_le` ; tables `points_historique` (index unique `idx_ph_jour`) et `imports` ; licences vides ou faites d'espaces remises à `NULL` ; vocabulaire de `type_licence` converti en une seule instruction (`traditionnelle` → `competition`, `promotionnelle` → `loisir`, ancien `loisir` → `non_licencie` ; voir §4). Ajouts seulement : rien n'est supprimé. |
 | 4 | `notifications` | Lot 3 : tables `appareils`, `preferences_notif` et `tickets_push` ; colonnes `posts.important`, `evenements.statut`, `motif_annulation`, `maj_le` et `auteur_id`, `messages.mentions`. Les lignes existantes reçoivent `important = 0` et `statut = 'prevu'`. Ajouts seulement. |
+| 5 | `entrainements` | Lot 4 : tables `groupes`, `joueur_groupes`, `creneaux`, `fermetures`, `seances` ; `presences` complétée **sur place** (`seance_id`, `motif`, `motif_texte`, `pointe_par`, `par_encadrement`, `pointe_le`, index unique `idx_presences_seance`) pour que l'API précédente lise encore la table. Chaque jour déjà pointé devient une séance ponctuelle sans groupe ni heure ; un doublon du même jour garde le pointage le plus récent ; une date `JJ-MM-AAAA` est reprise, une date illisible laissée sans séance. Rien n'est supprimé. |
 
 La base de production, déjà en lot 1 (`[1, 2]`), ne reçoit que la migration 3 au premier démarrage de l'API 1.3.0. Une base plus ancienne (sans `schema_version`) passe par les migrations 1, 2 et 3. Dans les deux cas, `schema_version` contient ensuite `[1, 2, 3]`. Pour le lot 1, une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). Pour le lot 2, une nouvelle copie de cette base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 3 : `[1, 2, 3]`, mêmes comptages de lignes dans les 9 tables d'origine, licences conservées, `points_historique.points` en double précision. `tests/test_api.py` vérifie ces passages sur chaque moteur lorsqu'il démarre sur une base vide : base « socle » avec des données anciennes → migrations 1 et 2 (`[1, 2]`), puis joueurs écrits avec l'ancien vocabulaire → migration 3, lancée deux fois de suite (`[1, 2, 3]`, lignes conservées, licences vides à `NULL`, nouveau vocabulaire, rattachement au club 1 des messages d'autres `club_id` et sans `club_id`).
+
+Pour le lot 4, une copie PostgreSQL de la base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 5 : `[1, 2, 3, 4, 5]`, 4 anciens pointages sur 2 jours repris en 2 séances ; `tests/test_api.py` vérifie la reprise (doublon, date `JJ-MM-AAAA`, date illisible) et le rejeu sans effet.
 
 Pour une nouvelle migration : ajouter `(N, "nom", fonction)` en fin de liste, sans jamais modifier une migration déjà livrée. Outils disponibles : `colonnes(cursor, table)` (noms des colonnes existantes) et `ajouter_colonne(cursor, table, "nom TYPE DEFAULT ...")` (sans effet si la colonne existe). Ne jamais écrire de « ? » littéral dans le texte SQL (converti en paramètre sous PostgreSQL).
 
@@ -105,6 +108,13 @@ erDiagram
     utilisateurs ||--o{ utilisateur_joueurs : "demande"
     joueurs ||--o{ utilisateur_joueurs : "est rattaché"
     joueurs ||--o{ presences : "pointe"
+    seances ||--o{ presences : "reçoit"
+    groupes ||--o{ joueur_groupes : "regroupe"
+    joueurs ||--o{ joueur_groupes : "s'entraîne dans"
+    groupes ||--o{ creneaux : "a pour créneaux"
+    creneaux |o--o{ seances : "génère"
+    groupes |o--o{ seances : "attend"
+    fermetures |o--o{ seances : "annule"
     joueurs ||--o{ points_historique : "a pour historique"
     utilisateurs |o..o{ imports : "applique (sans clé étrangère)"
     joueurs ||--o{ matchs : "gagne / perd"
@@ -114,7 +124,7 @@ erDiagram
     participants_tournoi |o--o{ matchs_tournoi : "joue"
 ```
 
-Les données du club (`joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs`, `messages`, `points_historique`, `imports`) portent un `club_id` (valeur `1`) : toutes les lectures de l'API sont filtrées dessus et toute création reçoit le `club_id` du compte connecté. `participants_tournoi` et `matchs_tournoi` dépendent de leur tournoi. `posts.auteur_id`, `messages.auteur_id` et `imports.utilisateur_id` désignent le compte auteur (sans clé étrangère : ils passent à `NULL` à la suppression du compte). Types indiqués sous la forme PostgreSQL / SQLite lorsqu'ils diffèrent.
+Les données du club (`joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs`, `messages`, `points_historique`, `imports`, `groupes`, `creneaux`, `fermetures`, `seances`) portent un `club_id` (valeur `1`) : toutes les lectures de l'API sont filtrées dessus et toute création reçoit le `club_id` du compte connecté. `participants_tournoi` et `matchs_tournoi` dépendent de leur tournoi, `joueur_groupes` de son groupe. `posts.auteur_id`, `messages.auteur_id` et `imports.utilisateur_id` désignent le compte auteur (sans clé étrangère : ils passent à `NULL` à la suppression du compte). Types indiqués sous la forme PostgreSQL / SQLite lorsqu'ils diffèrent.
 
 ### `schema_version` — migrations appliquées
 
@@ -228,15 +238,73 @@ Cette table sert à la progression de la phase et au graphique de la fiche joueu
 
 Le journal ne contient **que des comptes** : ni nom de fichier, ni contenu, ni nom de joueur. Le fichier importé est lu en mémoire, jamais écrit sur disque ni conservé. Une ligne est ajoutée à chaque import appliqué, jamais lors d'un aperçu.
 
-### `presences` — pointages aux séances
+### `presences` — pointages aux séances (complétée sur place à la migration 5)
 
 | Colonne | Type | Contraintes | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | `SERIAL` / `INTEGER` | clé primaire | |
+| `seance_id` | `INTEGER` | → `seances(id)` | Séance pointée. Index **unique** `idx_presences_seance` (`seance_id`, `joueur_id`) : un pointage par joueur et par séance. `NULL` : ligne ancienne non reprise (doublon du même jour, date illisible), ignorée partout |
 | `joueur_id` | `INTEGER` | → `joueurs(id)` | Joueur pointé |
-| `date` | `TEXT` | | Date de la séance (`AAAA-MM-JJ`, validée par l'API) |
-| `statut` | `TEXT` | | `present` ou `absent`, seules valeurs acceptées par l'API (un seul pointage par joueur et par jour, géré par l'API) |
+| `date` | `TEXT` | | Date de la séance (`AAAA-MM-JJ`), recopiée pour que l'API d'avant le lot 4 lise encore la table |
+| `statut` | `TEXT` | | `present`, `absent_prevenu`, `absent` (noté par l'encadrement), `blesse` |
+| `motif` | `TEXT` | | Absence prévenue : `malade`, `ecole_travail`, `indisponible`, `autre` ; `blessure` pour `blesse`. **Donnée sensible** (§6) |
+| `motif_texte` | `TEXT` | | Précision de `autre` seulement (200 caractères) |
+| `pointe_par` | `INTEGER` | | Compte qui a pointé (sans clé étrangère, `NULL` à la suppression du compte) |
+| `par_encadrement` | `INTEGER` | défaut `0` | `1` : pointé ou corrigé par l'encadrement ; le membre ne peut plus le changer |
+| `pointe_le` | `TEXT` | | ISO UTC |
 | `club_id` | `INTEGER` | défaut `1` | Club |
+
+### `groupes` — groupes d'entraînement (migration 5)
+
+`id`, `club_id`, `nom` (unique dans le club, casse ignorée, contrôlé par l'API), `cree_le`.
+
+### `joueur_groupes` — joueurs d'un groupe (migration 5)
+
+Clé primaire (`joueur_id`, `groupe_id`) ; `depuis` (`AAAA-MM-JJ`, heure de Paris) : un joueur entré en cours de saison n'est attendu
+(et compté) qu'aux séances qui suivent. Index `idx_jg_groupe`.
+
+### `creneaux` — créneaux hebdomadaires (migration 5)
+
+| Colonne | Type | Contraintes | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `SERIAL` / `INTEGER` | clé primaire | |
+| `club_id` | `INTEGER` | défaut `1` | Club |
+| `groupe_id` | `INTEGER` | `NOT NULL`, → `groupes` | Groupe |
+| `jour_semaine` | `INTEGER` | `NOT NULL` | 0 = lundi … 6 = dimanche |
+| `heure_debut`, `heure_fin` | `TEXT` | `NOT NULL` | `HH:MM`, heure de Paris |
+| `lieu` | `TEXT` | | |
+| `entraineur_id` | `INTEGER` | | Compte de l'encadrement (sans clé étrangère, `NULL` à la suppression du compte) |
+| `saison` | `TEXT` | `NOT NULL` | `2026-2027` : les séances ne sont générées qu'entre le 1er juillet et le 30 juin |
+| `actif` | `INTEGER` | défaut `1` | `0` : supprimé mais gardé pour ses séances passées |
+| `maj_le` | `TEXT` | | ISO UTC |
+
+### `fermetures` — vacances, salle indisponible (migration 5)
+
+`id`, `club_id`, `groupe_id` (`NULL` : tous les groupes), `du`, `au` (`AAAA-MM-JJ`, inclus), `motif`, `cree_par` (compte, sans clé
+étrangère), `cree_le`.
+
+### `seances` — séances d'entraînement (migration 5)
+
+| Colonne | Type | Contraintes | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `SERIAL` / `INTEGER` | clé primaire | |
+| `club_id` | `INTEGER` | défaut `1` | Club ; index `idx_seances_date` (`club_id`, `date`) |
+| `creneau_id` | `INTEGER` | → `creneaux` ; **unique** avec `date` | Créneau d'origine ; `NULL` : séance ponctuelle (stage, ancien jour pointé) |
+| `groupe_id` | `INTEGER` | → `groupes` | Groupe attendu ; `NULL` : ouverte à tout le club |
+| `fermeture_id` | `INTEGER` | → `fermetures` | Fermeture qui l'a annulée |
+| `titre` | `TEXT` | | Séance ponctuelle (« Stage ») ; sinon le nom du groupe s'affiche |
+| `date` | `TEXT` | `NOT NULL` | `AAAA-MM-JJ` |
+| `heure_debut` | `TEXT` | `NOT NULL`, défaut `''` | `HH:MM` ; vide pour les anciens jours pointés repris (pas de fenêtre de pointage) |
+| `heure_fin`, `lieu` | `TEXT` | | |
+| `statut` | `TEXT` | défaut `prevue` | `prevue` ou `annulee` |
+| `motif_annulation` | `TEXT` | | Affiché dans l'app, jamais dans une notification |
+| `notes` | `TEXT` | | Notes de séance (encadrement seulement) |
+| `maj_le` | `TEXT` | | Non vide : séance retouchée à la main (notes, horaire, annulation), qu'un changement de créneau ne remplace plus |
+
+**Génération** (`entrainements.py`) : pour chaque créneau actif, les dates de son jour de la semaine d'aujourd'hui à 8 semaines,
+dans sa saison ; insertion `ON CONFLICT DO NOTHING` (idempotente). Lancée à la création ou à la modification d'un créneau,
+par la tâche quotidienne et à la première lecture de `GET /seances` de la journée. Toutes les règles horaires (génération,
+fenêtre de pointage de 30 min avant à 2 h après le début, statistiques) suivent l'heure de Paris (`zoneinfo`, paquet `tzdata`).
 
 ### `matchs` — matchs libres (classement interne)
 
@@ -348,7 +416,7 @@ Index `idx_appareils_utilisateur`. 10 appareils au plus par compte.
 
 ### `preferences_notif` — choix de notifications (migration 4)
 
-Clé primaire (`utilisateur_id`, `categorie`), `active` 0/1. Seuls les choix faits par la personne sont enregistrés : sans ligne, la catégorie prend son défaut (`push.CATEGORIES` : `annonces` activée ; `evenements`, `mentions`, `messages` coupées).
+Clé primaire (`utilisateur_id`, `categorie`), `active` 0/1. Seuls les choix faits par la personne sont enregistrés : sans ligne, la catégorie prend son défaut (`push.CATEGORIES` : `annonces` et `entrainements` activées ; `evenements`, `mentions`, `messages` coupées).
 
 ### `tickets_push` — tickets d'envoi Expo en attente de reçu (migration 4)
 
@@ -390,15 +458,15 @@ Variables d'environnement (Render) :
 | Nom, prénom, numéro de licence, points, sexe, catégorie, type de licence, date de dernière modification | `joueurs` | Identifier les licenciés, classement du club |
 | Points à chaque import | `points_historique` | Progression de la phase, graphique de la fiche joueur |
 | Comptes chiffrés de chaque import et compte auteur | `imports` | Suivi des imports par le bureau (« dernier import ») |
-| Présences aux séances | `presences` | Suivi de l'assiduité par l'encadrement |
+| Groupes d'entraînement, présences aux séances, absences prévenues et leur motif | `joueur_groupes`, `presences` | Organisation des entraînements, suivi de l'assiduité par l'encadrement |
 | Résultats de matchs libres et de tournois | `matchs`, `matchs_tournoi` | Statistiques et organisation sportive |
 | Messages et annonces | `messages`, `posts` | Communication interne |
 
 Principes appliqués :
 
-* **Minimisation :** aucune adresse postale, date de naissance, coordonnée téléphonique ou donnée de santé n'est collectée.
+* **Minimisation :** aucune adresse postale, date de naissance ni coordonnée téléphonique n'est collectée. Seule donnée proche de la santé : le **motif d'une absence prévenue** (« Malade », « Blessure »), choisi dans une liste courte, sans détail médical. Il n'est visible que de l'encadrement et des comptes rattachés au joueur ; il n'apparaît ni dans les notifications, ni dans l'export CSV, ni pour les autres membres (qui ne voient que les prénoms des présents des séances de leurs groupes).
 * **Consentement :** l'inscription exige l'acceptation de la politique de confidentialité (`consenti_le`).
-* **Suppression du compte** (`DELETE /moi`) : le compte et ses rattachements sont effacés ; ses annonces et messages restent visibles mais anonymisés (« Ancien membre », `auteur_id` à `NULL`) ; l'auteur de ses imports passe à `NULL`. Les fiches licenciés, qui appartiennent au club, sont conservées.
+* **Suppression du compte** (`DELETE /moi`) : le compte et ses rattachements sont effacés ; ses annonces et messages restent visibles mais anonymisés (« Ancien membre », `auteur_id` à `NULL`) ; l'auteur de ses imports, de ses pointages (`pointe_par`), de ses fermetures et l'entraîneur de ses créneaux passent à `NULL` (les pointages restent). Les fiches licenciés, qui appartiennent au club, sont conservées.
 * **Mineurs :** un enfant n'a pas besoin de compte : un parent rattache sa fiche licencié (lien `enfant`), après validation par le bureau.
 * **Visibilité des fiches** (`comptes.Regard`, une seule règle pour toutes les routes) : numéro et type de licence visibles seulement du bureau, de l'admin, du joueur et de ses parents rattachés ; assiduité d'un mineur (catégorie `P` à `J4`) ou de catégorie inconnue masquée aux autres membres (visible de l'encadrement et des proches) ; fiche d'un joueur inactif visible seulement du bureau, de l'admin et des proches. Un champ masqué est retiré de la réponse (clé absente). Détail : `api_endpoints.md`, §1.
 * **Fichier d'import :** lu en mémoire, jamais écrit sur disque ni conservé. Les colonnes non reconnues (adresse, téléphone, e-mail, certificat…) ne sont pas importées : l'aperçu les liste pour le montrer. La date de naissance sert seulement à calculer la catégorie, elle n'est jamais enregistrée. Les messages d'erreur et les journaux du serveur ne reprennent aucune valeur du fichier (numéro de ligne et motif seulement).

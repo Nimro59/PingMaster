@@ -1,6 +1,6 @@
 import { getDocumentAsync, type DocumentPickerAsset } from 'expo-document-picker';
-import { File as FsFile } from 'expo-file-system';
-import { Platform } from 'react-native';
+import { Directory, File as FsFile } from 'expo-file-system';
+import { Platform, Share } from 'react-native';
 import { fail } from '@/hooks/useApi';
 
 export type Fichier = DocumentPickerAsset;
@@ -43,4 +43,26 @@ export function toForm(a: Fichier) {
     form.append('fichier', part as unknown as Blob);
   }
   return form;
+}
+
+// Android: the user picks the folder (Downloads, Drive…). Without the folder picker, the system share sheet.
+// Web: a browser download. false when the user cancels.
+export async function saveText(name: string, text: string, mime = 'text/csv'): Promise<boolean> {
+  if (Platform.OS === 'web') {
+    const url = URL.createObjectURL(new Blob([text], { type: mime }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+    return true;
+  }
+  try {
+    const dir = await Directory.pickDirectoryAsync();
+    dir.createFile(name, mime).write(text);
+  } catch (e) {
+    if (String(e).toLowerCase().includes('cancel')) return false;
+    await Share.share({ title: name, message: text });
+  }
+  return true;
 }

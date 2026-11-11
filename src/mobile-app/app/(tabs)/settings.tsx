@@ -2,9 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import * as Updates from 'expo-updates';
-import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { AppelSheet } from '@/components/club/AppelSheet';
 import { RoleBadge } from '@/components/club/RoleBadge';
 import { Avatar } from '@/components/ui/Avatar';
 import { Card } from '@/components/ui/Card';
@@ -28,7 +26,6 @@ const MAJ =
 export default function SettingsScreen() {
   const router = useRouter();
   const { moi, club, can } = useSession();
-  const [isAppelOpen, setAppelOpen] = useState(false);
   const { perm } = usePerm();
   const name = moi ? `${moi.prenom} ${moi.nom}` : '';
   const toCompte = () => router.push('/compte');
@@ -108,12 +105,21 @@ export default function SettingsScreen() {
         {can('entraineur') && (
           <Group title="Gestion du club">
             <Row
-              icon="clipboard-outline"
+              icon="stats-chart-outline"
               t="success"
-              label="Appel manuel"
-              sub="Noter les présences du jour"
-              onPress={() => setAppelOpen(true)}
+              label="Présences"
+              sub={can('bureau') ? 'Taux, motifs, export' : 'Taux et motifs d’absence'}
+              onPress={() => router.push('/assiduite')}
             />
+            {can('bureau') && (
+              <Row
+                icon="people-outline"
+                t="accent"
+                label="Groupes et créneaux"
+                sub="Joueurs, horaires, vacances"
+                onPress={() => router.push('/groupes')}
+              />
+            )}
             {can('bureau') && (
               <Row
                 icon="key-outline"
@@ -131,8 +137,6 @@ export default function SettingsScreen() {
           <Text style={[s.foot, txt.num]}>Mise à jour : {MAJ}</Text>
         </View>
       </ScrollView>
-
-      <AppelSheet visible={isAppelOpen} onClose={() => setAppelOpen(false)} />
     </Screen>
   );
 }

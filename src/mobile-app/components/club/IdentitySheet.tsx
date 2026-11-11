@@ -4,22 +4,23 @@ import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, sp, txt } from '@/constants/theme';
-import type { Lien } from '@/types';
+import { STATUT } from '@/hooks/useSeances';
+import type { MonPointage } from '@/types';
 
 type Props = {
   visible: boolean;
-  liens: Lien[];
-  isDone: (joueurId: number) => boolean;
+  mes: MonPointage[];
+  busy: number | null;
   onCheck: (joueurId: number) => void;
   onClose: () => void;
 };
 
-export function IdentitySheet({ visible, liens, isDone, onCheck, onClose }: Props) {
+export function IdentitySheet({ visible, mes, busy, onCheck, onClose }: Props) {
   return (
     <Sheet visible={visible} onClose={onClose} title="Qui est là ?" sub="Pointe la présence de chaque licencié.">
       <ScrollView style={s.list} bounces={false}>
-        {liens.map((l, i) => (
-          <Row key={l.id} l={l} isFirst={i === 0} isDone={isDone(l.joueur_id)} onPress={() => onCheck(l.joueur_id)} />
+        {mes.map((m, i) => (
+          <Row key={m.joueur_id} m={m} isFirst={i === 0} isBusy={busy === m.joueur_id} onPress={() => onCheck(m.joueur_id)} />
         ))}
       </ScrollView>
       <Btn label="Terminer" variant="secondary" onPress={onClose} style={s.done} />
@@ -27,10 +28,11 @@ export function IdentitySheet({ visible, liens, isDone, onCheck, onClose }: Prop
   );
 }
 
-type RowProps = { l: Lien; isFirst: boolean; isDone: boolean; onPress: () => void };
+type RowProps = { m: MonPointage; isFirst: boolean; isBusy: boolean; onPress: () => void };
 
-function Row({ l, isFirst, isDone, onPress }: RowProps) {
-  const name = `${l.prenom} ${l.nom}`;
+function Row({ m, isFirst, isBusy, onPress }: RowProps) {
+  const name = `${m.prenom} ${m.nom}`;
+  const st = m.statut ? STATUT[m.statut] : null;
   return (
     <View style={[gs.row, s.row, !isFirst && s.sep]}>
       <Avatar name={name} />
@@ -38,12 +40,12 @@ function Row({ l, isFirst, isDone, onPress }: RowProps) {
         <Text style={txt.body} numberOfLines={1}>
           {name}
         </Text>
-        <Text style={txt.sub}>{l.lien === 'moi' ? 'Moi' : 'Enfant'}</Text>
+        <Text style={txt.sub}>{st ? st.label : 'Pas encore de réponse'}</Text>
       </View>
-      {isDone ? (
-        <Badge label="Présent" tone="success" icon="checkmark" />
+      {m.statut === 'present' || m.par_encadrement ? (
+        st && <Badge label={st.label} tone={st.tone} icon={st.icon} />
       ) : (
-        <Btn label="Je suis là" icon="finger-print" size="sm" onPress={onPress} />
+        <Btn label="Je suis là" icon="finger-print" size="sm" isLoad={isBusy} onPress={onPress} />
       )}
     </View>
   );

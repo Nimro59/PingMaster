@@ -23,13 +23,14 @@ const { HIGH, DEFAULT } = Notifications.AndroidImportance;
 // Importance is frozen once a channel exists on the phone; the server never targets a channel missing here.
 const CHANNELS: [string, string, Notifications.AndroidImportance][] = [
   ['annonces', 'Annonces importantes', HIGH],
+  ['entrainements', 'Entraînements', HIGH],
   ['evenements', 'Événements', HIGH],
   ['mentions', 'Mentions', HIGH],
   ['messages', 'Discussion', DEFAULT],
   ['general', 'Général', HIGH],
 ];
 
-const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications)$/;
+const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|seances)$|^\/seance\/\d+$/;
 
 export const isSafeLink = (lien: unknown): lien is string => typeof lien === 'string' && LINK.test(lien);
 

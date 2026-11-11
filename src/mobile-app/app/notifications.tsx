@@ -11,6 +11,7 @@ import type { IconName } from '@/types';
 
 const ICON: Record<string, [IconName, Tone]> = {
   annonces: ['megaphone-outline', 'live'],
+  entrainements: ['fitness-outline', 'success'],
   evenements: ['calendar-outline', 'primary'],
   mentions: ['at-outline', 'accent'],
   messages: ['chatbubbles-outline', 'muted'],

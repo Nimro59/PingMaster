@@ -16,7 +16,7 @@
 4. [Club et administration](#4-club-et-administration)
 5. [Joueurs, classement et fiches](#5-joueurs-classement-et-fiches)
 6. [Licenciés : import et gestion (bureau)](#6-licenciés--import-et-gestion-bureau)
-7. [Présences et assiduité](#7-présences-et-assiduité)
+7. [Entraînements, présences et assiduité](#7-entraînements-présences-et-assiduité)
 8. [Vie du club : vestiaire et agenda](#8-vie-du-club--vestiaire-et-agenda)
 9. [Messagerie](#9-messagerie)
 10. [Tournois internes](#10-tournois-internes)
@@ -91,7 +91,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 * Les horodatages historiques (`date` des annonces, messages, tournois) sont en UTC au format ISO 8601.
 * Les horodatages des comptes (`cree_le`, `derniere_connexion` des comptes et des rattachements) sont renvoyés sous forme de **chaîne** (ex. `"2026-11-07 18:42:10"`, avec les microsecondes sous PostgreSQL) ou `null`.
 * Les dates d'événements sont stockées au format `AAAA-MM-JJ` (une date saisie en `JJ-MM-AAAA` est convertie automatiquement).
-* La date d'un pointage (`POST /presences`) doit être une date valide au format `AAAA-MM-JJ` (sinon `422`).
+* Entraînements (§7) : dates `AAAA-MM-JJ` et heures `HH:MM` de Paris, validées par l'API (`422` sinon).
 
 ---
 
@@ -427,27 +427,69 @@ Exemple de réponse d'un aperçu (fichier inventé de trois lignes de données, 
 
 ---
 
-## 7. Présences et assiduité
+## 7. Entraînements, présences et assiduité
+
+Depuis le lot 4, un pointage se rattache à une **séance**. Les séances naissent des **créneaux** hebdomadaires de chaque
+**groupe** (8 semaines à l'avance) ou sont créées une à une (séance ponctuelle). Toutes les heures sont celles de **Paris**
+(`Europe/Paris`, heure d'été comprise) ; les dates sont au format `AAAA-MM-JJ`, les heures au format `HH:MM`.
+
+### Groupes, créneaux, fermetures (écriture : bureau et admin)
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/presences` | membre (voir règle) | Pointe un licencié pour une séance. Un seul pointage par licencié et par jour : un nouvel envoi met à jour le statut existant. | `{"joueur_id": 1, "date": "2026-10-28", "statut": "present"}` (`statut` : `present` par défaut, ou `absent` ; autre valeur ou date invalide : `422`) |
-| `GET` | `/stats/assiduite` | membre | Taux de présence des joueurs du club pointés au moins une fois (séances pointées, présences, pourcentage), du plus présent au moins présent. Toutes les séances comptent, sans filtre de saison. Les joueurs que le compte ne voit pas sont retirés de la liste : mineur ou catégorie inconnue (sauf encadrement et proches), joueur inactif (sauf bureau et proches), voir §1. | — |
+| `GET` | `/groupes` | membre | `[{id, nom, nb_joueurs, mien, creneaux: [Creneau], joueurs?}]` : créneaux actifs ; `mien` = un joueur du compte est dans le groupe ; `joueurs` (identifiants) pour l'encadrement seulement. | — |
+| `POST` | `/groupes` | bureau | Crée un groupe. Nom déjà pris (casse ignorée) : `409`. | `{"nom": "Jeunes"}` |
+| `PATCH` | `/groupes/{id}` | bureau | Renomme. | `{"nom": "…"}` |
+| `DELETE` | `/groupes/{id}` | bureau | Supprime le groupe, ses créneaux, séances, fermetures et la liste de ses joueurs, **seulement sans aucun pointage** (`409` sinon). | — |
+| `PUT` | `/groupes/{id}/joueurs` | bureau | Liste complète des joueurs (actifs du club, `404` sinon, rien n'est écrit). Un nouveau venu compte à partir d'aujourd'hui (`depuis`). | `{"joueur_ids": [1, 2]}` |
+| `GET` | `/entraineurs` | bureau | Comptes actifs de l'encadrement `[{id, prenom, nom, role}]`, pour choisir l'entraîneur d'un créneau. | — |
+| `POST` | `/creneaux` | bureau | Crée un créneau et ses séances des 8 semaines suivantes (`seances_creees`). `jour_semaine` : 0 = lundi … 6 = dimanche ; saison par défaut : celle d'aujourd'hui (`2026-2027`, du 1er juillet au 30 juin). Fin avant le début : `400` ; entraîneur hors encadrement : `400`. | `{"groupe_id": 1, "jour_semaine": 1, "heure_debut": "18:00", "heure_fin": "19:30", "lieu": "Salle", "entraineur_id": 3}` |
+| `PATCH` | `/creneaux/{id}` | bureau | Champs absents inchangés (`entraineur_id` ou `lieu` à `null` : retirés ; `actif: false` : désactivé). Les séances **à venir après aujourd'hui** jamais retouchées suivent : même jour, mises à jour sur place (absences prévenues gardées) ; autre jour ou désactivation, effacées avec leurs pointages puis régénérées. Séances passées, du jour ou retouchées à la main : inchangées. | champs de `POST` |
+| `DELETE` | `/creneaux/{id}` | bureau | Désactive et efface ses séances à venir jamais retouchées ; la ligne disparaît s'il ne garde aucune séance. | — |
+| `GET` | `/fermetures` | membre | Fermetures de la saison en cours `[{id, groupe_id, groupe, du, au, motif}]`. | — |
+| `POST` | `/fermetures` | bureau | Annule les séances **des créneaux** de la période (passées comprises : elles sortent des statistiques), jamais une séance ponctuelle (stage). Les séances générées plus tard dans la période naissent annulées. `groupe_id` absent : tous les groupes. Prévient les comptes des groupes concernés (catégorie `entrainements`) si la période n'est pas finie et `prevenir` (vrai par défaut). Fin avant début ou plus d'un an : `400`. Réponse : `seances_annulees`. | `{"du": "2026-12-19", "au": "2027-01-03", "motif": "Vacances de Noël", "groupe_id": null, "prevenir": true}` |
+| `DELETE` | `/fermetures/{id}` | bureau | Ses séances reprennent, sauf celles couvertes par une autre fermeture. Personne n'est prévenu. | — |
 
-**Règle de pointage** :
+`Creneau` : `{id, jour_semaine, heure_debut, heure_fin, lieu, entraineur_id, entraineur ("Prénom N."), saison}`.
 
-* un `membre` ne pointe que pour les licenciés rattachés à son compte avec le statut `valide` (lui-même, ses enfants) ; sinon `403` « Tu ne peux pointer que pour toi ou tes enfants rattachés. » ;
-* il ne pointe que la **présence du jour** : `statut` `present` et date du jour en UTC (celle qu'envoie l'application), à un jour près pour les décalages d'horloge ; sinon `403` « Tu ne peux pointer que ta présence du jour : l'encadrement corrige le reste. » ;
-* il ne remplace pas un pointage du même jour dont le statut est différent (une correction de l'encadrement) : `409` « Ce pointage a déjà été corrigé par l'encadrement. » ; renvoyer `present` sur un pointage `present` est sans effet ;
-* à partir d'`entraineur`, on pointe et on corrige pour n'importe quel licencié du club, à n'importe quelle date.
+### Séances et pointage
 
-Licencié inconnu du club : `404`.
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/seances?du=&au=` | membre | Séances de `du` (aujourd'hui) à `au` (`du` + 27 jours), 120 jours au plus (`400`). Membre : séances des groupes de ses joueurs (soi, enfants rattachés) et séances sans groupe ; encadrement : toutes. `{"seances": [Seance], "inscrit": bool}` (`inscrit` : un joueur du compte est dans un groupe). | — |
+| `GET` | `/seances/{id}` | membre | Membre (séance qui le concerne, `404` sinon) : `Seance` sans compteurs + `presents` (prénoms des présents, initiale du nom si deux prénoms identiques). Encadrement : + `notes` et `effectif` (joueurs du groupe à cette date et joueurs pointés : `{joueur_id, prenom, nom, categorie, attendu, statut, motif, motif_texte, par_encadrement}`). | — |
+| `POST` | `/seances/{id}/presences` | membre (voir règle) | Pointe un joueur ; un nouvel envoi remplace le précédent. `statut` : `present` (défaut), `absent_prevenu`, `absent`, `blesse` ; `motif` : `blessure`, `malade`, `ecole_travail`, `indisponible`, `autre` (`motif_texte`, 200 caractères, gardé seulement avec `autre`). `absent_prevenu` avec `blessure` devient `blesse`. | `{"joueur_id": 1, "statut": "absent_prevenu", "motif": "malade"}` |
+| `DELETE` | `/seances/{id}/presences/{joueur_id}` | membre (voir règle) | Retour à « sans réponse ». | — |
+| `POST` | `/seances` | entraîneur | Séance ponctuelle (stage…) d'un groupe, ou de tout le club sans `groupe_id`. | `{"date": "2026-11-21", "heure_debut": "10:00", "heure_fin": "16:00", "titre": "Stage", "lieu": "Salle", "groupe_id": null}` |
+| `PATCH` | `/seances/{id}` | entraîneur | Notes de séance (4 000 caractères), horaire ou lieu de cette séance seulement (elle ne suit plus son créneau). Personne n'est prévenu. | `{"notes": "Service court"}` |
+| `POST` | `/seances/{id}/annulation` | entraîneur | Annule (`409` si déjà annulée) ; si elle n'a pas commencé et `prevenir` (vrai par défaut), notification au groupe (catégorie `entrainements`, comptes rattachés aux joueurs du groupe ; tout le club pour une séance sans groupe). Le motif s'affiche dans l'app, jamais dans la notification. | `{"motif": "Salle prise", "prevenir": true}` (corps facultatif) |
+| `POST` | `/seances/{id}/retablissement` | entraîneur | Rétablit une séance annulée (`409` sinon) ; même règle de notification. | `{"prevenir": true}` (facultatif) |
+| `DELETE` | `/seances/{id}` | entraîneur | Séance ponctuelle seulement, avec ses pointages (`409` pour la séance d'un créneau : on l'annule). | — |
+| `POST` | `/presences` | — | Ancien pointage par date (app d'avant le lot 4) : `410` « Mets l'application à jour… ». | — |
 
-Exemple de réponse de `GET /stats/assiduite` :
+`Seance` : `{id, date, heure_debut, heure_fin, lieu, titre, groupe_id, groupe, creneau_id, statut ("prevue" ou "annulee"), motif_annulation, ouvre, ferme, mes, nb_presents}` ; encadrement : `nb_prevenus` (absents prévenus et blessés), `nb_attendus`. `ouvre` et `ferme` : fenêtre du pointage (ISO avec décalage, ex. `"2026-11-17T17:30:00+01:00"`). `mes` : les joueurs du compte concernés `[{joueur_id, prenom, nom, statut ou null, motif, motif_texte, par_encadrement}]`.
 
-```json
-[ { "joueur_id": 1, "nom": "Hugo MARTIN", "total": 12, "present": 10, "pourcentage": 83 } ]
-```
+**Règle de pointage** (membre, pour lui et ses enfants rattachés avec le statut `valide`, sinon `403`) :
+
+* seulement aux séances de leurs groupes (à partir de leur entrée dans le groupe) ou sans groupe : `403` « Cette séance n'est pas celle de son groupe. » ;
+* `present` de **30 min avant à 2 h après le début** : `403` « Le pointage ouvre 30 min avant la séance et ferme 2 h après son début. » ;
+* `absent_prevenu` (motif obligatoire, `400` ; `autre` précisé, `400`) ou `blesse` **avant le début** : `403` « Une absence se signale avant le début de la séance. » ; `absent` : encadrement seulement (`403`) ;
+* jamais par-dessus un pointage de l'encadrement (`par_encadrement`) : `409` « Ce pointage a déjà été corrigé par l'encadrement. » ; effacer son pointage : jusqu'à la fermeture du pointage ;
+* séance annulée : `409` « Séance annulée. » ; licencié inconnu ou inactif : `404`.
+
+À partir d'`entraineur` : tout statut, tout licencié actif du club, à toute date (séance non annulée), motif facultatif.
+
+### Statistiques
+
+**Règles de comptage** : une séance compte pour un joueur si elle est **commencée**, **non annulée**, **de l'un de ses groupes** et postérieure à son entrée dans le groupe (une séance sans groupe ne compte que pour les joueurs pointés) ; une séance où **personne n'a été pointé présent ou absent** n'est pas comptée (l'appel n'a pas été fait). Taux = présences / (séances comptées − séances « blessé ») ; absent prévenu et sans réponse font baisser le taux.
+
+| Méthode | Route | Rôle | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/stats/presences?periode=saison` (ou `30j`)`&groupe_id=` | entraîneur | `{du, au, seances, pourcentage, joueurs: [{joueur_id, nom, prenom, categorie, groupes, seances, present, absent_prevenu, absent, blesse, sans_reponse, pourcentage, pourcentage_30j}], groupes: [{groupe_id, nom, seances, pourcentage}], mois: [{mois: "2026-11", seances, pourcentage}], motifs: {malade: 2, …}}`, joueurs du meilleur taux au moins bon. Période inconnue : `422` ; groupe inconnu : `404`. |
+| `GET` | `/stats/presences.csv?periode=&groupe_id=` | bureau | Export : une ligne par joueur (nom, prénom, catégorie, groupes, séances, présent, absent prévenu, absent, blessé, sans réponse, taux, taux 30 jours), séparateur `;`, UTF-8 avec BOM, **sans aucun motif**. Une cellule qui commence par `=`, `+`, `-`, `@` est préfixée d'une apostrophe (pas de formule). |
+| `GET` | `/stats/assiduite` | membre | Ancienne route (plus appelée par l'app) : taux de la saison en cours `[{joueur_id, nom, total, present, pourcentage}]`, mêmes règles de visibilité que les fiches (§1). |
+
+L'`assiduite` du classement et des fiches (§5) suit ces règles sur la **saison en cours** : `total` = séances comptées hors blessures.
 
 ---
 
@@ -554,7 +596,10 @@ Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules)
 | Réglages → Administration (Liens, Membres, Club) | `useAdmin` | `GET/PATCH /admin/utilisateurs…`, `POST …/mdp-temporaire`, `GET /admin/rattachements`, `POST …/valider`, `GET/PUT /admin/club`, `POST /admin/club/code` |
 | Réglages → Administration → Licenciés (liste, import, ajout, modification) | `useLicencies`, `useImport` | `GET /admin/licencies`, `POST /admin/licencies/import`, `POST /admin/licencies`, `PATCH /admin/licencies/{id}` |
 | Accueil (actualités, agenda) | `useFeed` | `GET/POST /vestiaire`, `GET/POST /evenements` |
-| Accueil (pointage « Je suis là ») et appel manuel | `useCheckIn`, `useAppel` | `GET /joueurs`, `POST /presences` |
+| Accueil (carte de la séance : « Je suis là », absence) | `useCheckIn`, `useSeances` | `GET /seances`, `POST /seances/{id}/presences` |
+| Séances (onglet), détail d'une séance (pointage, vue entraîneur, notes, annulation) | `useSeances` | `GET /seances`, `GET /seances/{id}`, `POST`/`DELETE /seances/{id}/presences…`, `POST /seances`, `PATCH /seances/{id}`, `POST …/annulation`, `POST …/retablissement`, `DELETE /seances/{id}`, `GET /joueurs` (joueur venu en plus) |
+| Réglages → Groupes et créneaux (bureau) | `useGroupes`, `usePlayers` | `/groupes…`, `GET /entraineurs`, `/creneaux…`, `/fermetures…`, `GET /joueurs` |
+| Réglages → Présences (encadrement) | `usePresences` | `GET /stats/presences`, `GET /stats/presences.csv` (bureau) |
 | Stats (classement du club) | `useStats` | `GET /classement` |
 | Fiche joueur | `useFiche` | `GET /joueurs/{id}` |
 | Tournoi | `useTournoi`, `usePlayers` | toutes les routes `/tournois…`, `GET /joueurs` (ajout d'un inscrit) |
@@ -574,9 +619,9 @@ Service d'envoi : `push.py` → API Expo (`exp.host`), lots de 100, en tâche de
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone (10 au plus par compte). Un jeton déjà connu passe au compte connecté. `422` si jeton ou plateforme invalides. | `{"token": "ExponentPushToken[…]", "plateforme": "android"}` |
 | `POST` | `/appareils/retrait` | **sans session** | Retire le téléphone qui détient ce jeton (déconnexion, autorisation retirée). Réponse toujours identique ; 30 par heure et par adresse IP (`429`). | `{"token": "ExponentPushToken[…]"}` |
-| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces` (activée par défaut), `evenements`, `mentions`, `messages` (coupées par défaut). | — |
+| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces` et `entrainements` (activées par défaut), `evenements`, `mentions`, `messages` (coupées par défaut). | — |
 | `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue). | `{"active": true}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo). | — |
-| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
+| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
-Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}`, `/chat`, `/notifications`.
+Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}`, `/chat`, `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture).

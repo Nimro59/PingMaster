@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { API_URL } from '@/constants/config';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-type Opt = { method?: Method; body?: unknown };
+type Opt = { method?: Method; body?: unknown; isText?: boolean };
 
 let token: string | null = null;
 let onExpire: (() => void) | null = null;
@@ -40,7 +40,7 @@ const probe = () =>
     x.send();
   });
 
-export async function req<T>(path: string, { method = 'GET', body }: Opt = {}): Promise<T> {
+export async function req<T>(path: string, { method = 'GET', body, isText }: Opt = {}): Promise<T> {
   const sent = token;
   const isForm = body instanceof FormData;
   const headers: Record<string, string> = {};
@@ -57,7 +57,7 @@ export async function req<T>(path: string, { method = 'GET', body }: Opt = {}): 
   } catch (e) {
     throw fail(`Problème de connexion (${e instanceof Error ? e.message : String(e)} ; ${await probe()}).`, 0);
   }
-  const data: unknown = await res.json().catch(() => null);
+  const data: unknown = isText && res.ok ? await res.text() : await res.json().catch(() => null);
   if (!res.ok) {
     // A 401 on a request signed with a token that is still current means the session is over.
     const isCur = !!sent && sent === token;
@@ -71,6 +71,7 @@ export async function req<T>(path: string, { method = 'GET', body }: Opt = {}): 
 
 export const api = {
   get: <T>(path: string) => req<T>(path),
+  text: (path: string) => req<string>(path, { isText: true }),
   post: <T = unknown>(path: string, body?: unknown) => req<T>(path, { method: 'POST', body }),
   put: <T = unknown>(path: string, body?: unknown) => req<T>(path, { method: 'PUT', body }),
   patch: <T = unknown>(path: string, body?: unknown) => req<T>(path, { method: 'PATCH', body }),

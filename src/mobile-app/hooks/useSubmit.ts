@@ -1,6 +1,20 @@
 import { useCallback, useState } from 'react';
 import { errMsg } from '@/hooks/useApi';
+import { tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
+
+// One-shot action: haptic feedback, error shown in a dialog; null on failure.
+export async function act<T>(job: () => Promise<T>, title: string): Promise<T | null> {
+  try {
+    const r = await job();
+    hap.ok();
+    return r ?? ({} as T);
+  } catch (e) {
+    hap.err();
+    tell(title, errMsg(e));
+    return null;
+  }
+}
 
 export function useSubmit() {
   const [isLoad, setLoad] = useState(false);

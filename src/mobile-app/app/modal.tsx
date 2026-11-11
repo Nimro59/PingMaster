@@ -1,15 +1,15 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Dot } from '@/components/ui/Badge';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Btn, IconBtn } from '@/components/ui/Btn';
+import { Chip, Chips } from '@/components/ui/Chip';
 import { Group, Row } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { Toggle } from '@/components/ui/Toggle';
-import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
+import { C, gs, sp, tone, txt } from '@/constants/theme';
 import { api } from '@/hooks/useApi';
 import { EVT, usePublish, type EvtKey } from '@/hooks/useFeed';
 import { useSession } from '@/hooks/useSession';
@@ -160,7 +160,7 @@ export default function Composer() {
               </View>
               <View>
                 <Text style={[txt.caption, s.label]}>Type</Text>
-                <View style={[gs.row, s.chips]}>
+                <Chips>
                   {EVT.map(e => (
                     <Chip
                       key={e.key}
@@ -170,7 +170,7 @@ export default function Composer() {
                       onPress={() => pickType(e.key)}
                     />
                   ))}
-                </View>
+                </Chips>
               </View>
               <Input label="Lieu" icon="location-outline" value={lieu} onChangeText={setLieu} maxLength={120} />
               <Input
@@ -228,42 +228,10 @@ export default function Composer() {
   );
 }
 
-type ChipProps = {
-  label: string;
-  tint: { fg: string; bg: string };
-  isOn: boolean;
-  onPress: () => void;
-};
-
-function Chip({ label, tint: { fg, bg }, isOn, onPress }: ChipProps) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: isOn }}
-      style={[gs.row, s.chip, isOn && { backgroundColor: bg, borderColor: fg }]}
-    >
-      <Dot color={fg} />
-      <Text style={[s.chipTxt, isOn && { color: fg }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 const s = StyleSheet.create({
   form: { padding: sp.lg, gap: sp.lg },
   pair: { gap: sp.md, alignItems: 'flex-start' },
   label: { marginBottom: sp.sm },
-  chips: { gap: sp.sm, flexWrap: 'wrap' },
-  chip: {
-    gap: sp.sm,
-    height: 44,
-    paddingHorizontal: sp.md,
-    borderRadius: rad.full,
-    borderWidth: 1,
-    borderColor: C.border,
-    backgroundColor: C.bgCard,
-  },
-  chipTxt: { color: C.textSub, fontSize: 14, fontWeight: '600' },
   danger: { gap: sp.sm, paddingTop: sp.md, borderTopWidth: 1, borderTopColor: C.divider },
   foot: {
     paddingHorizontal: sp.lg,

@@ -1,43 +1,40 @@
 import { useState } from 'react';
-import { api, errMsg } from '@/hooks/useApi';
-import type { Lien } from '@/types';
-import { tell } from '@/utils/ask';
-import { today } from '@/utils/fmt';
-import { hap } from '@/utils/hap';
+import { isToday, phaseOf, useNow, usePointage, useSeances } from '@/hooks/useSeances';
 
-const key = (id: number, date = today()) => `${date}:${id}`;
-
-export function useCheckIn(liens: Lien[]) {
-  const [done, setDone] = useState<Partial<Record<string, boolean>>>({});
+// Home card: the session in progress or the next one with one of the account's players (2 weeks ahead).
+export function useCheckIn() {
+  const { seances, inscrit, isReady, reload } = useSeances(0, 13);
+  const now = useNow();
+  const { busy, mark } = usePointage(() => reload(true));
   const [isPick, setPick] = useState(false);
 
-  const isDone = (id: number) => !!done[key(id)];
+  const cible =
+    seances.find(s => {
+      if (!s.mes.length) return false;
+      const p = phaseOf(s, now);
+      return p === 'avant' || p === 'ouvert' || (p === 'annulee' && isToday(s));
+    }) ?? null;
+  const phase = cible ? phaseOf(cible, now) : null;
+  const todo = cible && phase === 'ouvert' ? cible.mes.filter(m => m.statut !== 'present' && !m.par_encadrement) : [];
 
-  const send = async (id: number) => {
-    const date = today();
-    const k = key(id, date);
-    setDone(d => ({ ...d, [k]: true }));
-    hap.ok();
-    try {
-      await api.post('/presences', { joueur_id: id, date, statut: 'present' });
-    } catch (e) {
-      setDone(d => ({ ...d, [k]: false }));
-      hap.err();
-      tell('Erreur',errMsg(e, 'Impossible de valider la présence.'));
-    }
-  };
+  const send = (joueurId: number) => (cible ? mark(cible.id, joueurId, { statut: 'present' }) : Promise.resolve(false));
 
   const checkIn = () => {
-    if (liens.length === 1) send(liens[0].joueur_id);
-    else if (liens.length > 1) setPick(true);
+    if (todo.length === 1) send(todo[0].joueur_id);
+    else if (todo.length > 1) setPick(true);
   };
 
   return {
-    isDone,
-    nbDone: liens.filter(l => isDone(l.joueur_id)).length,
+    cible,
+    phase,
+    inscrit,
+    isReady,
+    isDone: phase === 'ouvert' && !!cible?.mes.every(m => m.statut === 'present'),
+    busy,
     isPick,
     checkIn,
     send,
+    reload,
     closePick: () => setPick(false),
   };
 }
