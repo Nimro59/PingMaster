@@ -2,6 +2,50 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.8.0] — Lot 7 : vie du club — 2026-11-12
+
+**Pas de nouvel APK** : l'application reste en 1.2.0 et reçoit ce lot par `eas update` (aucun module natif ajouté).
+L'API passe en 1.8.0, sans nouvelle dépendance. Décisions et mise en service : `docs/plan/10-plan-lot7.md`.
+
+### Serveur
+- Migration 8 « vie_du_club » : canaux de discussion, lectures et suivi, réponses aux événements, droit à l'image,
+  documents, dossiers d'inscription, directs en base ; colonnes d'épinglage, de lecture, de téléphone et d'annuaire,
+  date d'inactivité et d'anonymisation des joueurs. Anciens messages dans Général ; comptes existants : tout est lu,
+  « Tous les messages » activé devient « Général suivi ». Ajouts seulement.
+- `GET /accueil` : à faire (dispos, convocations, réponses d'agenda, droit à l'image, dossiers), prochaine convocation,
+  prochaine rencontre de mes équipes et ma dispo, non-lus (annonces, messages), en une seule requête.
+- Messagerie par canaux : Général, un canal par équipe (il suit l'équipe d'une phase à l'autre), Parents des jeunes,
+  Entraîneurs, Bureau ; membres déduits des rôles et rattachements ; non-lus, pages, messages épinglés (encadrement,
+  capitaine dans son équipe), suppression (auteur, bureau), mentions limitées aux membres du canal, suivi par canal.
+  Notifications : titre = nom du canal, une toutes les 10 min par personne et par canal ; nouvelle valeur par défaut
+  de « Messages des canaux suivis » : activée (Général non suivi par défaut). `/chat` reste le canal Général.
+- Annonces : catégories (Général, Bureau, Sportif, Jeunes), épinglage, annonces nouvelles et lecture.
+- Agenda : types AG, repas/fête, stage, portes ouvertes ; réponse demandée (« je viens », accompagnants) ; les
+  personnes qui viennent sont prévenues d'un changement ou d'une annulation (nouvelle catégorie « Mes inscriptions à
+  l'agenda », activée par défaut) et reçoivent un rappel la veille (tâche quotidienne).
+- Droit à l'image (une autorisation : l'adulte pour lui, le parent pour son enfant mineur, papier par le bureau) et
+  suivi administratif (licence, cotisation, attestation santé, autorisation parentale : statuts seulement), relance
+  des familles par notification.
+- Annuaire sur consentement (téléphone dans Mon compte) ; numéro du conducteur dans le covoiturage s'il y figure.
+- Documents du club : liens gérés par le bureau (`http(s)` seulement).
+- Scoreboard : directs enregistrés en base (survivent au redémarrage), liés à une rencontre, retirés après 6 h sans
+  mise à jour ; matchs WTT simulés supprimés.
+- Anonymisation des joueurs inactifs depuis 3 saisons (tâche quotidienne) : identité effacée, présences et résultats
+  gardés anonymes.
+- Matchs libres retirés : `POST /match` et `GET /joueur/{id}/historique` répondent 410.
+
+### Application
+- Accueil « Aujourd'hui » : liste « À faire », prochaine rencontre avec la dispo en un geste, convocation, badge des
+  messages non lus ; actualités filtrées par catégorie, annonces épinglées et nouvelles.
+- Agenda : fiche d'événement (je viens / je ne viens pas, accompagnants, qui vient, réponses pour l'organisateur),
+  « Ajouter à mon agenda » (Google Agenda sur Android, fichier .ics sur le web).
+- Discussion : liste des canaux (non-lus, dernier message, cloche), canal (messages plus anciens, épinglés, appui long
+  pour épingler ou supprimer, mentions des membres du canal).
+- Mon compte : téléphone et annuaire, droit à l'image de chaque licencié rattaché, état du dossier d'inscription.
+- Réglages : Annuaire, Documents du club, Suivi administratif (bureau : pièces, droit à l'image papier, relance).
+- Rencontre : diffuser un match en direct, appeler le conducteur d'un covoiturage.
+- Confidentialité : nouvelles données (canaux, réponses, téléphone, droit à l'image, dossiers, directs, anonymisation).
+
 ## [1.7.0] — Lot 6 : tournoi interne complet — 2026-11-12
 
 **Pas de nouvel APK** : l'application reste en 1.2.0 et reçoit ce lot par `eas update` (aucun module natif ajouté).

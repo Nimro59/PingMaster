@@ -1,4 +1,4 @@
-"""Joueurs : liste, classement du club, fiche, matchs libres et statistiques individuelles.
+"""Joueurs : liste, classement du club, fiche et statistiques individuelles.
 Les champs renvoyés suivent comptes.Regard (licences, assiduité des mineurs, joueurs inactifs)."""
 from collections import defaultdict
 from typing import Dict, List, Literal, Optional, Tuple
@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 import entrainements as ent
 from comptes import horodatage, regard
 from database import INTEGRITY_ERRORS, get_db_connection, one, rows, verrou_club
-from fftt import Phase, arrondi, calculer_points_fftt, clt, est_classe, phase_de, points_par_phase, progression
+from fftt import Phase, arrondi, clt, est_classe, phase_de, points_par_phase, progression
 from routers import licencies
 from securite import exiger, utilisateur_courant
 
@@ -18,7 +18,6 @@ router = APIRouter(dependencies=[Depends(utilisateur_courant)])
 CHAMPS = "id, licence, nom, prenom, points, club, sexe, categorie, type_licence, actif"
 PAR_POINTS = "points IS NULL, points DESC"  # joueurs sans points en dernier, sur les deux moteurs
 INTROUVABLE = "Joueur introuvable"
-NON_CLASSE = "Joueur sans points (non classé) : match non enregistré."
 
 
 class JoueurInput(BaseModel):
@@ -31,12 +30,6 @@ class JoueurInput(BaseModel):
     categorie: Optional[str] = None
     type_licence: Optional[Literal["competition", "loisir", "non_licencie"]] = None
 
-
-class MatchInput(BaseModel):
-    nom_gagnant: str
-    prenom_gagnant: str
-    nom_perdant: str
-    prenom_perdant: str
 
 
 def _phase(p: Phase) -> dict:
@@ -206,102 +199,17 @@ def ajouter_joueur(joueur: JoueurInput, u: dict = Depends(exiger("bureau"))):
     return {"message": "Joueur ajouté !", "id": nouvel_id, "nom": joueur.nom}
 
 
-def _trouver_joueur(cursor, club_id: int, nom: str, prenom: str):
-    cursor.execute(
-        "SELECT * FROM joueurs WHERE club_id = ? AND actif = 1 AND LOWER(nom) = LOWER(?) AND LOWER(prenom) = LOWER(?) "
-        "ORDER BY id",
-        (club_id, nom.strip(), prenom.strip()),
-    )
-    return one(cursor)
+RETIRE = "Les matchs libres ne sont plus enregistrés : les points du club viennent de l'import des licenciés."
 
 
-@router.post("/match")
-def jouer_match(match: MatchInput, u: dict = Depends(exiger("entraineur"))):
-    """Enregistre un match libre et met à jour le classement interne selon le barème FFTT."""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    try:
-        verrou_club(cursor, u["club_id"])
-        gagnant = _trouver_joueur(cursor, u["club_id"], match.nom_gagnant, match.prenom_gagnant)
-        perdant = _trouver_joueur(cursor, u["club_id"], match.nom_perdant, match.prenom_perdant)
-        if not gagnant or not perdant:
-            manquant = (f"{match.prenom_gagnant} {match.nom_gagnant}" if not gagnant
-                        else f"{match.prenom_perdant} {match.nom_perdant}")
-            raise HTTPException(status_code=404, detail=f"Joueur introuvable : {manquant}")
-        if gagnant["id"] == perdant["id"]:
-            raise HTTPException(status_code=400, detail="Un joueur ne peut pas jouer contre lui-même.")
-        if gagnant["points"] is None or perdant["points"] is None:
-            raise HTTPException(status_code=409, detail=NON_CLASSE)
-
-        pts_g, pts_p = arrondi(gagnant["points"]), arrondi(perdant["points"])
-        gain, perte = calculer_points_fftt(pts_g, pts_p)
-        new_g, new_p = round(pts_g + gain, 2), round(pts_p - perte, 2)
-
-        cursor.execute("UPDATE joueurs SET points = ? WHERE id = ?", (new_g, gagnant["id"]))
-        cursor.execute("UPDATE joueurs SET points = ? WHERE id = ?", (new_p, perdant["id"]))
-        cursor.execute(
-            "INSERT INTO matchs (club_id, gagnant_id, perdant_id, points_echanges, points_perdus) VALUES (?, ?, ?, ?, ?)",
-            (u["club_id"], gagnant["id"], perdant["id"], gain, perte),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-    return {
-        "message": "Match enregistré avec succès !",
-        "details": {
-            "gagnant": f"{gagnant['prenom']} {gagnant['nom']} ({pts_g} -> {new_g})",
-            "perdant": f"{perdant['prenom']} {perdant['nom']} ({pts_p} -> {new_p})",
-            "points_echanges": gain,
-            "points_perdus": perte,
-        },
-    }
+@router.post("/match", status_code=410)
+def jouer_match():
+    """Retirée au lot 7 (le calculateur de points prévu est abandonné) : un match libre modifiait les points sans
+    valeur officielle. La table matchs garde les anciens matchs."""
+    raise HTTPException(status_code=410, detail=RETIRE)
 
 
-@router.get("/joueur/{id_joueur}/historique")
-def get_historique_joueur(id_joueur: int, u: dict = Depends(utilisateur_courant)):
-    """Statistiques « Moneyball » d'un joueur à partir de ses matchs libres enregistrés."""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM joueurs WHERE id = ? AND club_id = ?", (id_joueur, u["club_id"]))
-    joueur = one(cursor)
-    if not joueur or not regard(cursor, u).voit_fiche(joueur):
-        conn.close()
-        raise HTTPException(status_code=404, detail="Joueur inconnu")
-    cursor.execute(
-        "SELECT * FROM matchs WHERE gagnant_id = ? OR perdant_id = ? ORDER BY date DESC, id DESC",
-        (id_joueur, id_joueur),
-    )
-    matchs = rows(cursor)
-    conn.close()
-
-    points_actuels = joueur["points"] or 0
-    victoires, best_perf, worst_contre = 0, 0.0, 0.0
-    courbe = [{"match": "Actuel", "points": points_actuels}]
-    pts_temp = points_actuels
-    # On remonte le temps : avant une victoire le joueur avait moins de points, avant une défaite il en avait plus
-    for m in matchs:
-        if m["gagnant_id"] == id_joueur:
-            victoires += 1
-            gain = m["points_echanges"] or 0
-            best_perf = max(best_perf, gain)
-            pts_temp -= gain
-            resultat = "Victoire"
-        else:
-            perte = m["points_perdus"] if m.get("points_perdus") is not None else (m["points_echanges"] or 0)
-            worst_contre = max(worst_contre, perte)
-            pts_temp += perte
-            resultat = "Défaite"
-        courbe.append({"match": resultat, "points": round(pts_temp, 2)})
-
-    total = len(matchs)
-    return {
-        "stats": {
-            "total_matchs": total,
-            "victoires": victoires,
-            "defaites": total - victoires,
-            "ratio": round(victoires / total * 100) if total else 0,
-            "best_perf": round(best_perf, 1),
-            "worst_contre": round(worst_contre, 1),
-        },
-        "courbe": courbe[::-1],  # ordre chronologique
-    }
+@router.get("/joueur/{id_joueur}/historique", status_code=410)
+def get_historique_joueur(id_joueur: int):
+    """Statistiques des matchs libres, retirées avec eux au lot 7."""
+    raise HTTPException(status_code=410, detail=RETIRE)

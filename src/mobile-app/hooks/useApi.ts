@@ -1,3 +1,4 @@
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { API_URL } from '@/constants/config';
 
@@ -111,4 +112,16 @@ export function useApi<T>(path: string | null, init: T) {
   );
 
   return { data, setData, isLoad, isReady, err, run };
+}
+
+// Reloaded silently each time the screen comes back into focus.
+export function useFocused<T>(path: string | null, init: T) {
+  const res = useApi<T>(path, init);
+  const { run } = res;
+  useFocusEffect(
+    useCallback(() => {
+      run(true);
+    }, [run]),
+  );
+  return res;
 }

@@ -97,8 +97,22 @@ export default function SettingsScreen() {
             icon="chatbubbles-outline"
             t="primary"
             label="Discussion"
-            sub="Messagerie du club"
+            sub="Canaux du club, des équipes, des parents"
             onPress={() => router.push('/chat')}
+          />
+          <Row
+            icon="call-outline"
+            t="success"
+            label="Annuaire"
+            sub="Numéros partagés par les membres"
+            onPress={() => router.push('/annuaire')}
+          />
+          <Row
+            icon="folder-open-outline"
+            t="primary"
+            label="Documents du club"
+            sub="Règlement, horaires, tarifs, formulaires"
+            onPress={() => router.push('/documents')}
           />
         </Group>
 
@@ -127,6 +141,15 @@ export default function SettingsScreen() {
                 label="Championnat"
                 sub="Équipes, calendrier, règles, officiels"
                 onPress={() => router.push('/championnat')}
+              />
+            )}
+            {can('bureau') && (
+              <Row
+                icon="document-text-outline"
+                t="success"
+                label="Suivi administratif"
+                sub="Dossiers d’inscription, droit à l’image"
+                onPress={() => router.push('/dossiers')}
               />
             )}
             {can('bureau') && (

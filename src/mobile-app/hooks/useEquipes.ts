@@ -1,7 +1,6 @@
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Tone } from '@/constants/theme';
-import { api, useApi } from '@/hooks/useApi';
+import { api, useApi, useFocused } from '@/hooks/useApi';
 import { act } from '@/hooks/useSubmit';
 import type {
   Alerte,
@@ -62,17 +61,6 @@ export const routeUrl = (adresse: string) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}`;
 
 export const phaseLabel = (p: number) => `Phase ${p}`;
-
-function useFocused<T>(path: string | null, init: T) {
-  const res = useApi<T>(path, init);
-  const { run } = res;
-  useFocusEffect(
-    useCallback(() => {
-      run(true);
-    }, [run]),
-  );
-  return res;
-}
 
 const qs = (saison?: string | null, phase?: number | null) =>
   saison && phase ? `?saison=${saison}&phase=${phase}` : '';

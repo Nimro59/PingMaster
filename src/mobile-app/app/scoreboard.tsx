@@ -16,7 +16,7 @@ import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { useLive, type Board, type SetPts } from '@/hooks/useLive';
 import { useSession } from '@/hooks/useSession';
 import { saveLive } from '@/hooks/useTournoi';
-import type { IconName, Live, LiveWtt } from '@/types';
+import type { IconName, Live } from '@/types';
 import { ask } from '@/utils/ask';
 
 type LiveState = ReturnType<typeof useLive>;
@@ -31,7 +31,7 @@ type PanelProps = {
 };
 
 export default function LiveScreen() {
-  const { j1, j2, tm } = useLocalSearchParams<{ j1?: string; j2?: string; tm?: string }>();
+  const { j1, j2, tm, re } = useLocalSearchParams<{ j1?: string; j2?: string; tm?: string; re?: string }>();
   const { can } = useSession();
 
   const onEnd = async ({ st1, st2 }: Board, sets: SetPts[]) => {
@@ -41,13 +41,13 @@ export default function LiveScreen() {
     }
   };
 
-  const live = useLive({ j1, j2, tm, onEnd });
-  return live.isArb ? <Arbitre live={live} /> : <Spectator live={live} isTournoi={!!tm} />;
+  const live = useLive({ j1, j2, tm, re: Number(re) || undefined, onEnd });
+  return live.isArb ? <Arbitre live={live} /> : <Spectator live={live} isTournoi={!!tm} re={Number(re) || null} />;
 }
 
-function Spectator({ live, isTournoi }: { live: LiveState; isTournoi: boolean }) {
+function Spectator({ live, isTournoi, re }: { live: LiveState; isTournoi: boolean; re: number | null }) {
   const { isRefresh, refresh, j1, j2, setJ1, setJ2, canStart, start } = live;
-  const [isOpen, setOpen] = useState(isTournoi);
+  const [isOpen, setOpen] = useState(isTournoi || !!re);
 
   const onGo = () => {
     if (start()) setOpen(false);
@@ -61,7 +61,7 @@ function Spectator({ live, isTournoi }: { live: LiveState; isTournoi: boolean })
           contentContainerStyle={s.list}
           refreshControl={pull(isRefresh, refresh)}
         >
-          <Feed live={live} />
+          <Feed live={live} re={re} />
         </ScrollView>
         <Fab icon="videocam" label="Diffuser" onPress={() => setOpen(true)} />
       </View>
@@ -69,7 +69,13 @@ function Spectator({ live, isTournoi }: { live: LiveState; isTournoi: boolean })
         visible={isOpen}
         onClose={() => setOpen(false)}
         title="Lancer un live"
-        sub={isTournoi ? 'Match du tournoi : à la fin, le score peut y être enregistré.' : 'Le score sera diffusé en direct au club.'}
+        sub={
+          isTournoi
+            ? 'Match du tournoi : à la fin, le score peut y être enregistré.'
+            : re
+              ? 'Match de la rencontre : le score apparaît aussi sur sa page.'
+              : 'Le score sera diffusé en direct au club.'
+        }
       >
         <View style={s.form}>
           <Input icon="person-outline" placeholder="Joueur 1 (ex: Moi)" value={j1} onChangeText={setJ1} />
@@ -81,24 +87,26 @@ function Spectator({ live, isTournoi }: { live: LiveState; isTournoi: boolean })
   );
 }
 
-function Feed({ live }: { live: LiveState }) {
-  const { lives, wtt, isReady, err } = live;
+function Feed({ live, re }: { live: LiveState; re: number | null }) {
+  const { lives, isReady, err } = live;
   if (!isReady) return <Loader />;
-  if (err && !lives.length && !wtt.length) {
+  if (err && !lives.length) {
     return <Empty icon="cloud-offline-outline" title="Serveur injoignable" sub={err} />;
   }
+  const ici = re ? lives.filter(m => m.rencontre_id === re) : [];
+  const autres = lives.filter(m => !ici.includes(m));
   return (
     <>
-      {wtt.length > 0 && (
-        <Section icon="globe-outline" title="International (WTT)">
-          {wtt.map(m => (
-            <WttCard key={m.id} m={m} />
+      {ici.length > 0 && (
+        <Section icon="people-circle-outline" title="Cette rencontre" count={ici.length}>
+          {ici.map(m => (
+            <LiveCard key={m.match_id} m={m} />
           ))}
         </Section>
       )}
-      <Section icon="radio-outline" title="Lives du club" count={lives.length}>
-        {lives.length ? (
-          lives.map(m => <LiveCard key={m.match_id} m={m} />)
+      <Section icon="radio-outline" title="Lives du club" count={autres.length}>
+        {autres.length ? (
+          autres.map(m => <LiveCard key={m.match_id} m={m} />)
         ) : (
           <Empty
             icon="radio-outline"
@@ -121,23 +129,6 @@ function Section({ icon, title, count, children }: { icon: IconName; title: stri
       </View>
       {children}
     </View>
-  );
-}
-
-function WttCard({ m }: { m: LiveWtt }) {
-  return (
-    <Card>
-      <View style={[gs.row, s.wtt]}>
-        <Text style={[txt.body, gs.fill]} numberOfLines={1}>
-          {m.joueur1}
-        </Text>
-        <Text style={[txt.h2, txt.num, s.wttScore]}>{m.score}</Text>
-        <Text style={[txt.body, gs.fill, s.end]} numberOfLines={1}>
-          {m.joueur2}
-        </Text>
-      </View>
-      <Text style={[txt.caption, s.status]}>{m.statut}</Text>
-    </Card>
   );
 }
 
@@ -249,10 +240,6 @@ const s = StyleSheet.create({
   go: { marginTop: sp.xs },
   section: { gap: sp.md },
   head: { gap: sp.sm },
-  wtt: { gap: sp.md },
-  wttScore: { color: C.accent },
-  end: { textAlign: 'right' },
-  status: { textAlign: 'center', marginTop: sp.sm, color: C.textMuted },
   match: { gap: sp.sm, marginTop: sp.md },
   big: { color: C.textMain, fontSize: 32, fontWeight: '800' },
   dash: { color: C.textMuted },

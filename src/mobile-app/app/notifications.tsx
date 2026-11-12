@@ -14,6 +14,7 @@ const ICON: Record<string, [IconName, Tone]> = {
   entrainements: ['fitness-outline', 'success'],
   championnat: ['people-circle-outline', 'primary'],
   tournois: ['trophy-outline', 'accent'],
+  agenda: ['hand-right-outline', 'success'],
   evenements: ['calendar-outline', 'primary'],
   mentions: ['at-outline', 'accent'],
   messages: ['chatbubbles-outline', 'muted'],
@@ -57,8 +58,8 @@ export default function NotificationsScreen() {
         </Group>
         {!!prefs.err && <Notice text={prefs.err} />}
         <Text style={s.hint}>
-          Tes choix suivent ton compte, sur tous tes téléphones. Le texte des messages de la discussion n’apparaît jamais
-          dans une notification.
+          Tes choix suivent ton compte, sur tous tes téléphones. Chaque canal de la discussion se suit ou se coupe avec sa
+          cloche (Général est coupé au départ). Le texte des messages n’apparaît jamais dans une notification.
         </Text>
 
         <Btn

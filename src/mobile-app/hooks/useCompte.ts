@@ -27,6 +27,7 @@ function useMoiFocus() {
 export function useCompte() {
   const { setMoi, refresh, logoutWith } = useSession();
   const ident = useSubmit();
+  const contact = useSubmit();
   const del = useSubmit();
   const [busy, setBusy] = useState<number | null>(null);
   const { isRefresh, refresh: reload } = useRefresh(refresh);
@@ -38,6 +39,14 @@ export function useCompte() {
       const n = nom.trim();
       if (!p || !n) return 'Le prénom et le nom sont obligatoires.';
       setMoi(await api.patch<Moi>('/moi', { prenom: p, nom: n }));
+    });
+
+  // An empty number is erased and takes the account out of the directory.
+  const saveContact = (telephone: string, annuaire: boolean) =>
+    contact.run(async () => {
+      const tel = telephone.trim();
+      if (annuaire && !tel) return 'Ajoute ton numéro pour figurer dans l’annuaire.';
+      setMoi(await api.patch<Moi>('/moi', { telephone: tel, annuaire: !!tel && annuaire }));
     });
 
   const unlink = async (l: Lien) => {
@@ -65,7 +74,7 @@ export function useCompte() {
     if (isOk) await logoutWith('Ton compte a été supprimé.');
   };
 
-  return { ident, saveName, busy, unlink, del, remove, isRefresh, reload };
+  return { ident, saveName, contact, saveContact, busy, unlink, del, remove, isRefresh, reload };
 }
 
 export function useQui(q: string) {

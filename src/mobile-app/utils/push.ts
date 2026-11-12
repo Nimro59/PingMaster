@@ -26,13 +26,14 @@ const CHANNELS: [string, string, Notifications.AndroidImportance][] = [
   ['entrainements', 'Entraînements', HIGH],
   ['championnat', 'Championnat', HIGH],
   ['tournois', 'Tournois internes', HIGH],
+  ['agenda', 'Mes inscriptions à l’agenda', HIGH],
   ['evenements', 'Événements', HIGH],
   ['mentions', 'Mentions', HIGH],
-  ['messages', 'Discussion', DEFAULT],
+  ['messages', 'Messages des canaux suivis', DEFAULT],
   ['general', 'Général', HIGH],
 ];
 
-const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|seances|dispos|equipes)$|^\/(seance|rencontre|tournoi)\/\d+$/;
+const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|seances|dispos|equipes|compte)$|^\/(seance|rencontre|tournoi|canal)\/\d+$/;
 
 export const isSafeLink = (lien: unknown): lien is string => typeof lien === 'string' && LINK.test(lien);
 
@@ -45,7 +46,9 @@ if (isPushOk) {
   try {
     Notifications.setNotificationHandler({
       handleNotification: async n => {
-        const show = !(n.request.content.data?.lien === '/chat' && screen === '/chat');
+        // A message of the conversation already on screen stays silent.
+        const lien = n.request.content.data?.lien;
+        const show = !(lien === screen && (lien === '/chat' || (typeof lien === 'string' && lien.startsWith('/canal/'))));
         return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
       },
     });

@@ -712,6 +712,112 @@ def _tournois(cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_pt_tournoi ON participants_tournoi(tournoi_id)")
 
 
+def _vie_du_club(cursor):
+    """Lot 7 : canaux de discussion (lectures, suivi, messages épinglés), annonces épinglées et lues, réponses aux
+    événements, droit à l'image, annuaire, documents, dossiers d'inscription, directs en base, anonymisation des
+    joueurs inactifs. Les comptes existants ont tout lu ; « Tous les messages » activé devient « Général suivi »."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS canaux (
+        id {pk},
+        club_id INTEGER NOT NULL DEFAULT 1,
+        code TEXT NOT NULL,
+        nom TEXT NOT NULL,
+        UNIQUE (club_id, code)
+    )""")
+    # suivi NULL : défaut du canal ; dernier_lu NULL : non lus = messages postérieurs à la création du compte
+    cursor.execute("""CREATE TABLE IF NOT EXISTS canal_etats (
+        utilisateur_id INTEGER NOT NULL REFERENCES utilisateurs(id),
+        canal_id INTEGER NOT NULL REFERENCES canaux(id),
+        suivi INTEGER,
+        dernier_lu INTEGER,
+        PRIMARY KEY (utilisateur_id, canal_id)
+    )""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS reponses_evenement (
+        evenement_id INTEGER NOT NULL REFERENCES evenements(id),
+        utilisateur_id INTEGER NOT NULL REFERENCES utilisateurs(id),
+        statut TEXT NOT NULL,
+        accompagnants INTEGER NOT NULL DEFAULT 0,
+        maj_le TEXT NOT NULL,
+        PRIMARY KEY (evenement_id, utilisateur_id)
+    )""")
+    # par : compte qui a répondu (pas de clé étrangère : compte supprimable) ; source « papier » : saisi par le bureau
+    cursor.execute("""CREATE TABLE IF NOT EXISTS droit_image (
+        joueur_id INTEGER PRIMARY KEY REFERENCES joueurs(id),
+        autorise INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        par INTEGER,
+        maj_le TEXT NOT NULL
+    )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS documents (
+        id {pk},
+        club_id INTEGER NOT NULL DEFAULT 1,
+        titre TEXT NOT NULL,
+        url TEXT NOT NULL,
+        categorie TEXT NOT NULL DEFAULT 'club',
+        cree_le TEXT NOT NULL
+    )""")
+    # Statuts seulement, jamais de document ni de détail médical
+    cursor.execute("""CREATE TABLE IF NOT EXISTS dossiers (
+        club_id INTEGER NOT NULL DEFAULT 1,
+        joueur_id INTEGER NOT NULL REFERENCES joueurs(id),
+        saison TEXT NOT NULL,
+        licence INTEGER NOT NULL DEFAULT 0,
+        cotisation INTEGER NOT NULL DEFAULT 0,
+        sante INTEGER NOT NULL DEFAULT 0,
+        autorisation INTEGER NOT NULL DEFAULT 0,
+        maj_par INTEGER,
+        maj_le TEXT NOT NULL,
+        PRIMARY KEY (joueur_id, saison)
+    )""")
+    # ordre : rang de démarrage (les plus anciens directs sont retirés au-delà de la limite)
+    cursor.execute("""CREATE TABLE IF NOT EXISTS lives (
+        club_id INTEGER NOT NULL,
+        cle TEXT NOT NULL,
+        compte_id INTEGER NOT NULL,
+        donnees TEXT NOT NULL,
+        rencontre_id INTEGER,
+        ordre INTEGER NOT NULL,
+        maj_le TEXT NOT NULL,
+        PRIMARY KEY (club_id, cle)
+    )""")
+    for table, definition in [
+        ("messages", "canal_id INTEGER REFERENCES canaux(id)"),
+        ("messages", "epingle_le TEXT"),
+        ("messages", "epingle_par INTEGER"),
+        ("posts", "epingle_le TEXT"),
+        ("utilisateurs", "annonces_lues INTEGER"),
+        ("utilisateurs", "telephone TEXT"),
+        ("utilisateurs", "annuaire INTEGER DEFAULT 0"),
+        ("evenements", "reponse INTEGER DEFAULT 0"),
+        ("joueurs", "inactif_depuis TEXT"),
+        ("joueurs", "anonymise_le TEXT"),
+    ]:
+        ajouter_colonne(cursor, table, definition)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_canal ON messages(canal_id, id)")
+    from canaux import FIXES
+    cursor.execute("SELECT id FROM club")
+    for club_id in [r[0] for r in cursor.fetchall()]:
+        for code, nom in FIXES:
+            cursor.execute("INSERT INTO canaux (club_id, code, nom) VALUES (?, ?, ?) ON CONFLICT (club_id, code) DO NOTHING",
+                           (club_id, code, nom))
+        cursor.execute("SELECT id FROM canaux WHERE club_id = ? AND code = 'general'", (club_id,))
+        general = cursor.fetchone()[0]
+        cursor.execute("UPDATE messages SET canal_id = ? WHERE club_id = ? AND canal_id IS NULL", (general, club_id))
+        cursor.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE canal_id = ?", (general,))
+        lu = cursor.fetchone()[0]
+        cursor.execute("""INSERT INTO canal_etats (utilisateur_id, canal_id, suivi, dernier_lu)
+            SELECT u.id, ?, (SELECT MAX(p.active) FROM preferences_notif p WHERE p.utilisateur_id = u.id
+                             AND p.categorie = 'messages' AND p.active = 1), ?
+            FROM utilisateurs u WHERE u.club_id = ? ON CONFLICT (utilisateur_id, canal_id) DO NOTHING""",
+                       (general, lu, club_id))
+        cursor.execute("UPDATE utilisateurs SET annonces_lues = (SELECT COALESCE(MAX(id), 0) FROM posts WHERE club_id = ?) "
+                       "WHERE club_id = ? AND annonces_lues IS NULL", (club_id, club_id))
+    cursor.execute("SELECT id, maj_le FROM joueurs WHERE actif = 0 AND inactif_depuis IS NULL")
+    jour = date.today().isoformat()
+    cursor.executemany("UPDATE joueurs SET inactif_depuis = ? WHERE id = ?",
+                       [(_jour_ancien(maj) or jour, jid) for jid, maj in cursor.fetchall()])
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -733,6 +839,7 @@ MIGRATIONS = [
     (5, "entrainements", _entrainements),
     (6, "championnat", _championnat),
     (7, "tournois", _tournois),
+    (8, "vie_du_club", _vie_du_club),
 ]
 
 

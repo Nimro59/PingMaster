@@ -305,6 +305,11 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
     convoque = publiee and any(c["joueur_id"] in proches and c["statut"] != "decline" for c in compo)
     voit_covoit = gere or convoque or any(c["conducteur_id"] == u["id"] for c in covs)
     noms = noms_comptes(cursor, [e["capitaine_id"]] + [c["conducteur_id"] for c in covs])
+    tels = {}
+    if covs and voit_covoit:
+        cursor.execute(f"SELECT id, telephone FROM utilisateurs WHERE annuaire = 1 AND telephone IS NOT NULL "
+                       f"AND id IN ({', '.join('?' * len(covs))})", tuple(c["conducteur_id"] for c in covs))
+        tels = {r[0]: r[1] for r in cursor.fetchall()}
     passagers = defaultdict(list)
     if covs and voit_covoit:
         cursor.execute(f"SELECT p.covoiturage_id, p.joueur_id, j.prenom, j.nom FROM passagers p JOIN joueurs j "
@@ -328,6 +333,7 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
                 for c in compo if c["joueur_id"] in proches] if publiee else [],
         "covoiturage": voit_covoit,
         "covoiturages": [{"id": c["id"], "conducteur": noms.get(c["conducteur_id"], ""), "moi": c["conducteur_id"] == u["id"],
+                          "telephone": tels.get(c["conducteur_id"]),
                           "places": c["places"], "libres": c["places"] - len(passagers[c["id"]]),
                           "depart_lieu": c["depart_lieu"], "depart_heure": c["depart_heure"],
                           "commentaire": c["commentaire"], "passagers": passagers[c["id"]]}
@@ -352,7 +358,6 @@ def vue_championnat(saison: Optional[str] = Query(None, pattern=SAISON), phase: 
     donner pour mes joueurs des équipes, journées du calendrier."""
     s, p = _phase(saison, phase)
     jour = ent.aujourdhui()
-    auj = jour.isoformat()
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -372,21 +377,59 @@ def vue_championnat(saison: Optional[str] = Query(None, pattern=SAISON), phase: 
                         "capitaine_moi": e["capitaine_id"] == u["id"],
                         "prochaine": _resume(prochaine) if prochaine else None,
                         "derniere": _resume(jouees[-1]) if jouees else None})
-    convocations = []
+    cs, cp = champ.phase_courante(jour)
+    return {"saison": s, "phase": p, "courante": {"saison": cs, "phase": cp}, "equipes": equipes,
+            "convocations": _convocations(ctx, proches, joueurs), "dispos_a_donner": _a_donner(ctx, proches, joueurs, dispos),
+            "capitaine": any(e["capitaine_id"] == u["id"] for e in ctx.equipes.values()),
+            "journees": [{"journee": k, "date": d} for k, d in ctx.journees().items()]}
+
+
+def _convocations(ctx: champ.Contexte, proches: set, joueurs: Dict[int, dict]) -> List[dict]:
+    """Rencontres à venir, composition publiée, où sont convoqués des joueurs du compte (lui, ses enfants)."""
+    res = []
     for r in sorted(ctx.rencontres.values(), key=lambda x: (x["date"], x["heure"] or "", x["id"])):
         mes = [c for c in ctx.compos[r["id"]] if c["joueur_id"] in proches]
         if r["compo_publiee_le"] and _a_venir(r) and mes:
-            convocations.append({**_resume(r), "equipe": ctx.equipes[r["equipe_id"]]["nom"],
-                                 "mes": [{"joueur_id": c["joueur_id"], "prenom": joueurs[c["joueur_id"]]["prenom"],
-                                          "statut": c["statut"]} for c in mes]})
-    journees = ctx.journees()
+            res.append({**_resume(r), "equipe": ctx.equipes[r["equipe_id"]]["nom"],
+                        "mes": [{"joueur_id": c["joueur_id"], "prenom": joueurs[c["joueur_id"]]["prenom"],
+                                 "statut": c["statut"]} for c in mes]})
+    return res
+
+
+def _a_donner(ctx: champ.Contexte, proches: set, joueurs: Dict[int, dict], dispos: Dict[Tuple[int, int], dict]) -> int:
+    """Dispos manquantes des joueurs du compte, membres d'une équipe, pour les journées à venir."""
+    auj = ent.aujourdhui().isoformat()
     concernes = {j for m in ctx.membres.values() for j in m if j in proches and joueurs.get(j, {}).get("actif")}
-    a_donner = sum(1 for j in concernes for k, d in journees.items() if d >= auj and (j, k) not in dispos)
-    cs, cp = champ.phase_courante(jour)
-    return {"saison": s, "phase": p, "courante": {"saison": cs, "phase": cp}, "equipes": equipes,
-            "convocations": convocations, "dispos_a_donner": a_donner,
-            "capitaine": any(e["capitaine_id"] == u["id"] for e in ctx.equipes.values()),
-            "journees": [{"journee": k, "date": d} for k, d in journees.items()]}
+    return sum(1 for j in concernes for k, d in ctx.journees().items() if d >= auj and (j, k) not in dispos)
+
+
+def accueil(cursor, u: dict) -> dict:
+    """Championnat de la phase en cours pour l'accueil : dispos à donner, convocations à confirmer, prochaine
+    convocation, prochaine rencontre des équipes du compte (ses joueurs et leur dispo pour la journée)."""
+    s, p = champ.phase_courante()
+    ctx = champ.Contexte(cursor, u["club_id"], s, p)
+    proches = joueurs_rattaches(cursor, u["id"])
+    capitaine = {e["id"] for e in ctx.equipes.values() if e["capitaine_id"] == u["id"]}
+    vide = {"dispos": 0, "convocations": 0, "convocation": None, "rencontre": None}
+    if not ctx.equipes or not (proches or capitaine):
+        return vide
+    joueurs = _joueurs(cursor, u["club_id"])
+    dispos = _dispos(cursor, u["club_id"], s, p)
+    convocations = _convocations(ctx, proches, joueurs)
+    miennes = capitaine | {e_id for e_id, m in ctx.membres.items() if proches & set(m)}
+    prochaines = sorted((r for r in ctx.rencontres.values() if r["equipe_id"] in miennes and _a_venir(r)
+                         and r["issue"] != "exempt"), key=lambda x: (x["date"], x["heure"] or "", x["id"]))
+    rencontre = None
+    if prochaines:
+        r = prochaines[0]
+        mes = sorted((j for j in ctx.membres[r["equipe_id"]] if j in proches and joueurs.get(j, {}).get("actif")),
+                     key=lambda j: joueurs[j]["prenom"].lower())
+        rencontre = {**_resume(r), "equipe": ctx.equipes[r["equipe_id"]]["nom"], "saison": s, "phase": p,
+                     "mes": [{"joueur_id": j, "prenom": joueurs[j]["prenom"],
+                              "dispo": (dispos.get((j, r["journee"])) or {}).get("statut")} for j in mes]}
+    return {"dispos": _a_donner(ctx, proches, joueurs, dispos),
+            "convocations": sum(1 for c in convocations for m in c["mes"] if m["statut"] == "convoque"),
+            "convocation": convocations[0] if convocations else None, "rencontre": rencontre}
 
 
 @router.get("/equipes/{equipe_id}")

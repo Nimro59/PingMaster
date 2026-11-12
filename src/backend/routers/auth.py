@@ -15,6 +15,7 @@ router = APIRouter()
 Nom = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 Mdp = Annotated[str, Field(min_length=8, max_length=128)]
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+TELEPHONE = re.compile(r"\+?[0-9][0-9 .\-]{7,20}")
 
 
 class InscriptionModel(BaseModel):
@@ -32,8 +33,11 @@ class ConnexionModel(BaseModel):
 
 
 class ProfilModel(BaseModel):
+    """telephone vide : effacé (et retiré de l'annuaire)."""
     prenom: Optional[Nom] = None
     nom: Optional[Nom] = None
+    telephone: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=25)]] = None
+    annuaire: Optional[bool] = None
 
 
 class MdpModel(BaseModel):
@@ -136,13 +140,26 @@ def lire_moi(u: dict = Depends(utilisateur_courant)):
 
 @router.patch("/moi")
 def modifier_moi(data: ProfilModel, u: dict = Depends(utilisateur_courant)):
+    """Téléphone et annuaire (lot 7) : le numéro n'est visible des autres membres que si annuaire est vrai."""
+    champs = {k: getattr(data, k) for k in ("prenom", "nom") if getattr(data, k) is not None}
+    if data.telephone is not None:
+        tel = " ".join(data.telephone.split())
+        if tel and not TELEPHONE.fullmatch(tel):
+            raise HTTPException(status_code=400, detail="Numéro de téléphone invalide.")
+        champs["telephone"] = tel or None
+    telephone = champs["telephone"] if "telephone" in champs else u.get("telephone")
+    if data.annuaire is not None:
+        if data.annuaire and not telephone:
+            raise HTTPException(status_code=400, detail="Ajoute d'abord ton numéro de téléphone.")
+        champs["annuaire"] = int(data.annuaire)
+    if not telephone:
+        champs["annuaire"] = 0
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        for champ in ("prenom", "nom"):
-            valeur = getattr(data, champ)
-            if valeur is not None:
-                cursor.execute(f"UPDATE utilisateurs SET {champ} = ? WHERE id = ?", (valeur, u["id"]))
+        if champs:
+            cursor.execute(f"UPDATE utilisateurs SET {', '.join(f'{k} = ?' for k in champs)} WHERE id = ?",
+                           (*champs.values(), u["id"]))
         conn.commit()
         return profil(cursor, compte(cursor, u["id"]))
     finally:
@@ -243,8 +260,8 @@ def retirer_rattachement(lien_id: int, u: dict = Depends(utilisateur_courant)):
 
 @router.delete("/moi")
 def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_courant)):
-    """Suppression du compte (RGPD) : rattachements, appareils et préférences de notification effacés,
-    messages, annonces et événements anonymisés. Les fiches licenciés restent (données du club)."""
+    """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réponses aux événements et
+    directs effacés ; messages, annonces et événements anonymisés. Les fiches licenciés restent (données du club)."""
     if not verifier(data.mdp, u["mdp_hash"]):
         raise HTTPException(status_code=400, detail="Mot de passe incorrect.")
     conn = get_db_connection()
@@ -260,12 +277,16 @@ def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_coura
                        "(SELECT id FROM appareils WHERE utilisateur_id = ?)", (u["id"],))
         cursor.execute("DELETE FROM appareils WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM preferences_notif WHERE utilisateur_id = ?", (u["id"],))
+        for table in ("canal_etats", "reponses_evenement"):
+            cursor.execute(f"DELETE FROM {table} WHERE utilisateur_id = ?", (u["id"],))
+        cursor.execute("DELETE FROM lives WHERE compte_id = ?", (u["id"],))
         cursor.execute("UPDATE evenements SET auteur_id = NULL WHERE auteur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM passagers WHERE covoiturage_id IN "
                        "(SELECT id FROM covoiturages WHERE conducteur_id = ?)", (u["id"],))
         cursor.execute("DELETE FROM covoiturages WHERE conducteur_id = ?", (u["id"],))
         for table, colonne in (("creneaux", "entraineur_id"), ("presences", "pointe_par"), ("fermetures", "cree_par"),
-                               ("equipes", "capitaine_id"), ("disponibilites", "maj_par"), ("passagers", "inscrit_par")):
+                               ("equipes", "capitaine_id"), ("disponibilites", "maj_par"), ("passagers", "inscrit_par"),
+                               ("messages", "epingle_par"), ("droit_image", "par"), ("dossiers", "maj_par")):
             cursor.execute(f"UPDATE {table} SET {colonne} = NULL WHERE {colonne} = ?", (u["id"],))
         cursor.execute("DELETE FROM utilisateur_joueurs WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("UPDATE utilisateur_joueurs SET valide_par = NULL WHERE valide_par = ?", (u["id"],))

@@ -283,6 +283,8 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 | P3 | Sondages rapides | Date d'un repas, choix d'un créneau |
 | P3 | Nouveautés de l'app | Écran « Quoi de neuf » après chaque mise à jour |
 
+Réalisé le 12/11/2026 (P1 + P2 sans photos) ; décisions de Gabriel et mise en service : `docs/plan/10-plan-lot7.md`.
+
 ---
 
 ### Lot 8 — Accès iPhone et diffusion au club
@@ -312,7 +314,7 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 | Sélecteur de club, liste `DEMO`, ajout de club | Le club unique, défini côté serveur |
 | `ADMIN_CODE = 'PING'`, clés `AsyncStorage` de rôle et d'identité | Compte, rôle et rattachements en base (lot 1) |
 | Matchs WTT simulés | Rien tant qu'aucune source officielle libre n'existe |
-| `match.tsx` (match libre qui change les points) | Écran retiré au lot 2 ; route `POST /match` gardée jusqu'au calculateur de points (lot 7) |
+| `match.tsx` (match libre qui change les points) | Écran retiré au lot 2 ; route `POST /match` retirée au lot 7 (410) |
 | Valeurs par défaut « Mon Club » | Nom du club issu de la table `club` |
 | `importer_joueurs.py` | Import de fichier dans l'app (lot 2) |
 
@@ -325,6 +327,6 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 - [x] Quel export de licenciés est disponible (SPID, tableur du secrétaire) ? → Tableur du club rempli à la main (09/11/2026) ; un export SPID sera demandé plus tard au club ou à la ligue.
 - [x] Règles de brûlage, mutés et étrangers applicables aux divisions des équipes du club en 2026-2027 → validées par Gabriel (JA1) le 12/11/2026 : `docs/plan/08-plan-lot5.md`, §1.
 - [ ] Groupes et créneaux d'entraînement réels du club.
-- [ ] Photos dans l'app dès le lot 7 ou plus tard ?
+- [x] Photos dans l'app dès le lot 7 ou plus tard ? → Plus tard, dans un lot à part (12/11/2026) ; le droit à l'image est recueilli dès le lot 7.
 - [ ] Hébergeur de la version web.
 - [ ] Données FFTT (si l'API est accordée) : les CGU excluent les « espaces réservés » ; décider si ces écrans restent visibles sans compte, ou faire valider le fonctionnement par la FFTT.

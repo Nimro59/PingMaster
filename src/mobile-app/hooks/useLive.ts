@@ -3,23 +3,23 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { POLL } from '@/constants/config';
 import { api, errMsg } from '@/hooks/useApi';
-import type { Live, LiveWtt } from '@/types';
+import type { Live } from '@/types';
 import { ask, tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
 
-type Lives = { club: Live[]; wtt: LiveWtt[] };
+type Lives = { club: Live[] };
 type Side = 1 | 2;
 export type Board = { s1: number; s2: number; st1: number; st2: number; srv: number };
 export type SetPts = [number, number];
-type Init = { j1?: string; j2?: string; tm?: string; onEnd?: (b: Board, sets: SetPts[]) => Promise<void> | void };
+type Init = { j1?: string; j2?: string; tm?: string; re?: number; onEnd?: (b: Board, sets: SetPts[]) => Promise<void> | void };
 
 const ZERO: Board = { s1: 0, s2: 0, st1: 0, st2: 0, srv: 1 };
 
 // tm: tournament match broadcast from its table (live id « tournoi-<id> », score saved at the end).
+// re: championship match (rencontre) the broadcast belongs to.
 export function useLive(init: Init = {}) {
   const nav = useNavigation();
   const [lives, setLives] = useState<Live[]>([]);
-  const [wtt, setWtt] = useState<LiveWtt[]>([]);
   const [isReady, setReady] = useState(false);
   const [isRefresh, setRefresh] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -34,7 +34,6 @@ export function useLive(init: Init = {}) {
     try {
       const data = await api.get<Lives>('/lives');
       setLives(data.club);
-      setWtt(data.wtt);
       setErr(null);
     } catch (e) {
       setErr(errMsg(e));
@@ -69,6 +68,7 @@ export function useLive(init: Init = {}) {
         set1: st1,
         set2: st2,
         service: srv,
+        ...(init.re ? { rencontre_id: init.re } : {}),
       })
       .catch(() => {});
   };
@@ -135,7 +135,6 @@ export function useLive(init: Init = {}) {
 
   return {
     lives,
-    wtt,
     isReady,
     err,
     isRefresh,

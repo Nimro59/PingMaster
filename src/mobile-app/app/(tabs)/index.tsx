@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { EventRow } from '@/components/club/EventRow';
+import { EventSheet } from '@/components/club/EventSheet';
 import { IdentitySheet } from '@/components/club/IdentitySheet';
 import { NextEvent } from '@/components/club/NextEvent';
 import { NotifCard } from '@/components/club/NotifCard';
@@ -10,22 +11,29 @@ import { SeanceCard } from '@/components/club/SeanceCard';
 import { ServerStatus } from '@/components/club/ServerStatus';
 import { HomeChamp } from '@/components/equipes/HomeChamp';
 import { Btn, IconBtn } from '@/components/ui/Btn';
+import { Chip, Chips } from '@/components/ui/Chip';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
+import { Group, Row } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented } from '@/components/ui/Segmented';
-import { sp } from '@/constants/theme';
+import { Sheet } from '@/components/ui/Sheet';
+import { C, rad, sp, tone, type Tone } from '@/constants/theme';
+import { useAccueil } from '@/hooks/useAccueil';
 import { useCheckIn } from '@/hooks/useCheckIn';
-import { useFeed, usePublish, type Agenda } from '@/hooks/useFeed';
+import { POST_TYPES, postCat, useFeed, usePublish, type Agenda } from '@/hooks/useFeed';
 import { useServer } from '@/hooks/useServer';
 import { useSession } from '@/hooks/useSession';
-import type { Post } from '@/types';
+import type { Accueil, IconName, Post, Rsvp } from '@/types';
 import { ask, tell } from '@/utils/ask';
+import { plural } from '@/utils/fmt';
 
 type Tab = 'feed' | 'agenda';
-type Row = { key: string; post: Post } | { key: string; evt: Agenda };
+type Cat = 'tous' | (typeof POST_TYPES)[number]['key'];
+type Item = { key: string; post: Post } | { key: string; evt: Agenda };
+type Todo = { key: string; icon: IconName; t: Tone; label: string; sub: string; onPress: () => void };
 
 const EMPTY = {
   feed: {
@@ -36,11 +44,12 @@ const EMPTY = {
   agenda: {
     icon: 'calendar-outline',
     title: 'Aucun événement prévu.',
-    sub: 'Les entraînements, matchs et réunions du club apparaîtront ici.',
+    sub: 'Les entraînements, matchs, AG, repas et stages du club apparaîtront ici.',
   },
 } as const;
 
-const COACH_SUB = 'Ajoutez un entraînement, un match ou une réunion avec le bouton +.';
+const COACH_SUB = 'Ajoutez un entraînement, un match, une AG ou un repas avec le bouton +.';
+const CATS: { key: Cat; label: string; tone: Tone }[] = [{ key: 'tous', label: 'Tout', tone: 'muted' }, ...POST_TYPES];
 
 const Gap = () => <View style={s.gap} />;
 
@@ -48,32 +57,41 @@ export default function Home() {
   const router = useRouter();
   const { club, moi, liens, can, refresh } = useSession();
   const { srv, ping } = useServer();
-  const { posts, agenda, next, isRefresh, status, reload } = useFeed();
+  const { posts, agenda, next, isRefresh, status, reload, markRead } = useFeed();
+  const { acc, reload: reloadAcc, busy, setDispo } = useAccueil();
   const chk = useCheckIn();
   const [tab, setTab] = useState<Tab>('feed');
-  const { delPost } = usePublish();
+  const [cat, setCat] = useState<Cat>('tous');
+  const [menu, setMenu] = useState<Post | null>(null);
+  const [evtId, setEvtId] = useState<number | null>(null);
+  const pub = usePublish();
   const { tab: toTab, post: toPost, evt: toEvt } = useLocalSearchParams<{ tab?: string; post?: string; evt?: string }>();
   const [hot, setHot] = useState<string | null>(null);
-  const list = useRef<FlatList<Row>>(null);
+  const list = useRef<FlatList<Item>>(null);
 
   const isCoach = can('entraineur');
   const isBureau = can('bureau');
   const isMine = (auteurId?: number | null) => isBureau || (isCoach && !!auteurId && auteurId === moi?.id);
   const isPending = !!moi?.joueurs.some(l => l.statut === 'en_attente');
   const isFeed = tab === 'feed';
+  const evt = agenda.find(e => e.id === evtId) ?? null;
+  const shown = useMemo(() => (cat === 'tous' ? posts : posts.filter(p => postCat(p.type) === cat)), [posts, cat]);
 
-  const rows = useMemo<Row[]>(
+  const rows = useMemo<Item[]>(
     () =>
-      isFeed
-        ? posts.map(post => ({ key: `p${post.id}`, post }))
-        : agenda.map(evt => ({ key: `e${evt.id}`, evt })),
-    [isFeed, posts, agenda],
+      isFeed ? shown.map(post => ({ key: `p${post.id}`, post })) : agenda.map(e => ({ key: `e${e.id}`, evt: e })),
+    [isFeed, shown, agenda],
   );
+
+  useEffect(() => {
+    if (isFeed) markRead();
+  }, [isFeed, markRead]);
 
   // Link of a tapped notification (/?tab=feed&post=N): switch tab, reload, then highlight the item.
   useEffect(() => {
     if (toTab !== 'feed' && toTab !== 'agenda') return;
     setTab(toTab);
+    setCat('tous');
     router.setParams({ tab: undefined, post: undefined, evt: undefined });
     reload(true).then(() => setHot(toPost ? `p${toPost}` : toEvt ? `e${toEvt}` : null));
   }, [toTab, toPost, toEvt, router, reload]);
@@ -92,16 +110,41 @@ export default function Home() {
   }, [hot, rows]);
 
   const onDelPost = async (p: Post) => {
+    setMenu(null);
     if (!(await ask('Supprimer l’annonce ?', 'Elle disparaît pour tout le club.', 'Supprimer', true))) return;
-    if (await delPost(p.id)) reload(true);
+    if (await pub.delPost(p.id)) reload(true);
+  };
+
+  const onPin = async (p: Post) => {
+    setMenu(null);
+    if (await pub.pinPost(p.id, !p.epingle)) reload(true);
+  };
+
+  const onAnswer = async (statut: Rsvp, accompagnants: number) => {
+    if (evtId && (await pub.answer(evtId, statut, accompagnants))) {
+      reload(true);
+      reloadAcc(true);
+    }
   };
 
   const onRefresh = () => {
     ping();
     reload();
+    reloadAcc(true);
     refresh();
     chk.reload(true);
   };
+
+  const todos = todoOf(acc, {
+    dispos: () => router.push('/dispos'),
+    convoc: () => acc?.convocation && router.push({ pathname: '/rencontre/[id]', params: { id: String(acc.convocation.id) } }),
+    agenda: () => {
+      setTab('agenda');
+      list.current?.scrollToOffset({ offset: 0 });
+    },
+    compte: () => router.push('/compte'),
+  });
+  const nonLus = acc?.non_lus.messages ?? 0;
 
   return (
     <Screen>
@@ -111,7 +154,14 @@ export default function Home() {
         right={
           <>
             <IconBtn icon="radio-outline" label="Live" onPress={() => router.push('/scoreboard')} />
-            <IconBtn icon="chatbubbles-outline" label="Discussion" onPress={() => router.push('/chat')} />
+            <View>
+              <IconBtn
+                icon="chatbubbles-outline"
+                label={nonLus ? `Discussion, ${plural(nonLus, 'message non lu', 'messages non lus')}` : 'Discussion'}
+                onPress={() => router.push('/chat')}
+              />
+              {nonLus > 0 && <View style={s.dot} pointerEvents="none" />}
+            </View>
           </>
         }
       />
@@ -124,18 +174,10 @@ export default function Home() {
             <PostCard
               post={item.post}
               isHot={hot === item.key}
-              onDelete={isMine(item.post.auteur_id) ? () => onDelPost(item.post) : undefined}
+              onMenu={isMine(item.post.auteur_id) ? () => setMenu(item.post) : undefined}
             />
           ) : (
-            <EventRow
-              evt={item.evt}
-              isHot={hot === item.key}
-              onPress={
-                isMine(item.evt.auteur_id)
-                  ? () => router.push({ pathname: '/modal', params: { kind: 'event', id: String(item.evt.id) } })
-                  : undefined
-              }
-            />
+            <EventRow evt={item.evt} isHot={hot === item.key} onPress={() => setEvtId(item.evt.id)} />
           )
         }
         onScrollToIndexFailed={() => {}}
@@ -143,6 +185,13 @@ export default function Home() {
         ListHeaderComponent={
           <View style={s.head}>
             <NotifCard />
+            {todos.length > 0 && (
+              <Group title="Aujourd’hui · à faire">
+                {todos.map(t => (
+                  <Row key={t.key} icon={t.icon} t={t.t} label={t.label} sub={t.sub} onPress={t.onPress} />
+                ))}
+              </Group>
+            )}
             <SeanceCard
               liens={liens}
               isPending={isPending}
@@ -156,8 +205,8 @@ export default function Home() {
               onOpen={id => router.push({ pathname: '/seance/[id]', params: { id: String(id) } })}
               onLink={() => router.push('/qui')}
             />
-            <HomeChamp />
-            {!!next && <NextEvent evt={next} />}
+            <HomeChamp acc={acc} busy={busy} onDispo={setDispo} reload={() => reloadAcc(true)} />
+            {!!next && <NextEvent evt={next} onPress={() => setEvtId(next.id)} />}
             <Segmented
               opts={[
                 { key: 'feed', label: 'Actualités', count: posts.length },
@@ -166,9 +215,22 @@ export default function Home() {
               value={tab}
               onChange={setTab}
             />
+            {isFeed && posts.length > 0 && (
+              <Chips>
+                {CATS.map(c => (
+                  <Chip key={c.key} label={c.label} tint={tone[c.tone]} isOn={cat === c.key} isDot={c.key !== 'tous'} onPress={() => setCat(c.key)} />
+                ))}
+              </Chips>
+            )}
           </View>
         }
-        ListEmptyComponent={<ListState tab={tab} isCoach={isCoach} {...status[tab]} onRetry={onRefresh} />}
+        ListEmptyComponent={
+          isFeed && posts.length > 0 ? (
+            <Empty icon="filter-outline" title="Aucune annonce dans cette catégorie." />
+          ) : (
+            <ListState tab={tab} isCoach={isCoach} {...status[tab]} onRetry={onRefresh} />
+          )
+        }
         contentContainerStyle={s.list}
         showsVerticalScrollIndicator={false}
         refreshControl={pull(isRefresh, onRefresh)}
@@ -187,8 +249,86 @@ export default function Home() {
         onCheck={chk.send}
         onClose={chk.closePick}
       />
+      <EventSheet
+        evt={evt}
+        club={club?.nom ?? ''}
+        isBusy={pub.isLoad}
+        onClose={() => setEvtId(null)}
+        onAnswer={onAnswer}
+        onEdit={
+          evt && isMine(evt.auteur_id)
+            ? () => {
+                setEvtId(null);
+                router.push({ pathname: '/modal', params: { kind: 'event', id: String(evt.id) } });
+              }
+            : undefined
+        }
+      />
+      <Sheet visible={!!menu} onClose={() => setMenu(null)} title="Annonce" sub={menu?.titre}>
+        {!!menu && (
+          <View style={s.menu}>
+            <Btn
+              label={menu.epingle ? 'Retirer l’épingle' : 'Épingler en tête des actualités'}
+              icon="pin-outline"
+              variant="secondary"
+              onPress={() => onPin(menu)}
+            />
+            <Btn label="Supprimer" icon="trash-outline" variant="danger" onPress={() => onDelPost(menu)} />
+          </View>
+        )}
+      </Sheet>
     </Screen>
   );
+}
+
+type Go = { dispos: () => void; convoc: () => void; agenda: () => void; compte: () => void };
+
+function todoOf(acc: Accueil | null, go: Go): Todo[] {
+  if (!acc) return [];
+  const a = acc.a_faire;
+  const items: (Todo | false)[] = [
+    a.convocations > 0 && {
+      key: 'convoc',
+      icon: 'mail-unread-outline',
+      t: 'primary',
+      label: `${plural(a.convocations, 'convocation')} à confirmer`,
+      sub: 'Championnat : le capitaine attend ta réponse',
+      onPress: go.convoc,
+    },
+    a.dispos > 0 && {
+      key: 'dispos',
+      icon: 'calendar-outline',
+      t: 'live',
+      label: `${plural(a.dispos, 'dispo')} à donner`,
+      sub: 'Championnat : toutes les journées en un écran',
+      onPress: go.dispos,
+    },
+    a.agenda > 0 && {
+      key: 'agenda',
+      icon: 'hand-right-outline',
+      t: 'accent',
+      label: `${plural(a.agenda, 'réponse attendue', 'réponses attendues')} à l’agenda`,
+      sub: 'Dis si tu viens (AG, repas, stage…)',
+      onPress: go.agenda,
+    },
+    a.image > 0 && {
+      key: 'image',
+      icon: 'camera-outline',
+      t: 'success',
+      label: 'Droit à l’image à renseigner',
+      sub: 'Autorises-tu les photos du club ? Sans réponse, c’est non.',
+      onPress: go.compte,
+    },
+    a.dossier > 0 && {
+      key: 'dossier',
+      icon: 'document-text-outline',
+      t: 'danger',
+      label: `${plural(a.dossier, 'dossier d’inscription incomplet', 'dossiers d’inscription incomplets')}`,
+      sub: 'Ce qu’il manque est indiqué dans Mon compte',
+      onPress: go.compte,
+    },
+  ];
+  return items.filter((x): x is Todo => !!x);
 }
 
 type StateProps = { tab: Tab; isCoach: boolean; isReady: boolean; err: string | null; onRetry: () => void };
@@ -213,4 +353,16 @@ const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl * 3 },
   head: { gap: sp.lg, marginBottom: sp.md },
   gap: { height: sp.md },
+  menu: { gap: sp.md },
+  dot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 10,
+    height: 10,
+    borderRadius: rad.full,
+    backgroundColor: C.primary,
+    borderWidth: 2,
+    borderColor: C.bgMain,
+  },
 });

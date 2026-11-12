@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
-import { evtOf, type Agenda } from '@/hooks/useFeed';
+import { evtOf, rsvpLabel, type Agenda } from '@/hooks/useFeed';
 import type { IconName } from '@/types';
 import { monthShort } from '@/utils/fmt';
 
@@ -33,6 +33,9 @@ export function EventRow({ evt, elevated, isHot, onPress }: Props) {
           <Meta icon="location-outline" label={lieu} />
         </View>
         {isOff && !!motif_annulation && <Text style={txt.sub}>{motif_annulation}</Text>}
+        {!!evt.reponse && !isOff && (
+          <Text style={[txt.sub, txt.num, !evt.ma_reponse && !isPast && s.ask]}>{rsvpLabel(evt)}</Text>
+        )}
       </View>
     </Card>
   );
@@ -61,4 +64,5 @@ const s = StyleSheet.create({
   info: { gap: sp.xs, justifyContent: 'center' },
   meta: { gap: sp.md, flexWrap: 'wrap' },
   item: { gap: sp.xs },
+  ask: { color: C.accent },
 });

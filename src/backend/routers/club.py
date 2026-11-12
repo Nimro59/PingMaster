@@ -1,9 +1,11 @@
-"""Réglages du club et administration des membres."""
+"""Réglages du club, annuaire et administration des membres."""
+from collections import defaultdict
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, StringConstraints
 
+from championnat import phase_courante
 from comptes import admins_actifs, club_public, horodatage, liens
 from database import get_db_connection, one, rows
 from securite import exiger, hacher, mdp_temporaire, normaliser_code, utilisateur_courant
@@ -61,6 +63,29 @@ def lire_club(u: dict = Depends(utilisateur_courant)):
         return club_public(conn.cursor(), u["club_id"])
     finally:
         conn.close()
+
+
+@router.get("/annuaire")
+def lire_annuaire(u: dict = Depends(utilisateur_courant)):
+    """Membres qui ont choisi d'y figurer (Mon compte) : prénom, nom, téléphone et équipes de la phase en cours."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT id, prenom, nom, telephone FROM utilisateurs WHERE club_id = ? AND actif = 1 AND annuaire = 1 "
+                       "AND telephone IS NOT NULL ORDER BY LOWER(prenom), LOWER(nom), id", (u["club_id"],))
+        membres = rows(cursor)
+        equipes = defaultdict(set)
+        if membres:
+            cursor.execute(f"""SELECT uj.utilisateur_id, e.nom FROM utilisateur_joueurs uj
+                JOIN equipe_joueurs ej ON ej.joueur_id = uj.joueur_id JOIN equipes e ON e.id = ej.equipe_id
+                WHERE uj.statut = 'valide' AND e.saison = ? AND e.phase = ?
+                  AND uj.utilisateur_id IN ({', '.join('?' * len(membres))})""",
+                           (*phase_courante(), *(m["id"] for m in membres)))
+            for uid, nom in cursor.fetchall():
+                equipes[uid].add(nom)
+    finally:
+        conn.close()
+    return [{**m, "equipes": sorted(equipes[m["id"]])} for m in membres]
 
 
 @router.get("/admin/utilisateurs")

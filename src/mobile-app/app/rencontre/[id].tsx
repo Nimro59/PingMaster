@@ -7,7 +7,7 @@ import { RencontreSheet } from '@/components/equipes/RencontreSheet';
 import { ResultatSheet } from '@/components/equipes/ResultatSheet';
 import { PersonRow } from '@/components/seance/PersonRow';
 import { Badge } from '@/components/ui/Badge';
-import { Btn } from '@/components/ui/Btn';
+import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Group, Section } from '@/components/ui/Group';
@@ -90,7 +90,20 @@ export default function RencontreScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={`${r.equipe.nom} · J${r.journee}`} title={r.adversaire} />
+      <Header
+        back
+        caption={`${r.equipe.nom} · J${r.journee}`}
+        title={r.adversaire}
+        right={
+          !isPlayed && !isExempt ? (
+            <IconBtn
+              icon="radio-outline"
+              label="Diffuser un match de la rencontre"
+              onPress={() => router.push({ pathname: '/scoreboard', params: { re: String(rid) } })}
+            />
+          ) : undefined
+        }
+      />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
         <Card style={s.head}>
           <Info icon="calendar-outline" text={`${dayLabel(d)}${r.heure ? ` à ${r.heure}` : ''}`} />
@@ -167,6 +180,13 @@ export default function RencontreScreen() {
                         .join(' · ')}
                     </Text>
                   </View>
+                  {!c.moi && !!c.telephone && (
+                    <IconBtn
+                      icon="call-outline"
+                      label={`Appeler ${c.conducteur}`}
+                      onPress={() => Linking.openURL(`tel:${(c.telephone ?? '').replace(/[^\d+]/g, '')}`)}
+                    />
+                  )}
                 </View>
                 {!!c.commentaire && <Text style={txt.sub}>{c.commentaire}</Text>}
                 {!!c.passagers.length && <Text style={txt.body}>{c.passagers.map(p => p.nom).join(', ')}</Text>}

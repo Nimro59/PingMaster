@@ -18,8 +18,8 @@
 6. [Licenciés : import et gestion (bureau)](#6-licenciés--import-et-gestion-bureau)
 7. [Entraînements, présences et assiduité](#7-entraînements-présences-et-assiduité)
 8. [Championnat par équipes](#8-championnat-par-équipes)
-9. [Vie du club : vestiaire et agenda](#9-vie-du-club--vestiaire-et-agenda)
-10. [Messagerie](#10-messagerie)
+9. [Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers](#9-vie-du-club--accueil-annonces-agenda-documents-annuaire-dossiers)
+10. [Messagerie par canaux](#10-messagerie-par-canaux)
 11. [Tournois internes](#11-tournois-internes)
 12. [Scores en direct](#12-scores-en-direct)
 13. [Correspondance écrans de l'application ↔ routes](#13-correspondance-écrans-de-lapplication--routes)
@@ -67,7 +67,6 @@ Une seule règle, `comptes.Regard`, décide de ce qu'un compte voit des joueurs,
 * `GET /classement` : `assiduite` absente selon la règle (cette réponse ne contient ni licence ni type).
 * `GET /joueurs/{id}` : les trois règles ; un joueur inactif non visible répond `404`.
 * `GET /stats/assiduite` : un joueur dont l'assiduité ou la fiche est masquée est **retiré de la liste**.
-* `GET /joueur/{id}/historique` : un joueur inactif non visible répond `404`.
 * Les routes réservées au bureau (`/admin/licencies…`, `/admin/rattachements`) montrent tout.
 
 ### Erreurs
@@ -100,7 +99,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.4.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.8.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 
@@ -112,7 +111,8 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 Club    = { id, nom, numero_affiliation: str|null, ville: str|null, salle_nom: str|null, salle_adresse: str|null }
 Lien    = { id, joueur_id, nom, prenom, lien: "moi"|"enfant", statut: "en_attente"|"valide"|"refuse" }
 Equipe  = { id, nom, numero, capitaine: bool }
-Moi     = { id, email, prenom, nom, role, doit_changer_mdp: bool, club: Club, joueurs: Lien[], equipes: Equipe[] }
+Moi     = { id, email, prenom, nom, role, telephone: str|null, annuaire: bool, doit_changer_mdp: bool, club: Club,
+            joueurs: Lien[], equipes: Equipe[] }
 Session = { jeton: str, utilisateur: Moi }
 ```
 
@@ -125,11 +125,15 @@ Dans `Lien`, `nom` et `prenom` sont ceux du **licencié** rattaché. `equipes` :
 | `POST` | `/auth/inscription` | public | `{"email": "lea@exemple.fr", "mdp": "8 caractères min.", "prenom": "Léa", "nom": "Martin", "code_club": "…", "consentement": true}` | `Session` |
 | `POST` | `/auth/connexion` | public | `{"email": "lea@exemple.fr", "mdp": "…"}` | `Session` |
 | `GET` | `/moi` | membre | — | `Moi` |
-| `PATCH` | `/moi` | membre | `{"prenom"?: "…", "nom"?: "…"}` | `Moi` |
+| `PATCH` | `/moi` | membre | `{"prenom"?: "…", "nom"?: "…", "telephone"?: "06 12 34 56 78", "annuaire"?: true}` | `Moi` |
 | `POST` | `/moi/mdp` | membre | `{"ancien": "…", "nouveau": "8 caractères min."}` | `{"jeton": "…"}` |
 | `POST` | `/moi/joueurs` | membre | `{"joueurs": [{"joueur_id": 12, "lien": "moi"}, {"joueur_id": 31, "lien": "enfant"}]}` | `Moi` |
 | `DELETE` | `/moi/joueurs/{lien_id}` | membre | — | `Moi` |
 | `DELETE` | `/moi` | membre | `{"mdp": "…"}` | `{"status": "supprimé"}` |
+| `GET` | `/moi/suivi` | membre | — | `{"saison", "licencies": SuiviLicencie[]}` (§9) |
+| `PUT` | `/moi/droit-image/{joueur_id}` | membre (voir §9) | `{"autorise": true}` | `SuiviLicencie` |
+
+**`PATCH /moi`** (téléphone et annuaire, lot 7) : `telephone` facultatif (espaces en trop retirés, 8 à 21 chiffres, espaces, points ou tirets, `+` en tête ; sinon `400` « Numéro de téléphone invalide. ») ; chaîne vide = numéro effacé, et le compte sort de l'annuaire. `annuaire: true` sans numéro : `400` « Ajoute d'abord ton numéro de téléphone. ».
 
 **`POST /auth/inscription`** — contrôles dans cet ordre :
 
@@ -164,7 +168,7 @@ Après **10 échecs en 15 minutes** sur l'un des deux (mauvaise connexion ; mauv
 
 **`DELETE /moi/joueurs/{lien_id}`** — retire un rattachement du compte (`404` s'il n'appartient pas au compte).
 
-**`DELETE /moi`** (suppression du compte, RGPD) — mauvais mot de passe : `400` ; dernier administrateur actif : `409` « Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte. ». Effets : rattachements du compte supprimés, annonces et messages du compte anonymisés (`auteur` = « Ancien membre », `auteur_id` = `null`), auteur de ses imports de licenciés mis à `null` (`imports.utilisateur_id`), compte supprimé. Les fiches licenciés (`joueurs`) sont conservées. L'e-mail peut ensuite servir à une nouvelle inscription.
+**`DELETE /moi`** (suppression du compte, RGPD) — mauvais mot de passe : `400` ; dernier administrateur actif : `409` « Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte. ». Effets : rattachements, lectures et suivis de canaux, réponses aux événements et directs du compte supprimés, annonces et messages du compte anonymisés (`auteur` = « Ancien membre », `auteur_id` = `null`), auteur de ses imports de licenciés mis à `null` (`imports.utilisateur_id`), compte supprimé. Les fiches licenciés (`joueurs`) sont conservées. L'e-mail peut ensuite servir à une nouvelle inscription.
 
 ---
 
@@ -205,8 +209,8 @@ Rattachement = { id, utilisateur_id, utilisateur: "Prénom Nom", email, joueur_i
 | `GET` | `/classement` | membre | Classement du club en une seule requête : joueurs actifs avec classement, progression de la phase en cours et assiduité. Même ordre que `GET /joueurs` (puis prénom). | — |
 | `GET` | `/joueurs/{id}` | membre | Fiche d'un joueur : `Fiche`. `404` « Joueur introuvable » : autre club, ou joueur inactif non visible (§1). | `id` dans l'URL |
 | `POST` | `/joueur/ajouter` | bureau | Ajoute un joueur au club. Licence facultative mais unique (`400` « Cette licence existe déjà. ») ; vide = `null`. `points` : 500 par défaut. `club` vaut par défaut le nom du club (table `club`). `sexe` et `categorie` sont enregistrés tels quels, sans contrôle (contrairement à `POST /admin/licencies`, §6). | `{"licence": "1234567", "nom": "DUPONT", "prenom": "Léa", "points": 620, "sexe"?: "F", "categorie"?: "B2", "type_licence"?: "competition"}` (`type_licence` : `competition`, `loisir` ou `non_licencie` ; une ancienne valeur comme `traditionnelle` donne `422`) |
-| `POST` | `/match` | entraineur | Enregistre un match libre (amical) entre deux joueurs actifs du club et modifie leurs points selon le barème FFTT. Joueur sans points : `409` « Joueur sans points (non classé) : match non enregistré. », rien n'est modifié. N'écrit pas dans l'historique des points. | `{"nom_gagnant": "DUPONT", "prenom_gagnant": "Léa", "nom_perdant": "MARTIN", "prenom_perdant": "Hugo"}` |
-| `GET` | `/joueur/{id}/historique` | membre | Statistiques d'un joueur du club à partir de ses matchs libres : bilan, taux de victoire, meilleure performance, plus grosse contre-performance et courbe. Joueur inactif non visible : `404` « Joueur inconnu ». | `id` dans l'URL |
+| `POST` | `/match` | membre | **Retirée au lot 7** : `410` « Les matchs libres ne sont plus enregistrés : les points du club viennent de l'import des licenciés. ». La table `matchs` garde les anciens matchs. | — |
+| `GET` | `/joueur/{id}/historique` | membre | **Retirée au lot 7** (statistiques des matchs libres) : `410`, même message. | — |
 
 ### Types renvoyés
 
@@ -273,9 +277,9 @@ Exemple de réponse de `GET /joueurs/4`, vue par le même membre (ni `licence` n
 }
 ```
 
-> **Points de la fiche et matchs libres.** Les points d'un joueur sont ceux du dernier import (le tableur du club). `POST /match` les modifie selon le barème, sans aucune valeur officielle : seuls les résultats de compétitions homologuées font évoluer les points FFTT, et le prochain import qui donne des points remplace ceux des matchs libres. Le bouton « Saisir un match » est retiré de l'application au lot 2 ; la route reste jusqu'au calculateur de points (lot 7).
+> **Points de la fiche.** Les points d'un joueur sont ceux du dernier import (le tableur du club). Les matchs libres, qui les modifiaient sans valeur officielle, sont retirés au lot 7 (le calculateur de points prévu est abandonné). Le barème reste dans `fftt.py` :
 
-**Barème appliqué** (grille FFTT, coefficient 1). Une victoire est « normale » si le vainqueur avait autant ou plus de points que le perdant, « anormale » (performance) dans le cas contraire.
+**Barème** (grille FFTT, coefficient 1). Une victoire est « normale » si le vainqueur avait autant ou plus de points que le perdant, « anormale » (performance) dans le cas contraire.
 
 | Écart de points | Victoire normale | Défaite normale | Victoire anormale | Défaite anormale |
 | :--- | :---: | :---: | :---: | :---: |
@@ -288,29 +292,6 @@ Exemple de réponse de `GET /joueurs/4`, vue par le même membre (ni `licence` n
 | 300 à 399 | +1 | −0,5 | +22 | −16 |
 | 400 à 499 | +0,5 | 0 | +28 | −20 |
 | 500 et plus | 0 | 0 | +40 | −29 |
-
-Exemple de réponse de `POST /match` (620 pts bat 696 pts : écart de 76, victoire anormale) :
-
-```json
-{
-  "message": "Match enregistré avec succès !",
-  "details": {
-    "gagnant": "Léa DUPONT (620.0 -> 628.0)",
-    "perdant": "Hugo MARTIN (696.0 -> 689.0)",
-    "points_echanges": 8.0,
-    "points_perdus": 7.0
-  }
-}
-```
-
-Exemple de réponse de `GET /joueur/1/historique` :
-
-```json
-{
-  "stats": { "total_matchs": 1, "victoires": 1, "defaites": 0, "ratio": 100, "best_perf": 8.0, "worst_contre": 0.0 },
-  "courbe": [ { "match": "Victoire", "points": 620.0 }, { "match": "Actuel", "points": 628.0 } ]
-}
-```
 
 ---
 
@@ -607,7 +588,8 @@ RencontreDetail = Rencontre + { adresse, compte_rendu, equipe: Equipe, gere: boo
                     juge_arbitre: {joueur_id, nom}|null, compo: [{joueur_id, prenom, nom, points, position, statut?}],
                     mes: [{joueur_id, prenom, statut}], covoiturage: bool,
                     covoiturages: [{id, conducteur ("Prénom N."), moi, places, libres, depart_lieu, depart_heure,
-                                    commentaire, passagers: [{joueur_id, nom ("Prénom N."), mien}]}] }
+                                    commentaire, telephone (conducteur dans l'annuaire, sinon null),
+                                    passagers: [{joueur_id, nom ("Prénom N."), mien}]}] }
 ```
 
 **Notifications** (catégorie `championnat`, activée par défaut ; jamais de nom complet) : convocation (« Convocation ·
@@ -618,32 +600,107 @@ J-3 (joueurs des équipes de la phase sans réponse pour la journée), rappel la
 
 ---
 
-## 9. Vie du club : vestiaire et agenda
+## 9. Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers
+
+### Accueil « Aujourd'hui »
+
+`GET /accueil` (membre) : une seule requête pour l'accueil (le serveur gratuit met une cinquantaine de secondes à se réveiller).
+
+```text
+{ a_faire: { dispos, convocations, agenda, image, dossier },   // nombres
+  convocation: Convocation|null,                              // la prochaine convocation de mes joueurs (§8)
+  rencontre: Rencontre & { equipe, saison, phase, mes: [{ joueur_id, prenom, dispo: "dispo"|"incertain"|"indispo"|null }] }|null,
+  non_lus: { annonces, messages } }
+```
+
+* `dispos` : dispos manquantes de mes joueurs (moi, mes enfants) membres d'une équipe de la phase en cours, pour les journées à venir ; `convocations` : convocations publiées non encore confirmées ni déclinées ; `agenda` : événements à venir, réponse demandée, sans réponse de ma part ; `image` : licenciés pour lesquels je dois répondre au droit à l'image ; `dossier` : dossiers incomplets de mes licenciés, **une fois le suivi de la saison commencé** par le bureau (au moins un dossier).
+* `rencontre` : prochaine rencontre (non exempte) des équipes où joue un de mes licenciés ou dont je suis capitaine ; la dispo se donne avec `PUT /dispos` (§8).
+* `non_lus.messages` : total des non-lus de mes canaux (§10) ; `non_lus.annonces` : annonces des autres publiées depuis ma dernière lecture.
+
+### Annonces (vestiaire)
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/vestiaire` | membre | Annonces du club, de la plus récente à la plus ancienne (avec `auteur`, `auteur_id`, `important`). | — |
-| `POST` | `/vestiaire` | entraineur | Publie une annonce. **L'auteur est le compte connecté** : un champ `auteur` envoyé est ignoré. `important: true` (bureau et admin seulement, `403` sinon) notifie le club (catégorie `annonces`). Titre 120 caractères, texte 5 000. | `{"titre": "Match ce week-end", "contenu": "Rendez-vous 13h30 à la salle.", "type": "info", "important"?: false}` |
+| `GET` | `/vestiaire` | membre | Annonces du club : **épinglées d'abord** (la plus récemment épinglée en tête), puis de la plus récente à la plus ancienne. Chacune avec `auteur`, `auteur_id`, `type`, `important`, `epingle` (booléen) et `nouveau` (publiée par un autre depuis ma dernière lecture ; sans lecture, depuis la création du compte). | — |
+| `POST` | `/vestiaire` | entraineur | Publie une annonce. **L'auteur est le compte connecté** : un champ `auteur` envoyé est ignoré. `type` : `info` (Général, défaut), `bureau`, `sportif`, `jeunes` (autre valeur : `422`). `important: true` et la catégorie `bureau` : bureau et admin seulement (`403` « Action réservée : bureau. »). Une annonce importante notifie le club (catégorie `annonces`). Titre 120 caractères, texte 5 000. | `{"titre": "Match ce week-end", "contenu": "Rendez-vous 13h30 à la salle.", "type"?: "sportif", "important"?: false}` |
+| `POST` | `/vestiaire/{id}/epingle` | auteur, bureau, admin | Épingle ou retire l'épingle (`403` « Action réservée : auteur, bureau ou admin. »). | `{"epingle": true}` |
+| `POST` | `/vestiaire/lu` | membre | Annonces lues jusqu'à cet identifiant (jamais en arrière). | `{"id": 42}` |
 | `DELETE` | `/vestiaire/{id}` | auteur, bureau, admin | Supprime une annonce. Personne n'est prévenu. | — |
-| `GET` | `/evenements` | membre | Agenda du club, trié par date puis heure, avec `statut` (`prevu`/`annule`), `motif_annulation`, `auteur_id`. | — |
-| `POST` | `/evenements` | entraineur | Ajoute un événement. `prevenir` absent : faux pour un entraînement, vrai sinon ; seul un événement à venir est notifié (catégorie `evenements`). | `{"titre": "Entraînement dirigé", "date": "03-11-2026", "heure": "19:00", "type": "entrainement", "lieu": "Salle du club", "description"?: "", "prevenir"?: false}` |
-| `PATCH` | `/evenements/{id}` | auteur, bureau, admin | Modifie les champs envoyés. Notifie seulement si la date, l'heure ou le lieu changent (et `prevenir`). `409` si annulé. | mêmes champs, tous facultatifs |
-| `POST` | `/evenements/{id}/annulation` | auteur, bureau, admin | Annule (l'événement reste dans l'agenda). Le motif n'apparaît jamais dans la notification. `409` si déjà annulé. | `{"motif"?: "…", "prevenir"?: true}` |
-| `DELETE` | `/evenements/{id}` | auteur, bureau, admin | Supprime sans prévenir (pour prévenir : annuler). | — |
 
-Types d'événements utilisés par l'application : `entrainement`, `match`, `reunion`.
+Les annonces automatiques ont le type `resultats` (championnat) ou `tournoi` : l'application les range dans « Sportif ».
+
+### Agenda
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/evenements` | membre | Agenda du club, trié par date puis heure, avec `statut` (`prevu`/`annule`), `motif_annulation`, `auteur_id`, `reponse` (booléen) et, pour un événement à réponse : `ma_reponse` (`{"statut", "accompagnants"}` ou `null`), `attendus` (personnes attendues, accompagnants compris), `venants` (« Prénom N. » de ceux qui viennent) ; `reponses` (`[{"nom", "statut", "accompagnants"}]`, noms complets) pour son auteur, le bureau et l'admin seulement. | — |
+| `POST` | `/evenements` | entraineur | Ajoute un événement. `prevenir` absent : faux pour un entraînement, vrai sinon ; seul un événement à venir est notifié (catégorie `evenements`). `reponse: true` : réponse demandée. | `{"titre": "Galette des rois", "date": "09-01-2027", "heure": "19:00", "type": "fete", "lieu": "Salle du club", "description"?: "", "reponse"?: true, "prevenir"?: false}` |
+| `PUT` | `/evenements/{id}/reponse` | membre | « Je viens » (`accompagnants` 0 à 10) ou « je ne viens pas » (accompagnants ramenés à 0), modifiable jusqu'au jour de l'événement inclus. `409` : aucune réponse demandée, événement annulé ou passé. Renvoie l'événement. | `{"statut": "oui", "accompagnants"?: 2}` |
+| `PATCH` | `/evenements/{id}` | auteur, bureau, admin | Modifie les champs envoyés (dont `reponse` ; les réponses déjà données restent). Un changement de date, d'heure ou de lieu d'un événement à venir prévient ceux qui viennent (catégorie `agenda`, toujours) et les autres membres si `prevenir` (catégorie `evenements`, une seule notification par personne). `409` si annulé. | mêmes champs, tous facultatifs |
+| `POST` | `/evenements/{id}/annulation` | auteur, bureau, admin | Annule (l'événement reste dans l'agenda) : prévient ceux qui viennent (`agenda`) et, avec `prevenir`, les autres (`evenements`). Le motif n'apparaît jamais dans la notification. `409` si déjà annulé. | `{"motif"?: "…", "prevenir"?: true}` |
+| `DELETE` | `/evenements/{id}` | auteur, bureau, admin | Supprime sans prévenir (pour prévenir : annuler), réponses comprises. | — |
+
+Types d'événements utilisés par l'application : `entrainement`, `match`, `reunion`, `ag`, `fete` (repas, galette), `stage`, `portes` (portes ouvertes) ; la réponse est demandée par défaut pour `ag`, `fete` et `stage`. La veille d'un événement à réponse, la tâche quotidienne rappelle l'événement à ceux qui viennent (« Demain · Galette des rois », catégorie `agenda`, une seule fois). « Ajouter à mon agenda » est fait par l'application seule (Google Agenda pré-rempli sur Android, fichier `.ics` sur le web).
+
+### Documents du club
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/documents` | membre | `[{"id", "titre", "url", "categorie"}]`, rangés : `club`, `inscription`, `autre`, puis par titre. | — |
+| `POST` | `/documents` | bureau | Ajoute un lien (aucun fichier n'est stocké). `url` : `http://` ou `https://` seulement (sinon `422`), 500 caractères ; titre 1 à 120. | `{"titre": "Règlement intérieur", "url": "https://…", "categorie"?: "club"}` |
+| `PATCH` | `/documents/{id}` | bureau | Modifie les champs envoyés. | mêmes champs, facultatifs |
+| `DELETE` | `/documents/{id}` | bureau | Retire le document. | — |
+
+### Annuaire
+
+`GET /annuaire` (membre) : comptes actifs qui ont choisi d'y figurer (Mon compte, `PATCH /moi`), avec un numéro : `[{"id", "prenom", "nom", "telephone", "equipes": ["Ouroux 1"]}]` (équipes de la phase en cours de leurs licenciés rattachés). Le numéro d'un conducteur figurant dans l'annuaire apparaît aussi dans le covoiturage de la rencontre (`telephone`, §8).
+
+### Droit à l'image et suivi administratif
+
+Une seule autorisation (décision de Gabriel du 12/11/2026) : photos du club dans l'application et sur ses supports publics ; sans réponse, aucune photo n'est publiée. L'adulte répond pour lui (rattachement `moi` validé), le parent pour son enfant **mineur** (rattachement `enfant` validé) ; le bureau enregistre une réponse papier. Dossier : **statuts seulement**, jamais de document ni de détail médical ; pas de dossier pour un non-licencié.
+
+```text
+Image          = { image: bool|null, image_source: "app"|"papier"|null, image_le: str|null }
+Dossier        = { licence, cotisation, sante: bool, autorisation: bool|null (mineurs seulement), complet: bool, manque: ["cotisation", …] }
+SuiviLicencie  = Image & { joueur_id, prenom, nom, lien, mineur, repondre: bool, dossier: Dossier|null }
+DossierLigne   = Image & { joueur_id, prenom, nom, categorie, mineur, type_licence, comptes, dossier: Dossier|null }
+```
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/moi/suivi` | membre | Mes licenciés actifs (moi, mes enfants) : droit à l'image, `repondre` (puis-je répondre), dossier de la saison en cours (`null` tant que le bureau n'a commencé aucun dossier de la saison). | — |
+| `PUT` | `/moi/droit-image/{joueur_id}` | membre | Ma réponse (`source` `app`). `404` : licencié non rattaché ; `403` « Pour un mineur, c'est un parent rattaché qui répond ; un adulte répond pour lui-même. ». | `{"autorise": false}` |
+| `GET` | `/admin/dossiers` | bureau | `?saison=2027-2028` (défaut : en cours) : `{"saison", "joueurs": DossierLigne[], "resume": {"dossiers", "complets", "image_oui", "image_non", "image_sans"}}`, licenciés actifs triés par nom. | — |
+| `PUT` | `/admin/dossiers/{joueur_id}` | bureau | Pièces envoyées seulement (les autres gardent leur valeur). `409` pour un non-licencié. | `{"saison"?: "2027-2028", "licence"?: true, "cotisation"?: true, "sante"?: true, "autorisation"?: true}` |
+| `PUT` | `/admin/droit-image/{joueur_id}` | bureau | Réponse papier (`source` `papier`) ; `null` efface la réponse. | `{"autorise": true}` |
+| `POST` | `/admin/dossiers/relance` | bureau | Notification « Dossier d'inscription » (catégorie `annonces`, lien `/compte`) aux comptes rattachés des licenciés dont le dossier de la saison est incomplet : « Léo : il manque cotisation, attestation santé. ». Une relance par licencié et par jour au plus. Réponse `{"relances", "sans_compte"}`. | `{"joueur_ids": [12, 15]}` (1 à 500) |
 
 ---
 
-## 10. Messagerie
+## 10. Messagerie par canaux
+
+Canaux (décisions de Gabriel du 12/11/2026) : **Général** (tout le club), **un par équipe** de la phase en cours (comptes rattachés aux joueurs de l'effectif, capitaine, bureau et admin ; il garde ses messages d'une phase à l'autre), **Parents des jeunes** (comptes rattachés à un mineur actif, encadrement), **Entraîneurs** (entraîneurs, bureau, admin), **Bureau** (bureau, admin). Chacun écrit dans les canaux qu'il voit ; un canal invisible répond `404` « Canal introuvable. ». Épingler : l'encadrement, et le capitaine dans le canal de son équipe. Supprimer un message : son auteur, le bureau et l'admin.
+
+```text
+Canal   = { id, code, type: "general"|"equipe"|"parents"|"entraineurs"|"bureau", nom, non_lus, suivi: bool, epingler: bool,
+            dernier: { auteur, contenu (120 caractères), date }|null }
+Message = { id, canal_id, auteur, auteur_id, contenu, date, mentions: [id], epingle: bool }
+```
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/chat` | membre | Envoie un message dans le salon du club du compte. **Auteur et club viennent du compte** (champs `auteur` / `club_id` envoyés ignorés). Espaces autour retirés. `mentions` : comptes actifs du club (10 au plus, soi exclu), notifiés (catégorie `mentions` ; au plus 1 toutes les 2 min par couple, 30 par heure et par auteur) ; les autres abonnés à `messages` reçoivent au plus 1 notification toutes les 10 min. Le texte du message n'est jamais dans une notification. | `{"contenu": "Table 3 libre @Léa Dupont !", "mentions"?: [12]}` (1 à 2 000 caractères) |
-| `GET` | `/chat/membres` | membre | Comptes actifs du club, pour proposer les mentions : `[{"id", "prenom", "nom"}]`. | — |
-| `GET` | `/chat` | membre | Les **50 derniers** messages du club, du plus ancien au plus récent : `[{"id", "club_id", "auteur", "auteur_id", "contenu", "date", "mentions"}]` (`auteur_id` : `null` pour un ancien membre ; `mentions` : liste d'identifiants). | — |
+| `GET` | `/canaux` | membre | Mes canaux, dans l'ordre : Général, équipes, Parents des jeunes, Entraîneurs, Bureau. `non_lus` : messages des autres après mon dernier lu (sans lecture : depuis la création du compte). | — |
+| `GET` | `/canaux/{id}/messages` | membre du canal | `{"canal": {id, code, type, nom, suivi, epingler, moderer}, "messages": Message[], "epingles": Message[], "plus": bool}` : les 50 derniers messages (du plus ancien au plus récent), `?avant={id}` pour la page précédente ; jusqu'à 10 messages épinglés. La dernière page marque le canal lu. | — |
+| `POST` | `/canaux/{id}/messages` | membre du canal | Envoie un message (1 à 2 000 caractères, espaces autour retirés). **Auteur et club viennent du compte**. `mentions` : membres actifs du canal (10 au plus, soi exclu). | `{"contenu": "RDV 13 h 30 @Léa Dupont", "mentions"?: [12]}` |
+| `GET` | `/canaux/{id}/membres` | membre du canal | `[{"id", "prenom", "nom"}]`, pour proposer les mentions. | — |
+| `PUT` | `/canaux/{id}/suivi` | membre du canal | Notifications de ce canal ou non (booléen strict). | `{"suivi": false}` |
+| `POST` | `/messages/{id}/epingle` | encadrement ; capitaine (son équipe) | Épingle ou retire l'épingle (`403` « Action réservée : encadrement, ou capitaine de l'équipe. »). | `{"epingle": true}` |
+| `DELETE` | `/messages/{id}` | auteur, bureau, admin | Supprime le message (`403` « Action réservée : auteur du message, bureau ou admin. »). Personne n'est prévenu. | — |
+| `POST` | `/chat` | membre | Versions précédentes de l'application : envoie dans **Général**. Réponse `{"status": "envoyé"}`. | comme ci-dessus |
+| `GET` | `/chat` | membre | Les 50 derniers messages de Général (`[{"id", "club_id", "auteur", "auteur_id", "contenu", "date", "mentions"}]`), qui sont ensuite lus. | — |
+| `GET` | `/chat/membres` | membre | Comptes actifs du club (membres de Général). | — |
 
-`GET /chat` **remplace** l'ancienne route `GET /chat/{club_id}` (supprimée, `404`). L'application interroge cette route toutes les 2 secondes lorsque l'écran de discussion est ouvert (`POLL.chat`).
+**Notifications** (jamais le texte du message) : titre = nom du canal, lien `/canal/{id}`. Les mentionnés d'abord (catégorie `mentions`, coupée par défaut ; au plus 1 toutes les 2 min par couple auteur-destinataire, 30 par heure et par auteur), puis les **abonnés** du canal : membres qui le suivent (par défaut tous les canaux sauf Général) et dont la catégorie « Messages des canaux suivis » est active (par défaut, depuis le lot 7) ; au plus 1 notification toutes les 10 min par personne **et par canal** (tag `canal-{id}`). L'application interroge un canal ouvert toutes les 2 s (`POLL.chat`) et la liste des canaux toutes les 10 s (`POLL.canaux`).
 
 ---
 
@@ -703,14 +760,14 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/lives` | membre | Matchs du club diffusés en direct (`club`) et bloc international (`wtt`). | — |
-| `POST` | `/lives/update` | membre (voir règle) | Crée ou met à jour un match en direct (points, sets, service). | `{"match_id": "abc", "joueur1": "Léa", "joueur2": "Hugo", "score1": 7, "score2": 5, "set1": 1, "set2": 0, "service": 1}` (`match_id` 1 à 64 caractères, `joueur1` / `joueur2` 80 au plus, `service` 1 ou 2) |
+| `GET` | `/lives` | membre | Matchs du club diffusés en direct (`club`, avec `rencontre_id` pour un direct lié à une rencontre) ; `wtt` toujours vide, gardé pour les versions précédentes de l'application. | — |
+| `POST` | `/lives/update` | membre (voir règle) | Crée ou met à jour un match en direct (points, sets, service). `rencontre_id` facultatif (rencontre du club, sinon `404`), gardé aux mises à jour suivantes. | `{"match_id": "abc", "joueur1": "Léa", "joueur2": "Hugo", "score1": 7, "score2": 5, "set1": 1, "set2": 0, "service": 1, "rencontre_id"?: 8}` (`match_id` 1 à 64 caractères, `joueur1` / `joueur2` 80 au plus, `service` 1 ou 2) |
 | `DELETE` | `/lives/{match_id}` | membre (voir règle) | Arrête la diffusion d'un match. | — |
 
 * **Règle** : le compte qui a démarré un direct le met à jour et l'arrête ; un autre `membre` reçoit `403` « Ce direct est tenu par un autre membre. ». À partir d'`entraineur`, on peut modifier ou arrêter n'importe quel direct (le direct reste à son compte d'origine). Les réponses de `GET /lives` ne contiennent pas ce compte.
 * **20 directs au plus par club** : en démarrer un de plus retire celui qui a été démarré le plus tôt.
-* Les directs sont conservés **en mémoire** sur le serveur, séparément pour chaque club : c'est volontaire (données éphémères), mais ils disparaissent au redémarrage du serveur.
-* Le bloc `wtt` est **vide par défaut**. Aucune source de résultats internationaux n'est branchée ; des données de démonstration anonymes peuvent être activées en développement avec la variable d'environnement `WTT_DEMO=1`.
+* Les directs sont **enregistrés en base** (table `lives`, lot 7) : un redémarrage du serveur ne les coupe plus. Un direct sans mise à jour depuis 6 heures (oubli d'« Arrêter ») est retiré à la lecture.
+* Les matchs internationaux simulés (WTT) sont supprimés.
 * L'application interroge `/lives` toutes les 3 secondes (`POLL.live`).
 
 ---
@@ -720,11 +777,12 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Écran / composant mobile | Hook | Routes appelées |
 | :--- | :--- | :--- |
 | Bienvenue (connexion, inscription) et session | `useSession` | `POST /auth/connexion`, `POST /auth/inscription`, `GET /moi` |
-| « Qui es-tu ? » et Réglages → Mon compte | `useCompte` | `GET /joueurs`, `POST /moi/joueurs`, `DELETE /moi/joueurs/{id}`, `PATCH /moi`, `DELETE /moi` |
+| « Qui es-tu ? » et Réglages → Mon compte (identité, téléphone et annuaire, droit à l'image, dossier) | `useCompte`, `useSuivi` | `GET /joueurs`, `POST /moi/joueurs`, `DELETE /moi/joueurs/{id}`, `PATCH /moi`, `DELETE /moi`, `GET /moi/suivi`, `PUT /moi/droit-image/{id}` |
 | Changement de mot de passe | `useMdp` | `POST /moi/mdp` |
 | Réglages → Administration (Liens, Membres, Club) | `useAdmin` | `GET/PATCH /admin/utilisateurs…`, `POST …/mdp-temporaire`, `GET /admin/rattachements`, `POST …/valider`, `GET/PUT /admin/club`, `POST /admin/club/code` |
 | Réglages → Administration → Licenciés (liste, import, ajout, modification) | `useLicencies`, `useImport` | `GET /admin/licencies`, `POST /admin/licencies/import`, `POST /admin/licencies`, `PATCH /admin/licencies/{id}` |
-| Accueil (actualités, agenda) | `useFeed` | `GET/POST /vestiaire`, `GET/POST /evenements` |
+| Accueil « Aujourd'hui » (à faire, prochaine rencontre et ma dispo, convocation, non-lus) | `useAccueil`, `useEquipes` | `GET /accueil`, `PUT /dispos`, `POST /rencontres/{id}/reponse` |
+| Accueil (actualités, agenda, réponse « je viens ») et publication | `useFeed`, `usePublish` | `GET/POST /vestiaire`, `POST /vestiaire/{id}/epingle`, `POST /vestiaire/lu`, `DELETE /vestiaire/{id}`, `GET/POST/PATCH/DELETE /evenements…`, `PUT /evenements/{id}/reponse` |
 | Accueil (carte de la séance : « Je suis là », absence) | `useCheckIn`, `useSeances` | `GET /seances`, `POST /seances/{id}/presences` |
 | Séances (onglet), détail d'une séance (pointage, vue entraîneur, notes, annulation) | `useSeances` | `GET /seances`, `GET /seances/{id}`, `POST`/`DELETE /seances/{id}/presences…`, `POST /seances`, `PATCH /seances/{id}`, `POST …/annulation`, `POST …/retablissement`, `DELETE /seances/{id}`, `GET /joueurs` (joueur venu en plus) |
 | Réglages → Groupes et créneaux (bureau) | `useGroupes`, `usePlayers` | `/groupes…`, `GET /entraineurs`, `/creneaux…`, `/fermetures…`, `GET /joueurs` |
@@ -734,11 +792,13 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Équipes (onglet), équipe, rencontre, composition du capitaine, mes disponibilités, carte de l'accueil | `useEquipes` | `GET /championnat`, `GET /equipes/{id}`, `GET /rencontres/{id}`, `GET …/candidats`, `POST …/controle`, `PUT …/composition`, `POST …/reponse`, `PUT`/`DELETE …/resultat`, `PUT /equipes/{id}/rang`, `PATCH /rencontres/{id}`, covoiturage, `GET`/`PUT /dispos` |
 | Réglages → Championnat (bureau) : équipes, calendrier, règles, officiels, statuts | `useEquipes`, `usePlayers` | `/equipes…`, `/rencontres`, `POST /championnat/import`, `POST /championnat/copie`, `GET /championnat/comptes`, `/championnat/regles`, `/championnat/joueurs…`, `/officiels…`, `GET /joueurs` |
 | Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
-| Discussion | `useChat` | `GET /chat`, `POST /chat` |
-| Live & arbitrage | `useLive`, `useTournoi` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` ; direct d'un match de tournoi (`tournoi-{id}`) : `POST /tournois/match` à la fin (organisateur) |
+| Discussion (liste des canaux, canal) | `useCanaux` | `GET /canaux`, `GET`/`POST /canaux/{id}/messages`, `GET /canaux/{id}/membres`, `PUT /canaux/{id}/suivi`, `POST /messages/{id}/epingle`, `DELETE /messages/{id}` |
+| Réglages → Annuaire, Documents du club | `useDocs` | `GET /annuaire`, `GET/POST/PATCH/DELETE /documents…` |
+| Réglages → Suivi administratif (bureau) | `useSuivi` | `GET /admin/dossiers`, `PUT /admin/dossiers/{id}`, `PUT /admin/droit-image/{id}`, `POST /admin/dossiers/relance` |
+| Live & arbitrage | `useLive`, `useTournoi` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` ; direct d'un match de tournoi (`tournoi-{id}`) : `POST /tournois/match` à la fin (organisateur) ; direct d'une rencontre : `rencontre_id` |
 | Indicateur serveur | `useServer` | `GET /` |
 
-Toutes ces routes, sauf `GET /` et `/auth/*`, sont appelées avec l'en-tête `Authorization` ajouté par `useApi.ts` ; l'envoi du fichier d'import passe par `api.send` (`FormData`, sans `Content-Type` imposé : la plateforme ajoute la limite multipart). Depuis le lot 2, l'application n'appelle plus `POST /match` (bouton « Saisir un match » retiré) ni `GET /joueur/{id}/historique` (ancien écran Profil joueur remplacé par la fiche) : ces routes restent jusqu'au lot 7. Elle n'appelle plus non plus `GET /stats/assiduite` (le classement passe par `GET /classement`), qui reste disponible ; `GET /joueur/{nom}` n'est appelée par aucun écran.
+Toutes ces routes, sauf `GET /` et `/auth/*`, sont appelées avec l'en-tête `Authorization` ajouté par `useApi.ts` ; l'envoi du fichier d'import passe par `api.send` (`FormData`, sans `Content-Type` imposé : la plateforme ajoute la limite multipart). `POST /match` et `GET /joueur/{id}/historique` répondent `410` depuis le lot 7 ; `GET`/`POST /chat` ne servent plus qu'aux versions précédentes de l'application. Elle n'appelle plus non plus `GET /stats/assiduite` (le classement passe par `GET /classement`), qui reste disponible ; `GET /joueur/{nom}` n'est appelée par aucun écran.
 
 ---
 
@@ -750,9 +810,9 @@ Service d'envoi : `push.py` → API Expo (`exp.host`), lots de 100, en tâche de
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone (10 au plus par compte). Un jeton déjà connu passe au compte connecté. `422` si jeton ou plateforme invalides. | `{"token": "ExponentPushToken[…]", "plateforme": "android"}` |
 | `POST` | `/appareils/retrait` | **sans session** | Retire le téléphone qui détient ce jeton (déconnexion, autorisation retirée). Réponse toujours identique ; 30 par heure et par adresse IP (`429`). | `{"token": "ExponentPushToken[…]"}` |
-| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat` et `tournois` (activées par défaut), `evenements`, `mentions`, `messages` (coupées par défaut). | — |
+| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat`, `tournois`, `agenda` (« Mes inscriptions à l'agenda ») et `messages` (« Messages des canaux suivis ») activées par défaut ; `evenements` et `mentions` coupées par défaut. | — |
 | `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue). | `{"active": true}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo). | — |
-| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
+| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
-Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}`, `/chat`, `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 · Léa M. », aux joueurs appelés et à l'arbitre).
+Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 · Léa M. », aux joueurs appelés et à l'arbitre).

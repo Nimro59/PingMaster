@@ -82,6 +82,10 @@ function RootStack() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
         <Stack.Screen name="chat" />
+        <Stack.Screen name="canal/[id]" />
+        <Stack.Screen name="annuaire" />
+        <Stack.Screen name="documents" />
+        <Stack.Screen name="dossiers" />
         <Stack.Screen name="joueur/[id]" />
         <Stack.Screen name="maillot" />
         <Stack.Screen name="scoreboard" />

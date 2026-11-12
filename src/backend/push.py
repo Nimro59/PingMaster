@@ -56,9 +56,10 @@ CATEGORIES = (
     Categorie("entrainements", "Entraînements", True, "high", JOUR),
     Categorie("championnat", "Championnat", True, "high", 2 * JOUR),
     Categorie("tournois", "Tournois internes", True, "high", 3600),  # appel d'un match : inutile une heure après
+    Categorie("agenda", "Mes inscriptions à l'agenda", True, "high", JOUR),
     Categorie("evenements", "Événements", False, "high", 3 * JOUR),
     Categorie("mentions", "Mentions", False, "high", JOUR),
-    Categorie("messages", "Tous les messages", False, "normal", JOUR),
+    Categorie("messages", "Messages des canaux suivis", True, "normal", JOUR),
 )
 GENERAL = Categorie("general", "Notification d'essai", True, "high", 3600)  # sans interrupteur
 PAR_CODE = {c.code: c for c in CATEGORIES + (GENERAL,)}
@@ -142,7 +143,7 @@ class Compteur:
         return len(self._passages)
 
 
-MESSAGES = Compteur(1, timedelta(minutes=10))  # par destinataire
+MESSAGES = Compteur(1, timedelta(minutes=10))  # par (destinataire, canal)
 MENTION_COUPLE = Compteur(1, timedelta(minutes=2))  # par (auteur, destinataire)
 MENTION_AUTEUR = Compteur(30, timedelta(hours=1))  # par auteur
 ESSAI = Compteur(1, timedelta(minutes=1))  # par compte
@@ -564,10 +565,11 @@ def diffuser(club_id: int, categorie: str, titre: str, corps: str, lien: str,
         conn.close()
 
 
-def discussion(taches: BackgroundTasks, club_id: int, auteur_id: int, auteur: str, mentions: Iterable[int] = ()):
-    """Après un message de la discussion : mentions d'abord, puis abonnés de « Tous les messages », sauf l'auteur
-    et les mentionnés effectivement notifiés. Jamais le texte du message ; auteur = nom_court()."""
-    taches.add_task(_en_fond, _discussion, club_id, auteur_id, auteur, tuple(mentions))
+def discussion(taches: BackgroundTasks, club_id: int, canal_id: int, canal: str, auteur_id: int, auteur: str,
+               mentions: Iterable[int] = (), abonnes: Iterable[int] = ()):
+    """Après un message d'un canal : mentions d'abord, puis les abonnés du canal (« Messages des canaux suivis »), sauf
+    l'auteur et les mentionnés effectivement notifiés. Titre : le nom du canal ; jamais le texte ; auteur = nom_court()."""
+    taches.add_task(_en_fond, _discussion, club_id, canal_id, canal, auteur_id, auteur, tuple(mentions), tuple(abonnes))
 
 
 def _mention(auteur_id: int) -> Callable[[int], bool]:
@@ -580,23 +582,25 @@ def _mention(auteur_id: int) -> Callable[[int], bool]:
     return accepter
 
 
-def _discussion(club_id: int, auteur_id: int, auteur: str, mentions: Sequence[int]):
+def _discussion(club_id: int, canal_id: int, canal: str, auteur_id: int, auteur: str, mentions: Sequence[int],
+                abonnes: Sequence[int]):
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
         acceptes = 0
         notifies: Set[int] = set()
         etapes = [("mentions", mentions, _mention(auteur_id), f"{auteur} t'a mentionné", None),
-                  ("messages", None, MESSAGES.prendre, f"Nouveau message de {auteur}", "discussion")]
+                  ("messages", abonnes, lambda uid: MESSAGES.prendre((uid, canal_id)), f"Nouveau message de {auteur}",
+                   f"canal-{canal_id}")]
         for code, comptes, accepter, corps, tag in etapes:
-            if code == "mentions" and not mentions:
+            if not comptes:
                 continue
             cat, bilan = PAR_CODE[code], Bilan()
             tous = _choisir(cursor, club_id, cat, comptes, (auteur_id, *notifies), bilan)
             appareils = _limiter(tous, accepter)
             bilan.retenus = len(tous) - len(appareils)
             notifies |= {a["utilisateur_id"] for a in appareils}
-            _envoyer(conn, cat, appareils, "Discussion du club", corps, "/chat", tag, bilan)
+            _envoyer(conn, cat, appareils, canal, corps, f"/canal/{canal_id}", tag, bilan)
             bilan.journal(code)
             acceptes += bilan.acceptes
         if acceptes:

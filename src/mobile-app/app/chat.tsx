@@ -1,160 +1,98 @@
-import { useRef } from 'react';
-import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
-import { IconBtn } from '@/components/ui/Btn';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { Badge } from '@/components/ui/Badge';
+import { Btn } from '@/components/ui/Btn';
+import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Header } from '@/components/ui/Header';
-import { Input } from '@/components/ui/Input';
+import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
-import { C, gs, rad, sp, txt } from '@/constants/theme';
-import { MAX_MSG, tagOf, useChat } from '@/hooks/useChat';
-import type { Membre, Message } from '@/types';
+import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
+import { CANAL, useCanaux } from '@/hooks/useCanaux';
+import { useRefresh } from '@/hooks/useStats';
+import { useSession } from '@/hooks/useSession';
+import type { Canal } from '@/types';
 import { ago } from '@/utils/fmt';
 
-type BubbleProps = { m: Message; isMe: boolean; isFirst: boolean; tags: string[]; meTag: string | null };
+const Gap = () => <View style={s.gap} />;
 
-// Messages written before accounts existed, or by deleted accounts, have no author id: their name groups them.
-const who = (m?: Message) => m?.auteur_id ?? m?.auteur;
-
-export default function ChatScreen() {
-  const { club, msgs, draft, setDraft, send, isReady, err, meId, membres, sugg, pick } = useChat();
-  const byId = new Map(membres.map(m => [m.id, m]));
-  const tagsOf = (m: Message) => (m.mentions ?? []).flatMap(id => (byId.has(id) ? [tagOf(byId.get(id) as Membre)] : []));
-  const me = meId !== null ? byId.get(meId) : undefined;
-  const ref = useRef<FlatList<Message>>(null);
-  const toEnd = () => ref.current?.scrollToEnd({ animated: true });
-
-  const empty = !isReady ? (
-    <Loader />
-  ) : err ? (
-    <Empty icon="cloud-offline-outline" title="Serveur injoignable" sub={err} />
-  ) : (
-    <Empty icon="chatbubbles-outline" title="Démarrez la conversation !" sub="Les messages du club apparaîtront ici." />
-  );
+export default function CanauxScreen() {
+  const router = useRouter();
+  const { club } = useSession();
+  const { canaux, isReady, err, reload } = useCanaux();
+  const { isRefresh, refresh } = useRefresh(() => reload(true));
 
   return (
     <Screen edges={['top', 'bottom']}>
       <Header back caption={club?.nom ?? 'Club'} title="Discussion" />
-      <KeyboardAvoidingView style={gs.fill} behavior="padding">
-        <FlatList
-          ref={ref}
-          data={msgs}
-          keyExtractor={m => m.id.toString()}
-          renderItem={({ item, index }) => (
-            <Bubble
-              m={item}
-              isMe={item.auteur_id !== null && item.auteur_id === meId}
-              isFirst={who(msgs[index - 1]) !== who(item)}
-              tags={tagsOf(item)}
-              meTag={me && item.mentions?.includes(me.id) ? tagOf(me) : null}
-            />
-          )}
-          contentContainerStyle={[s.list, !msgs.length && s.grow]}
-          onContentSizeChange={toEnd}
-          onLayout={toEnd}
-          ListEmptyComponent={empty}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-        />
-        {sugg.length > 0 && (
-          <View style={s.sugg}>
-            {sugg.map(m => (
-              <Pressable
-                key={m.id}
-                onPress={() => pick(m)}
-                accessibilityRole="button"
-                style={({ pressed }) => [s.suggRow, pressed && s.pressed]}
-              >
-                <Text style={txt.body}>{`${m.prenom} ${m.nom}`}</Text>
-              </Pressable>
-            ))}
-          </View>
+      <FlatList
+        data={canaux}
+        keyExtractor={c => String(c.id)}
+        renderItem={({ item }) => (
+          <CanalRow c={item} onPress={() => router.push({ pathname: '/canal/[id]', params: { id: String(item.id) } })} />
         )}
-        <View style={[gs.row, s.bar]}>
-          <Input
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Écrire un message…"
-            maxLength={MAX_MSG}
-            wrapStyle={gs.fill}
-            returnKeyType="send"
-            submitBehavior="submit"
-            onSubmitEditing={send}
-          />
-          <IconBtn
-            icon="send"
-            size={48}
-            color={C.white}
-            bg={C.primary}
-            border={C.primary}
-            label="Envoyer"
-            onPress={send}
-            disabled={!draft.trim()}
-          />
-        </View>
-      </KeyboardAvoidingView>
+        ItemSeparatorComponent={Gap}
+        contentContainerStyle={s.list}
+        refreshControl={pull(isRefresh, refresh)}
+        ListEmptyComponent={
+          !isReady ? (
+            <Loader />
+          ) : (
+            <Empty
+              icon="cloud-offline-outline"
+              title="Serveur injoignable"
+              sub={err ?? undefined}
+              action={<Btn label="Réessayer" icon="refresh" variant="secondary" onPress={() => reload()} />}
+            />
+          )
+        }
+        ListFooterComponent={
+          canaux.length ? (
+            <Text style={[txt.sub, txt.para, s.foot]}>
+              Les canaux suivent les équipes et les rôles : un canal d’équipe réunit ses joueurs, leurs parents, le capitaine
+              et le bureau. La cloche barrée : pas de notification pour ce canal.
+            </Text>
+          ) : null
+        }
+      />
     </Screen>
   );
 }
 
-// « @Prénom Nom » of the stored mentions stands out; a mention of me even more.
-function parts(text: string, tags: string[]) {
-  if (!tags.length) return [text];
-  const re = new RegExp(`(${tags.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'g');
-  return text.split(re);
-}
-
-function Bubble({ m, isMe, isFirst, tags, meTag }: BubbleProps) {
+function CanalRow({ c, onPress }: { c: Canal; onPress: () => void }) {
+  const k = CANAL[c.type];
+  const t = tone[k.tone];
+  const d = c.dernier;
   return (
-    <View style={[s.msg, isMe ? s.mine : s.theirs, isFirst && s.first]}>
-      {!isMe && isFirst && <Text style={[txt.caption, s.author]}>{m.auteur}</Text>}
-      <View style={[s.bubble, isMe ? s.bubbleMe : s.bubbleThem]}>
-        <Text style={[s.text, isMe && s.textMe]}>
-          {parts(m.contenu, tags).map((p, i) =>
-            tags.includes(p) ? (
-              <Text key={i} style={[s.tag, p === meTag && s.tagMe]}>
-                {p}
-              </Text>
-            ) : (
-              p
-            ),
-          )}
+    <Card onPress={onPress} style={[gs.row, s.row]}>
+      <View style={[gs.center, s.tile, { backgroundColor: t.bg }]}>
+        <Ionicons name={k.icon} size={20} color={t.fg} />
+      </View>
+      <View style={[gs.fill, s.info]}>
+        <View style={[gs.row, s.top]}>
+          <Text style={[txt.body, gs.fill]} numberOfLines={1}>
+            {c.nom}
+          </Text>
+          {!!d && <Text style={[txt.sub, txt.num]}>{ago(d.date)}</Text>}
+        </View>
+        <Text style={[txt.sub, c.non_lus > 0 && s.unread]} numberOfLines={1}>
+          {d ? `${d.auteur.split(' ')[0]} : ${d.contenu}` : k.sub}
         </Text>
       </View>
-      <Text style={s.time}>{ago(m.date)}</Text>
-    </View>
+      {!c.suivi && <Ionicons name="notifications-off-outline" size={16} color={C.textMuted} accessibilityLabel="Non suivi" />}
+      {c.non_lus > 0 && <Badge label={c.non_lus > 99 ? '99+' : c.non_lus} />}
+    </Card>
   );
 }
 
 const s = StyleSheet.create({
-  list: { paddingHorizontal: sp.lg, paddingBottom: sp.md },
-  grow: { flexGrow: 1, justifyContent: 'center' },
-  msg: { maxWidth: '80%', marginTop: sp.xs },
-  first: { marginTop: sp.md },
-  mine: { alignSelf: 'flex-end', alignItems: 'flex-end' },
-  theirs: { alignSelf: 'flex-start', alignItems: 'flex-start' },
-  author: { marginBottom: sp.xs, marginLeft: sp.xs },
-  bubble: { paddingHorizontal: sp.md, paddingVertical: sp.sm, borderRadius: rad.lg },
-  bubbleMe: { backgroundColor: C.primary, borderBottomRightRadius: rad.sm / 2 },
-  bubbleThem: {
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
-    borderBottomLeftRadius: rad.sm / 2,
-  },
-  text: { color: C.textMain, fontSize: 15, lineHeight: 21, fontWeight: '500' },
-  textMe: { color: C.white },
-  time: { color: C.textMuted, fontSize: 11, marginTop: sp.xs, marginHorizontal: sp.xs },
-  tag: { fontWeight: '700', color: C.accent },
-  tagMe: { color: C.white, backgroundColor: C.accentMuted },
-  sugg: { borderTopWidth: 1, borderTopColor: C.divider, backgroundColor: C.bgCard },
-  suggRow: { paddingHorizontal: sp.lg, paddingVertical: sp.md },
-  pressed: { backgroundColor: C.bgElevated },
-  bar: {
-    gap: sp.sm,
-    paddingHorizontal: sp.lg,
-    paddingVertical: sp.sm,
-    borderTopWidth: 1,
-    borderTopColor: C.divider,
-    backgroundColor: C.bgMain,
-  },
+  list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl },
+  gap: { height: sp.sm },
+  row: { gap: sp.md },
+  tile: { width: 44, height: 44, borderRadius: rad.md },
+  info: { gap: sp.xxs },
+  top: { gap: sp.sm },
+  unread: { color: C.textMain },
+  foot: { marginTop: sp.xl, marginHorizontal: sp.xs, color: C.textMuted },
 });

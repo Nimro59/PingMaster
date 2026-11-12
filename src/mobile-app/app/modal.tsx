@@ -11,9 +11,9 @@ import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { Toggle } from '@/components/ui/Toggle';
 import { C, gs, sp, tone, txt } from '@/constants/theme';
 import { api } from '@/hooks/useApi';
-import { EVT, usePublish, type EvtKey } from '@/hooks/useFeed';
+import { EVT, POST_TYPES, usePublish, type EvtKey } from '@/hooks/useFeed';
 import { useSession } from '@/hooks/useSession';
-import type { Evenement } from '@/types';
+import type { Evenement, PostType } from '@/types';
 import { ask } from '@/utils/ask';
 import { dmy, todayFr } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
@@ -37,13 +37,16 @@ export default function Composer() {
   const [titre, setTitre] = useState('');
   const [contenu, setContenu] = useState('');
   const [isImportant, setImportant] = useState(false);
+  const [cat, setCat] = useState<PostType>('info');
   const [date, setDate] = useState(todayFr);
   const [heure, setHeure] = useState('18:00');
   const [type, setType] = useState<EvtKey>('entrainement');
   const [lieu, setLieu] = useState(club?.salle_nom || 'Salle du club');
   const [description, setDescription] = useState('');
   const [prevenir, setPrevenir] = useState(false);
+  const [reponse, setReponse] = useState(false);
   const [isTouched, setTouched] = useState(false);
+  const [isRsvpTouched, setRsvpTouched] = useState(false);
   const [motif, setMotif] = useState('');
 
   useEffect(() => {
@@ -59,6 +62,8 @@ export default function Composer() {
         setLieu(e.lieu);
         setDescription(e.description ?? '');
         setPrevenir(e.type !== 'entrainement');
+        setReponse(!!e.reponse);
+        setRsvpTouched(true);
       },
       () => {},
     );
@@ -66,13 +71,13 @@ export default function Composer() {
 
   const isPost = tab === 'post';
   const isValid = !!titre.trim() && (isPost ? !!contenu.trim() : !!date);
-  const evt = { titre, date, heure, type, lieu, description, prevenir };
+  const evt = { titre, date, heure, type, lieu, description, prevenir, reponse };
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
   const done = (isOk: boolean) => isOk && close();
 
   const onSub = async () => {
-    if (isPost) return done(await pub.addPost(titre, contenu, isImportant));
+    if (isPost) return done(await pub.addPost(titre, contenu, isImportant, cat));
     done(await (evtId ? pub.editEvent(evtId, evt) : pub.addEvent(evt)));
   };
 
@@ -87,11 +92,12 @@ export default function Composer() {
       done(await pub.delEvent(evtId));
   };
 
-  // « Prévenir » follows the type (off for a training session) until the author sets it by hand.
+  // « Prévenir » and « Réponse demandée » follow the type until the author sets them by hand.
   const pickType = (k: EvtKey) => {
     hap.tap();
     setType(k);
     if (!isTouched) setPrevenir(k !== 'entrainement');
+    if (!isRsvpTouched) setReponse(EVT.find(e => e.key === k)?.rsvp ?? false);
   };
 
   return (
@@ -122,6 +128,23 @@ export default function Composer() {
                 multiline
                 maxLength={5000}
               />
+              <View>
+                <Text style={[txt.caption, s.label]}>Catégorie</Text>
+                <Chips>
+                  {POST_TYPES.filter(t => t.key !== 'bureau' || can('bureau')).map(t => (
+                    <Chip
+                      key={t.key}
+                      label={t.label}
+                      tint={tone[t.tone]}
+                      isOn={cat === t.key}
+                      onPress={() => {
+                        hap.tap();
+                        setCat(t.key);
+                      }}
+                    />
+                  ))}
+                </Chips>
+              </View>
               {can('bureau') && (
                 <Group title="Diffusion">
                   <Row
@@ -181,6 +204,22 @@ export default function Composer() {
                 maxLength={2000}
               />
               <Group title="Diffusion">
+                <Row
+                  icon="hand-right-outline"
+                  t="accent"
+                  label="Réponse demandée"
+                  sub="Chacun indique s’il vient, avec ses accompagnants ; rappel la veille à ceux qui viennent."
+                  right={
+                    <Toggle
+                      value={reponse}
+                      label="Réponse demandée"
+                      onChange={v => {
+                        setRsvpTouched(true);
+                        setReponse(v);
+                      }}
+                    />
+                  }
+                />
                 <Row
                   icon="notifications-outline"
                   t="primary"

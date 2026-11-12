@@ -1,29 +1,41 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, Dot } from '@/components/ui/Badge';
 import { IconBtn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { C, gs, sp, txt } from '@/constants/theme';
+import { postCat, postTypeOf } from '@/hooks/useFeed';
 import type { Post } from '@/types';
 import { ago } from '@/utils/fmt';
 
-type Props = { post: Post; isHot?: boolean; onDelete?: () => void };
+type Props = { post: Post; isHot?: boolean; onMenu?: () => void };
 
-export function PostCard({ post, isHot, onDelete }: Props) {
-  const { auteur, date, titre, contenu, important } = post;
+export function PostCard({ post, isHot, onMenu }: Props) {
+  const { auteur, date, titre, contenu, important, epingle, nouveau } = post;
+  const cat = postTypeOf(post.type);
+  const isTagged = !!epingle || !!important || postCat(post.type) !== 'info';
   return (
-    <Card style={[s.card, isHot && s.hot]}>
+    <Card style={[s.card, isHot && s.hot, epingle && s.pinned]}>
       <View style={[gs.row, s.head]}>
         <Avatar name={auteur} />
         <View style={gs.fill}>
           <Text style={txt.body} numberOfLines={1}>
             {auteur}
           </Text>
-          <Text style={txt.sub}>{ago(date)}</Text>
+          <View style={[gs.row, s.when]}>
+            {!!nouveau && <Dot color={C.primary} />}
+            <Text style={[txt.sub, nouveau && s.new]}>{nouveau ? `Nouveau · ${ago(date)}` : ago(date)}</Text>
+          </View>
         </View>
-        {!!onDelete && <IconBtn icon="trash-outline" size={32} label="Supprimer l’annonce" onPress={onDelete} />}
+        {!!onMenu && <IconBtn icon="ellipsis-horizontal" size={32} label="Actions sur l’annonce" onPress={onMenu} />}
       </View>
-      {!!important && <Badge label="Importante" tone="live" icon="megaphone-outline" />}
+      {isTagged && (
+        <View style={[gs.row, s.tags]}>
+          {!!epingle && <Badge label="Épinglée" tone="live" icon="pin" />}
+          {!!important && <Badge label="Importante" tone="live" icon="megaphone-outline" />}
+          {postCat(post.type) !== 'info' && <Badge label={cat.label} tone={cat.tone} />}
+        </View>
+      )}
       <View style={s.text}>
         <Text style={txt.h2}>{titre}</Text>
         <Text style={s.body}>{contenu}</Text>
@@ -35,7 +47,11 @@ export function PostCard({ post, isHot, onDelete }: Props) {
 const s = StyleSheet.create({
   card: { gap: sp.md },
   hot: { borderColor: C.primary },
+  pinned: { borderColor: C.liveMuted },
   head: { gap: sp.md },
+  when: { gap: sp.xs },
+  new: { color: C.primary },
+  tags: { gap: sp.xs, flexWrap: 'wrap' },
   text: { gap: sp.xs },
   body: { color: C.textSub, fontSize: 15, lineHeight: 22 },
 });

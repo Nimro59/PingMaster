@@ -233,6 +233,9 @@ export type Fiche = Sportif & {
   equipes: FicheEquipe[];
 };
 
+// resultats and tournoi: automatic posts (championship, internal tournament), shown under Sportif.
+export type PostType = 'info' | 'bureau' | 'sportif' | 'jeunes' | 'resultats' | 'tournoi';
+
 export type Post = {
   id: number;
   auteur: string;
@@ -240,9 +243,15 @@ export type Post = {
   date: string;
   titre: string;
   contenu: string;
-  type?: string;
+  type?: PostType | string;
   important?: boolean;
+  epingle?: boolean;
+  nouveau?: boolean;
 };
+
+export type Rsvp = 'oui' | 'non';
+
+export type Reponse = { nom: string; statut: Rsvp; accompagnants: number };
 
 export type Evenement = {
   id: number;
@@ -255,6 +264,11 @@ export type Evenement = {
   statut?: 'prevu' | 'annule';
   motif_annulation?: string | null;
   auteur_id?: number | null;
+  reponse?: boolean;
+  ma_reponse?: { statut: Rsvp; accompagnants: number } | null;
+  attendus?: number;
+  venants?: string[];
+  reponses?: Reponse[];
 };
 
 export type Statut = 'inscription' | 'poules' | 'tableau' | 'termine';
@@ -360,12 +374,33 @@ export type Palmares = {
 
 export type Message = {
   id: number;
-  club_id?: number;
+  canal_id?: number;
   auteur_id: number | null;
   auteur: string;
   contenu: string;
   date: string;
   mentions?: number[];
+  epingle?: boolean;
+};
+
+export type CanalType = 'general' | 'equipe' | 'parents' | 'entraineurs' | 'bureau';
+
+export type Canal = {
+  id: number;
+  code: string;
+  type: CanalType;
+  nom: string;
+  non_lus: number;
+  suivi: boolean;
+  epingler: boolean;
+  dernier: { auteur: string; contenu: string; date: string } | null;
+};
+
+export type CanalVue = {
+  canal: Pick<Canal, 'id' | 'code' | 'type' | 'nom' | 'suivi' | 'epingler'> & { moderer: boolean };
+  messages: Message[];
+  epingles: Message[];
+  plus: boolean;
 };
 
 export type Membre = { id: number; prenom: string; nom: string };
@@ -383,14 +418,7 @@ export type Live = {
   set1: number;
   set2: number;
   service: number;
-};
-
-export type LiveWtt = {
-  id: string;
-  joueur1: string;
-  joueur2: string;
-  score: string;
-  statut: string;
+  rencontre_id?: number;
 };
 
 export type Role = 'membre' | 'entraineur' | 'bureau' | 'admin';
@@ -419,6 +447,8 @@ export type Moi = {
   prenom: string;
   nom: string;
   role: Role;
+  telephone: string | null;
+  annuaire: boolean;
   doit_changer_mdp: boolean;
   club: ClubInfo;
   joueurs: Lien[];
@@ -632,6 +662,7 @@ export type Covoit = {
   depart_lieu: string | null;
   depart_heure: string | null;
   commentaire: string | null;
+  telephone: string | null;
   passagers: Passager[];
 };
 
@@ -711,3 +742,64 @@ export type ImportCal = PhaseRef & {
   inchangees: number;
   erreurs: { ligne: number; motif: string }[];
 };
+
+export type MaRencontre = Rencontre & {
+  equipe: string;
+  saison: string;
+  phase: number;
+  mes: { joueur_id: number; prenom: string; dispo: Dispo | null }[];
+};
+
+export type Accueil = {
+  a_faire: { dispos: number; convocations: number; agenda: number; image: number; dossier: number };
+  convocation: Convocation | null;
+  rencontre: MaRencontre | null;
+  non_lus: { annonces: number; messages: number };
+};
+
+// Statuses only: no document and no medical detail is ever stored.
+export type DossierEtat = {
+  licence: boolean;
+  cotisation: boolean;
+  sante: boolean;
+  autorisation: boolean | null;
+  complet: boolean;
+  manque: string[];
+};
+
+type Image = { image: boolean | null; image_source: 'app' | 'papier' | null; image_le: string | null };
+
+export type SuiviLicencie = Image & {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  lien: 'moi' | 'enfant';
+  mineur: boolean;
+  repondre: boolean;
+  dossier: DossierEtat | null;
+};
+
+export type Suivi = { saison: string; licencies: SuiviLicencie[] };
+
+export type DossierLigne = Image & {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  categorie: string | null;
+  mineur: boolean;
+  type_licence: TypeLicence | null;
+  comptes: number;
+  dossier: DossierEtat | null;
+};
+
+export type Dossiers = {
+  saison: string;
+  joueurs: DossierLigne[];
+  resume: { dossiers: number; complets: number; image_oui: number; image_non: number; image_sans: number };
+};
+
+export type DocCategorie = 'club' | 'inscription' | 'autre';
+
+export type Doc = { id: number; titre: string; url: string; categorie: DocCategorie };
+
+export type Contact = { id: number; prenom: string; nom: string; telephone: string; equipes: string[] };

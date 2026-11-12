@@ -11,14 +11,14 @@ const inDays = (d: Date) => {
   return n === 1 ? 'Demain' : `Dans ${n} jours`;
 };
 
-export function NextEvent({ evt }: { evt: Agenda }) {
+export function NextEvent({ evt, onPress }: { evt: Agenda; onPress?: () => void }) {
   return (
     <View style={s.wrap}>
       <View style={gs.between}>
         <Text style={txt.caption}>Prochain événement</Text>
         {!!evt.at && <Text style={[txt.caption, txt.num, s.when]}>{inDays(evt.at)}</Text>}
       </View>
-      <EventRow evt={evt} elevated />
+      <EventRow evt={evt} elevated onPress={onPress} />
     </View>
   );
 }
