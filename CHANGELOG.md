@@ -2,6 +2,27 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.9.0] — Fin du lot 7 (P3) : tenues, sondages, signalements — 2026-11-12
+
+**Pas de nouvel APK** (`react-native-svg`, déjà dans l'APK 1.2.0, dessine les tenues) : `eas update`. L'API passe en 1.9.0.
+Décisions : `docs/plan/10-plan-lot7.md`, §5.
+
+### Serveur
+- Migration 9 « tenues_sondages » : tables `tenues`, `sondages`, `sondage_options`, `sondage_votes`, `signalements`.
+- Tenues du club : modèle de dessin validé (couleurs, motif, col, texte du maillot ; couleur et motif du short),
+  actuelle et anciennes ; écriture par le bureau. Ni commande ni photo.
+- Sondages rapides : créés par l'encadrement, un ou plusieurs choix, nominatifs ou anonymes (totaux seulement, pour
+  tous), clôture à une heure donnée ou à la main, notification facultative (nouvelle catégorie « Sondages »).
+- Signalements du matériel et de la salle : par tout membre, suivis par l'encadrement (statut, réponse).
+- Accueil : sondages à répondre, signalements ouverts (encadrement). Suppression du compte : votes effacés.
+
+### Application
+- Tenues du club : galerie (actuelle, anciennes) et studio — maillot de face et de dos avec ton nom et ton numéro,
+  short, essai libre des couleurs et motifs ; le bureau enregistre les tenues. Remplace le « Studio maillot ».
+- Sondages : vote en un geste, résultats en barres, prénoms (sauf anonyme), création par l'encadrement.
+- Matériel et salle : signaler une table, un filet, des balles… ; suivi par l'encadrement.
+- « Quoi de neuf » : les nouveautés s'affichent une fois après une mise à jour, puis dans Réglages → Nouveautés.
+
 ## [1.8.0] — Lot 7 : vie du club — 2026-11-12
 
 **Pas de nouvel APK** : l'application reste en 1.2.0 et reçoit ce lot par `eas update` (aucun module natif ajouté).

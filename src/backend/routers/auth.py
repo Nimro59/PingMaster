@@ -260,7 +260,7 @@ def retirer_rattachement(lien_id: int, u: dict = Depends(utilisateur_courant)):
 
 @router.delete("/moi")
 def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_courant)):
-    """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réponses aux événements et
+    """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réponses aux événements, votes et
     directs effacés ; messages, annonces et événements anonymisés. Les fiches licenciés restent (données du club)."""
     if not verifier(data.mdp, u["mdp_hash"]):
         raise HTTPException(status_code=400, detail="Mot de passe incorrect.")
@@ -277,7 +277,7 @@ def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_coura
                        "(SELECT id FROM appareils WHERE utilisateur_id = ?)", (u["id"],))
         cursor.execute("DELETE FROM appareils WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM preferences_notif WHERE utilisateur_id = ?", (u["id"],))
-        for table in ("canal_etats", "reponses_evenement"):
+        for table in ("canal_etats", "reponses_evenement", "sondage_votes"):
             cursor.execute(f"DELETE FROM {table} WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM lives WHERE compte_id = ?", (u["id"],))
         cursor.execute("UPDATE evenements SET auteur_id = NULL WHERE auteur_id = ?", (u["id"],))
@@ -286,7 +286,8 @@ def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_coura
         cursor.execute("DELETE FROM covoiturages WHERE conducteur_id = ?", (u["id"],))
         for table, colonne in (("creneaux", "entraineur_id"), ("presences", "pointe_par"), ("fermetures", "cree_par"),
                                ("equipes", "capitaine_id"), ("disponibilites", "maj_par"), ("passagers", "inscrit_par"),
-                               ("messages", "epingle_par"), ("droit_image", "par"), ("dossiers", "maj_par")):
+                               ("messages", "epingle_par"), ("droit_image", "par"), ("dossiers", "maj_par"),
+                               ("sondages", "auteur_id"), ("signalements", "auteur_id"), ("signalements", "traite_par")):
             cursor.execute(f"UPDATE {table} SET {colonne} = NULL WHERE {colonne} = ?", (u["id"],))
         cursor.execute("DELETE FROM utilisateur_joueurs WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("UPDATE utilisateur_joueurs SET valide_par = NULL WHERE valide_par = ?", (u["id"],))

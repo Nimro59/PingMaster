@@ -87,7 +87,11 @@ function RootStack() {
         <Stack.Screen name="documents" />
         <Stack.Screen name="dossiers" />
         <Stack.Screen name="joueur/[id]" />
-        <Stack.Screen name="maillot" />
+        <Stack.Screen name="tenues" />
+        <Stack.Screen name="studio" />
+        <Stack.Screen name="sondages" />
+        <Stack.Screen name="signalements" />
+        <Stack.Screen name="nouveautes" />
         <Stack.Screen name="scoreboard" />
         <Stack.Screen name="qui" />
         <Stack.Screen name="compte" />

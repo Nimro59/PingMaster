@@ -751,7 +751,15 @@ export type MaRencontre = Rencontre & {
 };
 
 export type Accueil = {
-  a_faire: { dispos: number; convocations: number; agenda: number; image: number; dossier: number };
+  a_faire: {
+    dispos: number;
+    convocations: number;
+    agenda: number;
+    image: number;
+    dossier: number;
+    sondages: number;
+    signalements: number;
+  };
   convocation: Convocation | null;
   rencontre: MaRencontre | null;
   non_lus: { annonces: number; messages: number };
@@ -803,3 +811,59 @@ export type DocCategorie = 'club' | 'inscription' | 'autre';
 export type Doc = { id: number; titre: string; url: string; categorie: DocCategorie };
 
 export type Contact = { id: number; prenom: string; nom: string; telephone: string; equipes: string[] };
+
+export type MotifMaillot = 'uni' | 'bande' | 'diagonale' | 'rayures' | 'cotes' | 'epaules' | 'degrade';
+export type MotifShort = 'uni' | 'bande' | 'cotes';
+export type ColForme = 'rond' | 'v' | 'polo';
+
+// Drawing model of a club outfit (colours are #RRGGBB).
+export type TenueModele = {
+  maillot: {
+    fond: string;
+    manches: string;
+    col: string;
+    col_forme: ColForme;
+    motif: MotifMaillot;
+    motif_couleur: string;
+    texte: string;
+    texte_couleur: string;
+  };
+  short: { fond: string; motif: MotifShort; motif_couleur: string };
+};
+
+export type Tenue = { id: number; nom: string; periode: string | null; actuelle: boolean; modele: TenueModele };
+
+export type SondageOption = { id: number; libelle: string; votes: number; moi: boolean; noms?: string[] };
+
+export type Sondage = {
+  id: number;
+  question: string;
+  multiple: boolean;
+  anonyme: boolean;
+  cloture: string | null;
+  ouvert: boolean;
+  cree_le: string;
+  auteur: string;
+  auteur_id: number | null;
+  gerer: boolean;
+  votants: number;
+  a_vote: boolean;
+  options: SondageOption[];
+};
+
+export type SignalCategorie = 'table' | 'filet' | 'separations' | 'balles' | 'eclairage' | 'sol' | 'vestiaires' | 'autre';
+export type SignalStatut = 'ouvert' | 'en_cours' | 'resolu';
+
+export type Signalement = {
+  id: number;
+  categorie: SignalCategorie;
+  objet: string | null;
+  detail: string;
+  statut: SignalStatut;
+  reponse: string | null;
+  cree_le: string;
+  maj_le: string;
+  auteur: string;
+  moi: boolean;
+  gerer: boolean;
+};

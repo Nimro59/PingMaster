@@ -4,6 +4,7 @@ import { FlatList, StyleSheet, View } from 'react-native';
 import { EventRow } from '@/components/club/EventRow';
 import { EventSheet } from '@/components/club/EventSheet';
 import { IdentitySheet } from '@/components/club/IdentitySheet';
+import { NewsSheet } from '@/components/club/NewsSheet';
 import { NextEvent } from '@/components/club/NextEvent';
 import { NotifCard } from '@/components/club/NotifCard';
 import { PostCard } from '@/components/club/PostCard';
@@ -143,6 +144,8 @@ export default function Home() {
       list.current?.scrollToOffset({ offset: 0 });
     },
     compte: () => router.push('/compte'),
+    sondages: () => router.push('/sondages'),
+    signalements: () => router.push('/signalements'),
   });
   const nonLus = acc?.non_lus.messages ?? 0;
 
@@ -264,6 +267,7 @@ export default function Home() {
             : undefined
         }
       />
+      <NewsSheet />
       <Sheet visible={!!menu} onClose={() => setMenu(null)} title="Annonce" sub={menu?.titre}>
         {!!menu && (
           <View style={s.menu}>
@@ -281,7 +285,7 @@ export default function Home() {
   );
 }
 
-type Go = { dispos: () => void; convoc: () => void; agenda: () => void; compte: () => void };
+type Go = Record<'dispos' | 'convoc' | 'agenda' | 'compte' | 'sondages' | 'signalements', () => void>;
 
 function todoOf(acc: Accueil | null, go: Go): Todo[] {
   if (!acc) return [];
@@ -318,6 +322,22 @@ function todoOf(acc: Accueil | null, go: Go): Todo[] {
       label: 'Droit à l’image à renseigner',
       sub: 'Autorises-tu les photos du club ? Sans réponse, c’est non.',
       onPress: go.compte,
+    },
+    a.sondages > 0 && {
+      key: 'sondages',
+      icon: 'stats-chart-outline',
+      t: 'primary',
+      label: `${plural(a.sondages, 'sondage')} à répondre`,
+      sub: 'Donne ton avis en un geste',
+      onPress: go.sondages,
+    },
+    a.signalements > 0 && {
+      key: 'signalements',
+      icon: 'construct-outline',
+      t: 'live',
+      label: `${plural(a.signalements, 'signalement')} de matériel`,
+      sub: 'Table, filet, balles… à prendre en charge',
+      onPress: go.signalements,
     },
     a.dossier > 0 && {
       key: 'dossier',

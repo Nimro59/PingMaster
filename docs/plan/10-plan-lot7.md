@@ -54,3 +54,26 @@ Lot réalisé le 12/11/2026. Spécification : section « Lot 7 » de `02-specs-j
 - Le canal d'une équipe n'existe que pour les équipes de la phase en cours (ou de la dernière phase saisie, l'été).
 - Droit à l'image : recueilli, mais aucune photo n'est encore publiée dans l'app ; pas d'export de la liste.
 - L'export vers le calendrier ajoute l'événement tel qu'il est : une modification ultérieure n'est pas reportée.
+
+## 5. Fin du lot 7 (P3), même jour
+
+| Sujet | Décision de Gabriel (12/11/2026) |
+| :--- | :--- |
+| Tenue du club | Les tenues sont comprises dans la licence : **aucune commande**. Modélisation et visualisation des tenues (t-shirt et short), l'actuelle et les anciennes. Gabriel enverra des photos : Claude les entrera comme tenues (réglages du dessin), via Réglages → Tenues du club (bureau) ou l'API. |
+| Salle | **Pas de créneaux** : la salle est ouverte à tous (même d'autres clubs) quand quelqu'un qui a la clé est là. Idée pour plus tard : un bouton « salle ouverte » activé par un porteur de clé. |
+| Matériel | **Pas de prêt** ; seulement le signalement du matériel classique abîmé (tables, filets…). |
+| Sondages | Créés par l'encadrement ; votes visibles (prénoms) ou anonymes au choix du créateur. |
+| Nouveautés | Fenêtre « Quoi de neuf » une fois après chaque mise à jour notable (`constants/nouveautes.ts`, mémorisée sur le téléphone), historique dans Réglages. |
+
+Livré : API 1.9.0, migration 9 (tables neuves seulement), sans nouvel APK.
+
+**Essais sur le téléphone**
+
+- Réglages → Tenues du club : galerie vide au départ (« Essayer le studio ») ; bureau : « + », dessin (couleurs, motif,
+  col, texte), nom, période, « Tenue actuelle », Enregistrer. Studio : De face / De dos, flocage NOM + N°.
+- Réglages → Sondages : « + » (encadrement), choix, plusieurs choix, anonyme, clôture, Prévenir ; voter, changer,
+  retirer son vote ; Clore, Supprimer. Accueil : « N sondages à répondre ».
+- Réglages → Matériel et salle : Signaler (catégorie, où, quoi) ; encadrement : toucher un signalement → statut et
+  réponse. Accueil de l'encadrement : « N signalements de matériel ».
+- Au premier lancement après la mise à jour : fenêtre « Quoi de neuf ? » ; Réglages → Nouveautés.
+

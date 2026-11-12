@@ -1,0 +1,29 @@
+export type Nouveaute = { cle: string; date: string; titre: string; items: string[] };
+
+// Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
+export const NOUVEAUTES: Nouveaute[] = [
+  {
+    cle: 'lot7-fin',
+    date: '12/11/2026',
+    titre: 'Tenues, sondages et matériel',
+    items: [
+      'Tenues du club : la tenue actuelle et les anciennes, de face et de dos, avec ton nom et ton numéro.',
+      'Sondages : réponds en un geste (date d’un repas, choix d’un créneau) ; l’encadrement les lance.',
+      'Matériel et salle : signale une table abîmée, un filet cassé ou des balles qui manquent.',
+      'Cet écran : les nouveautés de chaque mise à jour, à retrouver dans Réglages.',
+    ],
+  },
+  {
+    cle: 'lot7',
+    date: '12/11/2026',
+    titre: 'La vie du club',
+    items: [
+      'Accueil « Aujourd’hui » : ce qu’il te reste à faire, ta prochaine rencontre et ta dispo en un geste.',
+      'Discussion par canaux : Général, ton équipe, parents des jeunes, entraîneurs, bureau.',
+      'Agenda : « Je viens » (avec accompagnants), rappel la veille, « Ajouter à mon agenda ».',
+      'Annonces par catégorie, épinglées et marquées « Nouveau ».',
+      'Mon compte : téléphone et annuaire, droit à l’image, dossier d’inscription.',
+      'Réglages : annuaire et documents du club.',
+    ],
+  },
+];

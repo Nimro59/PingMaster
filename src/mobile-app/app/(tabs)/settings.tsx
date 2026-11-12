@@ -82,9 +82,23 @@ export default function SettingsScreen() {
           <Row
             icon="shirt-outline"
             t="accent"
-            label="Studio maillot"
-            sub="Personnaliser un maillot"
-            onPress={() => router.push('/maillot')}
+            label="Tenues du club"
+            sub="Actuelle et anciennes, avec ton flocage"
+            onPress={() => router.push('/tenues')}
+          />
+          <Row
+            icon="stats-chart-outline"
+            t="primary"
+            label="Sondages"
+            sub="Date d’un repas, choix d’un créneau"
+            onPress={() => router.push('/sondages')}
+          />
+          <Row
+            icon="construct-outline"
+            t="live"
+            label="Matériel et salle"
+            sub="Signaler une table, un filet, des balles"
+            onPress={() => router.push('/signalements')}
           />
           <Row
             icon="radio-outline"
@@ -163,6 +177,16 @@ export default function SettingsScreen() {
             )}
           </Group>
         )}
+
+        <Group title="Application">
+          <Row
+            icon="sparkles-outline"
+            t="accent"
+            label="Nouveautés"
+            sub="Ce qui a changé à chaque mise à jour"
+            onPress={() => router.push('/nouveautes')}
+          />
+        </Group>
 
         <View style={s.about}>
           <Text style={[s.foot, txt.num]}>PingMaster v{VERSION}</Text>

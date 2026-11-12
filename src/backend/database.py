@@ -818,6 +818,60 @@ def _vie_du_club(cursor):
                        [(_jour_ancien(maj) or jour, jid) for jid, maj in cursor.fetchall()])
 
 
+def _tenues_sondages(cursor):
+    """Fin du lot 7 (P3) : tenues du club (modèle de dessin en JSON, ni photo ni commande), sondages rapides (choix et
+    votes), signalements du matériel et de la salle."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS tenues (
+        id {pk},
+        club_id INTEGER NOT NULL DEFAULT 1,
+        nom TEXT NOT NULL,
+        periode TEXT,
+        actuelle INTEGER NOT NULL DEFAULT 0,
+        modele TEXT NOT NULL,
+        maj_le TEXT NOT NULL
+    )""")
+    # auteur_id sans clé étrangère : compte supprimable ; cloture : heure de Paris « AAAA-MM-JJTHH:MM »
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS sondages (
+        id {pk},
+        club_id INTEGER NOT NULL DEFAULT 1,
+        auteur_id INTEGER,
+        question TEXT NOT NULL,
+        multiple INTEGER NOT NULL DEFAULT 0,
+        anonyme INTEGER NOT NULL DEFAULT 0,
+        cloture TEXT,
+        clos_le TEXT,
+        cree_le TEXT NOT NULL
+    )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS sondage_options (
+        id {pk},
+        sondage_id INTEGER NOT NULL REFERENCES sondages(id),
+        libelle TEXT NOT NULL,
+        ordre INTEGER NOT NULL
+    )""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS sondage_votes (
+        sondage_id INTEGER NOT NULL REFERENCES sondages(id),
+        option_id INTEGER NOT NULL REFERENCES sondage_options(id),
+        utilisateur_id INTEGER NOT NULL REFERENCES utilisateurs(id),
+        vote_le TEXT NOT NULL,
+        PRIMARY KEY (option_id, utilisateur_id)
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_votes_sondage ON sondage_votes(sondage_id, utilisateur_id)")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS signalements (
+        id {pk},
+        club_id INTEGER NOT NULL DEFAULT 1,
+        auteur_id INTEGER,
+        categorie TEXT NOT NULL,
+        objet TEXT,
+        detail TEXT NOT NULL,
+        statut TEXT NOT NULL DEFAULT 'ouvert',
+        reponse TEXT,
+        traite_par INTEGER,
+        cree_le TEXT NOT NULL,
+        maj_le TEXT NOT NULL
+    )""")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -840,6 +894,7 @@ MIGRATIONS = [
     (6, "championnat", _championnat),
     (7, "tournois", _tournois),
     (8, "vie_du_club", _vie_du_club),
+    (9, "tenues_sondages", _tenues_sondages),
 ]
 
 

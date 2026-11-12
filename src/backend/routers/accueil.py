@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends
 import canaux
 import push
 from database import get_db_connection
-from routers import championnat, dossiers, vestiaire
-from securite import utilisateur_courant
+from routers import championnat, dossiers, signalements, sondages, vestiaire
+from securite import a_le_role, utilisateur_courant
 
 router = APIRouter()
 
@@ -14,7 +14,8 @@ router = APIRouter()
 @router.get("/accueil")
 def lire_accueil(u: dict = Depends(utilisateur_courant)):
     """À faire : dispos, convocations à confirmer, réponses attendues à l'agenda, droit à l'image à donner, dossiers
-    incomplets (une fois le suivi de la saison commencé par le bureau)."""
+    incomplets (une fois le suivi de la saison commencé par le bureau), sondages ouverts sans réponse, signalements
+    ouverts (encadrement)."""
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -29,12 +30,15 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         conn.commit()
         messages = sum(canaux.non_lus(cursor, u, [c["id"] for c in vus]).values())
         annonces = vestiaire.nouveaux(cursor, u)
+        a_voter = sondages.a_repondre(cursor, u)
+        signales = signalements.ouverts(cursor, u["club_id"]) if a_le_role(u, "entraineur") else 0
     finally:
         conn.close()
     return {
         "a_faire": {"dispos": champ["dispos"], "convocations": champ["convocations"], "agenda": agenda,
                     "image": sum(1 for x in licencies if x["repondre"] and x["image"] is None),
-                    "dossier": sum(1 for x in licencies if x["dossier"] and not x["dossier"]["complet"])},
+                    "dossier": sum(1 for x in licencies if x["dossier"] and not x["dossier"]["complet"]),
+                    "sondages": a_voter, "signalements": signales},
         "convocation": champ["convocation"],
         "rencontre": champ["rencontre"],
         "non_lus": {"annonces": annonces, "messages": messages},

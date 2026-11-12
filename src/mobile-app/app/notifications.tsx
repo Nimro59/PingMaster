@@ -15,6 +15,7 @@ const ICON: Record<string, [IconName, Tone]> = {
   championnat: ['people-circle-outline', 'primary'],
   tournois: ['trophy-outline', 'accent'],
   agenda: ['hand-right-outline', 'success'],
+  sondages: ['stats-chart-outline', 'primary'],
   evenements: ['calendar-outline', 'primary'],
   mentions: ['at-outline', 'accent'],
   messages: ['chatbubbles-outline', 'muted'],

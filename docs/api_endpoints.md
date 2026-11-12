@@ -18,7 +18,7 @@
 6. [Licenciés : import et gestion (bureau)](#6-licenciés--import-et-gestion-bureau)
 7. [Entraînements, présences et assiduité](#7-entraînements-présences-et-assiduité)
 8. [Championnat par équipes](#8-championnat-par-équipes)
-9. [Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers](#9-vie-du-club--accueil-annonces-agenda-documents-annuaire-dossiers)
+9. [Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers, tenues, sondages, signalements](#9-vie-du-club--accueil-annonces-agenda-documents-annuaire-dossiers-tenues-sondages-signalements)
 10. [Messagerie par canaux](#10-messagerie-par-canaux)
 11. [Tournois internes](#11-tournois-internes)
 12. [Scores en direct](#12-scores-en-direct)
@@ -600,20 +600,20 @@ J-3 (joueurs des équipes de la phase sans réponse pour la journée), rappel la
 
 ---
 
-## 9. Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers
+## 9. Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers, tenues, sondages, signalements
 
 ### Accueil « Aujourd'hui »
 
 `GET /accueil` (membre) : une seule requête pour l'accueil (le serveur gratuit met une cinquantaine de secondes à se réveiller).
 
 ```text
-{ a_faire: { dispos, convocations, agenda, image, dossier },   // nombres
+{ a_faire: { dispos, convocations, agenda, image, dossier, sondages, signalements },   // nombres
   convocation: Convocation|null,                              // la prochaine convocation de mes joueurs (§8)
   rencontre: Rencontre & { equipe, saison, phase, mes: [{ joueur_id, prenom, dispo: "dispo"|"incertain"|"indispo"|null }] }|null,
   non_lus: { annonces, messages } }
 ```
 
-* `dispos` : dispos manquantes de mes joueurs (moi, mes enfants) membres d'une équipe de la phase en cours, pour les journées à venir ; `convocations` : convocations publiées non encore confirmées ni déclinées ; `agenda` : événements à venir, réponse demandée, sans réponse de ma part ; `image` : licenciés pour lesquels je dois répondre au droit à l'image ; `dossier` : dossiers incomplets de mes licenciés, **une fois le suivi de la saison commencé** par le bureau (au moins un dossier).
+* `dispos` : dispos manquantes de mes joueurs (moi, mes enfants) membres d'une équipe de la phase en cours, pour les journées à venir ; `convocations` : convocations publiées non encore confirmées ni déclinées ; `agenda` : événements à venir, réponse demandée, sans réponse de ma part ; `image` : licenciés pour lesquels je dois répondre au droit à l'image ; `dossier` : dossiers incomplets de mes licenciés, **une fois le suivi de la saison commencé** par le bureau (au moins un dossier) ; `sondages` : sondages ouverts où je n'ai pas voté ; `signalements` : signalements ouverts (encadrement seulement, `0` pour un membre).
 * `rencontre` : prochaine rencontre (non exempte) des équipes où joue un de mes licenciés ou dont je suis capitaine ; la dispo se donne avec `PUT /dispos` (§8).
 * `non_lus.messages` : total des non-lus de mes canaux (§10) ; `non_lus.annonces` : annonces des autres publiées depuis ma dernière lecture.
 
@@ -674,6 +674,53 @@ DossierLigne   = Image & { joueur_id, prenom, nom, categorie, mineur, type_licen
 | `PUT` | `/admin/dossiers/{joueur_id}` | bureau | Pièces envoyées seulement (les autres gardent leur valeur). `409` pour un non-licencié. | `{"saison"?: "2027-2028", "licence"?: true, "cotisation"?: true, "sante"?: true, "autorisation"?: true}` |
 | `PUT` | `/admin/droit-image/{joueur_id}` | bureau | Réponse papier (`source` `papier`) ; `null` efface la réponse. | `{"autorise": true}` |
 | `POST` | `/admin/dossiers/relance` | bureau | Notification « Dossier d'inscription » (catégorie `annonces`, lien `/compte`) aux comptes rattachés des licenciés dont le dossier de la saison est incomplet : « Léo : il manque cotisation, attestation santé. ». Une relance par licencié et par jour au plus. Réponse `{"relances", "sans_compte"}`. | `{"joueur_ids": [12, 15]}` (1 à 500) |
+
+### Tenues du club
+
+Modélisation et visualisation seulement (décision de Gabriel du 12/11/2026 : les tenues sont comprises dans la licence, aucune commande). L'application dessine maillot (de face et de dos, avec un flocage d'aperçu jamais enregistré) et short.
+
+```text
+Tenue  = { id, nom, periode: str|null, actuelle: bool, modele: Modele }
+Modele = { maillot: { fond, manches, col, col_forme: "rond"|"v"|"polo", motif: "uni"|"bande"|"diagonale"|"rayures"|"cotes"|"epaules"|"degrade",
+                      motif_couleur, texte (24 caractères), texte_couleur },
+           short:   { fond, motif: "uni"|"bande"|"cotes", motif_couleur } }      // couleurs "#RRGGBB"
+```
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/tenues` | membre | Tenues actuelles d'abord, puis par période (la plus récente d'abord, sans période en dernier). | — |
+| `POST` | `/tenues` | bureau | Ajoute une tenue. Dessin incomplet, couleur ou motif inconnu, champ en trop : `422`. Valeurs par défaut : `uni`, col `rond`, sans texte. | `{"nom": "Tenue 2024", "periode"?: "Depuis 2024", "actuelle"?: true, "modele": Modele}` |
+| `PATCH` | `/tenues/{id}` | bureau | Champs envoyés seulement ; `periode` vide l'efface ; `nom` ou `modele` à `null` : `400`. | mêmes champs, facultatifs |
+| `DELETE` | `/tenues/{id}` | bureau | Retire la tenue de la galerie. | — |
+
+### Sondages rapides
+
+Créés par l'encadrement ; votes nominatifs ou anonymes au choix du créateur (décision de Gabriel du 12/11/2026). Anonyme : **personne** ne voit qui a voté quoi, pas même l'auteur (seulement les totaux).
+
+```text
+Sondage = { id, question, multiple, anonyme, cloture: "AAAA-MM-JJTHH:MM"|null, ouvert, cree_le, auteur ("Prénom N."), auteur_id,
+            gerer (auteur, bureau, admin), votants, a_vote,
+            options: [{ id, libelle, votes, moi, noms?: ["Léa M."] (absent si anonyme) }] }
+```
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/sondages` | membre | Ouverts d'abord, puis clos ; du plus récent au plus ancien. | — |
+| `POST` | `/sondages` | entraineur | Crée un sondage (2 à 10 choix, distincts sans tenir compte de la casse : sinon `400`) ; clôture à l'heure de Paris, déjà passée : `400`. `prevenir` : notification `sondages` à tout le club, sauf l'auteur (lien `/sondages`). | `{"question": "Date du repas ?", "options": ["Sam. 19 juin", "Sam. 26 juin"], "multiple"?: false, "anonyme"?: false, "cloture"?: "2027-06-01T20:00", "prevenir"?: true}` |
+| `PUT` | `/sondages/{id}/vote` | membre | Remplace mon vote ; liste vide : vote retiré. Plusieurs choix sur un sondage à choix unique, ou choix d'un autre sondage : `400` ; sondage clos : `409`. Renvoie le sondage. | `{"options": [12]}` |
+| `POST` | `/sondages/{id}/cloture` | auteur, bureau, admin | Clôt à la main (`409` si déjà clos). | — |
+| `DELETE` | `/sondages/{id}` | auteur, bureau, admin | Supprime le sondage, ses choix et ses votes. | — |
+
+### Signalements du matériel et de la salle
+
+Tout membre signale ; l'encadrement suit le traitement. Ni prêt de matériel ni créneaux de salle (décision de Gabriel du 12/11/2026 : la salle est ouverte à tous).
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/signalements` | membre | Ouverts, en cours, puis résolus depuis moins d'un mois : `[{"id", "categorie", "objet", "detail", "statut", "reponse", "cree_le", "maj_le", "auteur" ("Prénom N."), "moi", "gerer"}]`. | — |
+| `POST` | `/signalements` | membre | `categorie` : `table`, `filet`, `separations`, `balles`, `eclairage`, `sol`, `vestiaires`, `autre` ; `objet` 60 caractères ; `detail` 1 à 500. | `{"categorie": "filet", "objet"?: "Table 4", "detail": "Pince cassée."}` |
+| `PATCH` | `/signalements/{id}` | entraineur | Statut (`ouvert`, `en_cours`, `resolu` ; `null` : `400`) et réponse (vide : effacée). | `{"statut"?: "en_cours", "reponse"?: "Pince commandée"}` |
+| `DELETE` | `/signalements/{id}` | auteur (tant qu'il est `ouvert`), bureau, admin | Retire le signalement (`409` pour l'auteur une fois pris en charge). | — |
 
 ---
 
@@ -794,6 +841,7 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
 | Discussion (liste des canaux, canal) | `useCanaux` | `GET /canaux`, `GET`/`POST /canaux/{id}/messages`, `GET /canaux/{id}/membres`, `PUT /canaux/{id}/suivi`, `POST /messages/{id}/epingle`, `DELETE /messages/{id}` |
 | Réglages → Annuaire, Documents du club | `useDocs` | `GET /annuaire`, `GET/POST/PATCH/DELETE /documents…` |
+| Réglages → Tenues du club (galerie, studio : face, dos, flocage d'aperçu, dessin), Sondages, Matériel et salle | `useVie` | `GET/POST/PATCH/DELETE /tenues…`, `GET/POST /sondages`, `PUT /sondages/{id}/vote`, `POST …/cloture`, `DELETE /sondages/{id}`, `GET/POST /signalements`, `PATCH`/`DELETE /signalements/{id}` |
 | Réglages → Suivi administratif (bureau) | `useSuivi` | `GET /admin/dossiers`, `PUT /admin/dossiers/{id}`, `PUT /admin/droit-image/{id}`, `POST /admin/dossiers/relance` |
 | Live & arbitrage | `useLive`, `useTournoi` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` ; direct d'un match de tournoi (`tournoi-{id}`) : `POST /tournois/match` à la fin (organisateur) ; direct d'une rencontre : `rencontre_id` |
 | Indicateur serveur | `useServer` | `GET /` |
@@ -810,9 +858,9 @@ Service d'envoi : `push.py` → API Expo (`exp.host`), lots de 100, en tâche de
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone (10 au plus par compte). Un jeton déjà connu passe au compte connecté. `422` si jeton ou plateforme invalides. | `{"token": "ExponentPushToken[…]", "plateforme": "android"}` |
 | `POST` | `/appareils/retrait` | **sans session** | Retire le téléphone qui détient ce jeton (déconnexion, autorisation retirée). Réponse toujours identique ; 30 par heure et par adresse IP (`429`). | `{"token": "ExponentPushToken[…]"}` |
-| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat`, `tournois`, `agenda` (« Mes inscriptions à l'agenda ») et `messages` (« Messages des canaux suivis ») activées par défaut ; `evenements` et `mentions` coupées par défaut. | — |
+| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat`, `tournois`, `agenda` (« Mes inscriptions à l'agenda »), `sondages` et `messages` (« Messages des canaux suivis ») activées par défaut ; `evenements` et `mentions` coupées par défaut. | — |
 | `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue). | `{"active": true}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo). | — |
 | `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
-Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 · Léa M. », aux joueurs appelés et à l'arbitre).
+Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier), `/sondages` (nouveau sondage), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 · Léa M. », aux joueurs appelés et à l'arbitre).

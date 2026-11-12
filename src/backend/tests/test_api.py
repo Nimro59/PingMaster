@@ -182,7 +182,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == [1, 2, 3, 4, 5, 6, 7, 8], f"schema_version = [1, 2, 3, 4, 5, 6, 7, 8] (passage {passage})")
+        ok(versions() == list(range(1, 10)), f"schema_version = [1 … 9] (passage {passage})")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -260,11 +260,19 @@ if vierge:
            and {"inactif_depuis", "anonymise_le"} <= cols("joueurs"), "migration 8 : nouvelles colonnes")
         ok(sql("SELECT reponse FROM evenements") == [(0,)] and sql("SELECT DISTINCT inactif_depuis FROM joueurs") == [(None,)],
            "migration 8 : ancien événement sans réponse demandée ; joueurs actifs sans date d'inactivité")
+        ok(cols("tenues") == {"id", "club_id", "nom", "periode", "actuelle", "modele", "maj_le"}
+           and cols("sondages") == {"id", "club_id", "auteur_id", "question", "multiple", "anonyme", "cloture", "clos_le",
+                                    "cree_le"}
+           and cols("sondage_options") == {"id", "sondage_id", "libelle", "ordre"}
+           and cols("sondage_votes") == {"sondage_id", "option_id", "utilisateur_id", "vote_le"}
+           and cols("signalements") == {"id", "club_id", "auteur_id", "categorie", "objet", "detail", "statut", "reponse",
+                                        "traite_par", "cree_le", "maj_le"}, "migration 9 : tables (colonnes exactes)")
     conn = database.get_db_connection()
     database._notifications(conn.cursor())
     database._entrainements(conn.cursor())
     database._championnat(conn.cursor())
     database._vie_du_club(conn.cursor())
+    database._tenues_sondages(conn.cursor())
     conn.commit()
     conn.close()
     ok(sql("SELECT COUNT(*) FROM regles") == [(14,)], "migration 6 rejouée : sans effet")
@@ -403,7 +411,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.8.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.9.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -675,6 +683,8 @@ with TestClient(api.app) as anon:
     ENTRAINEUR = [
         ("POST", "/vestiaire", {"titre": "T", "contenu": "C"}),
         ("POST", "/vestiaire/1/epingle", {"epingle": True}),
+        ("POST", "/sondages", {"question": "Q", "options": ["a", "b"]}),
+        ("PATCH", "/signalements/1", {"statut": "resolu"}),
         ("POST", "/evenements", {"titre": "E", "date": "2026-12-01"}),
         ("POST", "/tournois", {"nom": "Interdit"}),
         ("POST", f"/tournois/{t2}/generation", None),
@@ -696,7 +706,10 @@ with TestClient(api.app) as anon:
               ("POST", "/admin/dossiers/relance", {"joueur_ids": [1]}),
               ("POST", "/documents", {"titre": "T", "url": "https://club.example/doc"}),
               ("PATCH", "/documents/1", {"titre": "Pirate"}),
-              ("DELETE", "/documents/1", None)]
+              ("DELETE", "/documents/1", None),
+              ("POST", "/tenues", {"nom": "T"}),
+              ("PATCH", "/tenues/1", {"nom": "Pirate"}),
+              ("DELETE", "/tenues/1", None)]
     RATTACHEMENTS = [("GET", "/admin/rattachements", None), ("POST", "/admin/rattachements/1/valider", {"accepte": True})]
     ADMIN_SEUL = [
         ("GET", "/admin/utilisateurs", None),
@@ -724,7 +737,7 @@ with TestClient(api.app) as anon:
     ok(get("/moi", tok("mem")).json()["role"] == "membre", "rôle inchangé")
     for path in ("/joueurs", "/vestiaire", "/evenements", "/tournois", "/stats/assiduite", "/club", "/lives", "/chat",
                  f"/tournois/{t2}/participants", f"/tournois/{t2}/poules", "/moi", "/chat/membres", "/moi/notifications",
-                 "/accueil", "/canaux", "/documents", "/annuaire", "/moi/suivi"):
+                 "/accueil", "/canaux", "/documents", "/annuaire", "/moi/suivi", "/tenues", "/sondages", "/signalements"):
         ok(get(path, tok("mem")).status_code == 200, f"lecture membre {path}")
     r = get("/club", tok("mem"))
     ok(set(r.json()) == CHAMPS_CLUB and "code_defini" not in r.json(), "GET /club pour un membre")
@@ -2287,6 +2300,7 @@ with TestClient(api.app) as anon:
               {"categorie": "championnat", "libelle": "Championnat", "active": True},
               {"categorie": "tournois", "libelle": "Tournois internes", "active": True},
               {"categorie": "agenda", "libelle": "Mes inscriptions à l'agenda", "active": True},
+              {"categorie": "sondages", "libelle": "Sondages", "active": True},
               {"categorie": "evenements", "libelle": "Événements", "active": False},
               {"categorie": "mentions", "libelle": "Mentions", "active": False},
               {"categorie": "messages", "libelle": "Messages des canaux suivis", "active": True}]
@@ -2296,7 +2310,7 @@ with TestClient(api.app) as anon:
     r = choisir("wb", "evenements", {"active": True})
     ok(r.status_code == 200 and r.json() == {"categorie": "evenements", "libelle": "Événements", "active": True},
        f"réponse : la catégorie modifiée {r.text}")
-    ok(get("/moi/notifications", tok("wb")).json() == [*DEFAUT[:5], {**DEFAUT[5], "active": True}, *DEFAUT[6:]],
+    ok(get("/moi/notifications", tok("wb")).json() == [*DEFAUT[:6], {**DEFAUT[6], "active": True}, *DEFAUT[7:]],
        "seule cette catégorie change")
     ok(choisir("wb", "evenements", {"active": True}).status_code == 200
        and nb("preferences_notif", "utilisateur_id = ?", (WB,)) == 1, "même valeur deux fois : une seule ligne")
@@ -2403,7 +2417,8 @@ with TestClient(api.app) as anon:
     ok([(c.code, c.libelle, c.defaut, c.priorite, c.ttl) for c in push.CATEGORIES] == [
         ("annonces", "Annonces importantes", True, "high", 259200), ("entrainements", "Entraînements", True, "high", 86400),
         ("championnat", "Championnat", True, "high", 172800), ("tournois", "Tournois internes", True, "high", 3600),
-        ("agenda", "Mes inscriptions à l'agenda", True, "high", 86400), ("evenements", "Événements", False, "high", 259200),
+        ("agenda", "Mes inscriptions à l'agenda", True, "high", 86400), ("sondages", "Sondages", True, "normal", 259200),
+        ("evenements", "Événements", False, "high", 259200),
         ("mentions", "Mentions", False, "high", 86400),
         ("messages", "Messages des canaux suivis", True, "normal", 86400)],
        "catégories : libellés, défauts, priorité, durée")
@@ -2447,7 +2462,7 @@ with TestClient(api.app) as anon:
        "catégorie réactivée : présent ; un seul choix enregistré par catégorie")
     for code in ("evenements", "mentions"):
         ok(annonce(categorie=code) == set() and expo.appels == [], f"{code} : coupée par défaut, aucun appel")
-    for code in ("agenda", "messages"):
+    for code in ("agenda", "sondages", "messages"):
         ok(annonce(categorie=code) == TOUS, f"{code} : active par défaut (lot 7)")
     pref("xc", "evenements", 1)
     ok(annonce(categorie="evenements") == {JC1}, "événements : seulement qui les a activés")
@@ -5297,7 +5312,8 @@ with TestClient(api.app) as anon:
     # --- AE12. Accueil : à faire, prochaine rencontre et ma dispo, convocation
     acc = accueil7("a7")
     ok(set(acc) == {"a_faire", "convocation", "rencontre", "non_lus"}
-       and set(acc["a_faire"]) == {"dispos", "convocations", "agenda", "image", "dossier"}, f"forme de l'accueil {acc}")
+       and set(acc["a_faire"]) == {"dispos", "convocations", "agenda", "image", "dossier", "sondages", "signalements"},
+       f"forme de l'accueil {acc}")
     ok(acc["a_faire"]["dispos"] == 1 and acc["convocation"] is None
        and (acc["rencontre"]["id"], acc["rencontre"]["equipe"], acc["rencontre"]["saison"], acc["rencontre"]["phase"],
             acc["rencontre"]["mes"]) == (R7, "Ouroux Sept", "2027-2028", 1, [{"joueur_id": JA, "prenom": "Adam", "dispo": None}]),
@@ -5386,6 +5402,188 @@ with TestClient(api.app) as anon:
     ok(fiche7(JW)[7] == "2025-10-02", "inactif : date de la dernière modification de sa fiche")
 
 entrainements.maintenant, push.maintenant = heure_ent7, heure_push7
+push.reinitialiser()
+expo.vider()
+
+# =====================================================================
+# AF. Fin du lot 7 (P3) : tenues du club, sondages rapides, signalements du matériel. Heure de Paris réglable
+#     (samedi 20/11/2027) ; comptes et contenus inventés.
+# =====================================================================
+H8 = [datetime(2027, 11, 20, 10, 0, tzinfo=PARIS)]
+heure_ent8, heure_push8 = entrainements.maintenant, push.maintenant
+entrainements.maintenant = lambda: H8[0]
+push.maintenant = lambda: H8[0].astimezone(timezone.utc)
+for table in ("tickets_push", "appareils", "preferences_notif"):
+    sql(f"DELETE FROM {table}")
+push.reinitialiser()
+expo.vider()
+securite.reinitialiser_limite()
+
+MAILLOT = {"fond": "#1D4ED8", "manches": "#FFFFFF", "col": "#FFFFFF", "col_forme": "v", "motif": "diagonale",
+           "motif_couleur": "#F59E0B", "texte": "J.S. OUROUX", "texte_couleur": "#FFFFFF"}
+SHORT = {"fond": "#111827", "motif": "bande", "motif_couleur": "#1D4ED8"}
+MODELE = {"maillot": MAILLOT, "short": SHORT}
+
+
+def envoyes8():
+    par = defaultdict(list)
+    for m_ in expo.messages():
+        par[TOK8[m_["to"]]].append((m_["channelId"], m_["title"], m_["body"], m_["data"]["lien"]))
+    expo.appels.clear()
+    return dict(par)
+
+
+with TestClient(api.app) as anon:
+    for cle, prenom, role in (("s1", "Sam", None), ("s2", "Sarah", None), ("se", "Sylvain", "entraineur"),
+                              ("sb", "Sophie", "bureau")):
+        nouveau_compte(cle, prenom, "Sondage", role)
+    S1, S2, SE, SB = (U[k]["id"] for k in ("s1", "s2", "se", "sb"))
+    TOK8 = {appareil(k, f"{k}-8")[1]: k for k in ("s1", "s2", "se", "sb")}
+
+    # --- AF1. Tenues : dessin (couleurs, motif, col, texte), actuelle et anciennes ; bureau seulement pour écrire
+    r = post("/tenues", tok("sb"), json={"nom": " Tenue 2024 ", "periode": "Depuis 2024", "actuelle": True, "modele": MODELE})
+    ok(r.status_code == 200 and r.json() == {"id": r.json()["id"], "nom": "Tenue 2024", "periode": "Depuis 2024",
+                                             "actuelle": True, "modele": MODELE}, f"tenue actuelle {r.text}")
+    T1 = r.json()["id"]
+    ok(post("/tenues", tok("se"), json={"nom": "T", "modele": MODELE}).status_code == 403, "entraîneur : 403")
+    for libelle, m_ in (("couleur", {**MODELE, "maillot": {**MAILLOT, "fond": "bleu"}}),
+                        ("motif", {**MODELE, "maillot": {**MAILLOT, "motif": "zebre"}}),
+                        ("col", {**MODELE, "maillot": {**MAILLOT, "col_forme": "roule"}}),
+                        ("texte", {**MODELE, "maillot": {**MAILLOT, "texte": "X" * 25}}),
+                        ("champ inconnu", {**MODELE, "chaussettes": {"fond": "#FFFFFF"}}),
+                        ("short absent", {"maillot": MAILLOT})):
+        ok(post("/tenues", tok("sb"), json={"nom": "T", "modele": m_}).status_code == 422, f"dessin invalide : {libelle}")
+    simple = {"maillot": {"fond": "#DC2626", "manches": "#DC2626", "col": "#000000", "motif_couleur": "#000000",
+                          "texte_couleur": "#FFFFFF"}, "short": {"fond": "#000000", "motif_couleur": "#000000"}}
+    r = post("/tenues", tok("sb"), json={"nom": "Tenue rouge", "periode": "2018-2024", "modele": simple})
+    ok(r.json()["modele"]["maillot"]["motif"] == "uni" and r.json()["modele"]["maillot"]["col_forme"] == "rond"
+       and r.json()["modele"]["short"]["motif"] == "uni" and r.json()["modele"]["maillot"]["texte"] == "",
+       "valeurs par défaut du dessin : uni, col rond, sans texte")
+    T2 = r.json()["id"]
+    T3 = post("/tenues", tok("sb"), json={"nom": "Très ancienne", "modele": simple}).json()["id"]
+    ok([t["id"] for t in get("/tenues", tok("s1")).json() if t["id"] in (T1, T2, T3)] == [T1, T2, T3],
+       "galerie : actuelle d'abord, puis par période (sans période en dernier)")
+    r = patch(f"/tenues/{T1}", tok("sb"), json={"periode": "", "nom": "Tenue bleue"})
+    ok(r.status_code == 200 and (r.json()["nom"], r.json()["periode"], r.json()["actuelle"]) == ("Tenue bleue", None, True),
+       "modification : nom, période effacée, le reste inchangé")
+    ok(patch(f"/tenues/{T1}", tok("sb"), json={"modele": None}).status_code == 400
+       and patch(f"/tenues/{T1}", tok("sb"), json={"nom": None}).status_code == 400, "dessin et nom obligatoires")
+    ok(patch("/tenues/999999", tok("sb"), json={"nom": "x"}).status_code == 404, "tenue inconnue : 404")
+    ok(req("DELETE", f"/tenues/{T3}", tok("sb")).status_code == 200 and req("DELETE", f"/tenues/{T3}", tok("sb")).status_code == 404,
+       "tenue supprimée")
+
+    # --- AF2. Sondages : encadrement ; un ou plusieurs choix ; nominatif ou anonyme ; clôture
+    QR = {"question": "Date du repas de fin de saison ?", "options": ["Sam. 19 juin", "Sam. 26 juin", "Dim. 27 juin"]}
+    r = post("/sondages", tok("se"), json={**QR, "prevenir": True})
+    ok(r.status_code == 200, f"sondage créé {r.text}")
+    d = r.json()
+    SQ, (O1, O2, O3) = d["id"], [o["id"] for o in d["options"]]
+    ok({k: d[k] for k in ("question", "multiple", "anonyme", "cloture", "ouvert", "auteur", "gerer", "votants", "a_vote")}
+       == {"question": QR["question"], "multiple": False, "anonyme": False, "cloture": None, "ouvert": True,
+           "auteur": "Sylvain S.", "gerer": True, "votants": 0, "a_vote": False}
+       and d["options"][0] == {"id": O1, "libelle": "Sam. 19 juin", "votes": 0, "moi": False, "noms": []},
+       f"forme d'un sondage {d}")
+    ok(envoyes8() == {k: [("sondages", "Sondage : Date du repas de fin de saison ?", "Donne ton avis dans l'app.", "/sondages")]
+                      for k in ("s1", "s2", "sb")}, "« Prévenir » : tout le club sauf l'auteur, catégorie sondages")
+    for libelle, corps, statut in (("un seul choix", {"question": "Q", "options": ["a"]}, 422),
+                                   ("11 choix", {"question": "Q", "options": [str(i) for i in range(11)]}, 422),
+                                   ("question vide", {"question": " ", "options": ["a", "b"]}, 422),
+                                   ("choix en double", {"question": "Q", "options": ["Oui", " oui "]}, 400),
+                                   ("clôture passée", {"question": "Q", "options": ["a", "b"], "cloture": "2027-11-20T09:59"}, 400),
+                                   ("clôture illisible", {"question": "Q", "options": ["a", "b"], "cloture": "20/11/2027"}, 422)):
+        ok(post("/sondages", tok("se"), json=corps).status_code == statut, f"sondage refusé : {libelle} ({statut})")
+    ok(envoyes8() == {}, "sans « Prévenir » ou refusé : aucune notification")
+
+    def vote(qui, sid, *opts):
+        return req("PUT", f"/sondages/{sid}/vote", tok(qui), json={"options": list(opts)})
+
+    def opt(d_, oid):
+        return next(o for o in d_["options"] if o["id"] == oid)
+
+    r = vote("s1", SQ, O2)
+    ok(r.status_code == 200 and opt(r.json(), O2) == {"id": O2, "libelle": "Sam. 26 juin", "votes": 1, "moi": True,
+                                                      "noms": ["Sam S."]}
+       and r.json()["a_vote"] and r.json()["votants"] == 1 and not r.json()["gerer"], f"vote nominatif {r.text}")
+    ok(vote("s1", SQ, O1, O2).status_code == 400 and vote("s1", SQ, 999999).status_code == 400,
+       "un seul choix ; choix inconnu : 400")
+    r = vote("s1", SQ, O1)
+    ok((opt(r.json(), O1)["votes"], opt(r.json(), O2)["votes"]) == (1, 0), "vote changé : l'ancien choix est retiré")
+    r = vote("s2", SQ, O1)
+    ok(opt(r.json(), O1)["noms"] == ["Sam S.", "Sarah S."] and r.json()["votants"] == 2, "prénoms de ceux qui ont choisi")
+    ok(get("/accueil", tok("s2")).json()["a_faire"]["sondages"] == 0 and vote("s2", SQ).json()["a_vote"] is False
+       and get("/accueil", tok("s2")).json()["a_faire"]["sondages"] == 1, "vote retiré : de nouveau à faire")
+    r = post("/sondages", tok("sb"), json={"question": "Créneaux du stage ?", "options": ["Lundi", "Mardi", "Jeudi"],
+                                           "multiple": True, "anonyme": True, "cloture": "2027-11-21T20:00"})
+    SA, (L, M_, J) = r.json()["id"], [o["id"] for o in r.json()["options"]]
+    r = vote("s1", SA, L, J, L)
+    ok(r.status_code == 200 and [o["votes"] for o in r.json()["options"]] == [1, 0, 1] and r.json()["votants"] == 1
+       and all("noms" not in o for o in r.json()["options"]), "choix multiples, anonyme : totaux seulement")
+    ok(all("noms" not in o for o in next(x for x in get("/sondages", tok("sb")).json() if x["id"] == SA)["options"]),
+       "anonyme aussi pour son auteur (bureau)")
+    H8[0] = datetime(2027, 11, 21, 20, 0, tzinfo=PARIS)
+    r = vote("s2", SA, M_)
+    ok(r.status_code == 409 and r.json()["detail"] == "Sondage clos : le vote est fermé.", "clôture atteinte : vote fermé")
+    ok(next(x for x in get("/sondages", tok("s1")).json() if x["id"] == SA)["ouvert"] is False, "sondage clos")
+    lst = get("/sondages", tok("s1")).json()
+    ok([x["ouvert"] for x in lst] == sorted((x["ouvert"] for x in lst), reverse=True), "ouverts d'abord")
+    r = post(f"/sondages/{SQ}/cloture", tok("s1"))
+    ok(r.status_code == 403 and r.json()["detail"] == "Action réservée : auteur du sondage, bureau ou admin.",
+       "un membre ne clôt pas")
+    ok(post(f"/sondages/{SQ}/cloture", tok("se")).json()["ouvert"] is False
+       and post(f"/sondages/{SQ}/cloture", tok("se")).status_code == 409, "l'auteur clôt ; déjà clos : 409")
+    ok(req("DELETE", f"/sondages/{SQ}", tok("s1")).status_code == 403
+       and req("DELETE", f"/sondages/{SQ}", tok("sb")).status_code == 200
+       and nb("sondage_votes", "sondage_id = ?", (SQ,)) == 0 and nb("sondage_options", "sondage_id = ?", (SQ,)) == 0,
+       "le bureau supprime : votes et choix effacés")
+    ok(req("PUT", "/sondages/999999/vote", tok("s1"), json={"options": []}).status_code == 404, "sondage inconnu : 404")
+
+    # --- AF3. Signalements : tout membre ; suivi par l'encadrement ; retrait par l'auteur tant que rien n'est fait
+    r = post("/signalements", tok("s1"), json={"categorie": "filet", "objet": " Table 4 ", "detail": "Pince du filet cassée."})
+    x = r.json()
+    ok(r.status_code == 200 and {k: x[k] for k in ("categorie", "objet", "detail", "statut", "reponse", "auteur", "moi",
+                                                   "gerer")}
+       == {"categorie": "filet", "objet": "Table 4", "detail": "Pince du filet cassée.", "statut": "ouvert", "reponse": None,
+           "auteur": "Sam S.", "moi": True, "gerer": False}, f"signalement {r.text}")
+    SG = x["id"]
+    for corps in ({"categorie": "robot", "detail": "x"}, {"categorie": "table", "detail": " "},
+                  {"categorie": "table", "detail": "x" * 501}, {"categorie": "table", "objet": "x" * 61, "detail": "x"}):
+        ok(post("/signalements", tok("s1"), json=corps).status_code == 422, f"signalement invalide {str(corps)[:40]}")
+    vu = next(y for y in get("/signalements", tok("s2")).json() if y["id"] == SG)
+    ok(not vu["moi"] and not vu["gerer"] and vu["auteur"] == "Sam S.", "visible des membres, avec « Prénom N. »")
+    ok(get("/accueil", tok("se")).json()["a_faire"]["signalements"] >= 1
+       and get("/accueil", tok("s2")).json()["a_faire"]["signalements"] == 0, "accueil : signalements ouverts pour l'encadrement")
+    ok(patch(f"/signalements/{SG}", tok("s2"), json={"statut": "resolu"}).status_code == 403, "un membre ne traite pas")
+    avant = get("/accueil", tok("se")).json()["a_faire"]["signalements"]
+    r = patch(f"/signalements/{SG}", tok("se"), json={"statut": "en_cours", "reponse": " Pince commandée "})
+    ok(r.status_code == 200 and (r.json()["statut"], r.json()["reponse"], r.json()["gerer"]) == ("en_cours", "Pince commandée", True)
+       and get("/accueil", tok("se")).json()["a_faire"]["signalements"] == avant - 1, "pris en charge, réponse")
+    ok(patch(f"/signalements/{SG}", tok("se"), json={"statut": None}).status_code == 400, "statut obligatoire")
+    r = req("DELETE", f"/signalements/{SG}", tok("s1"))
+    ok(r.status_code == 409 and r.json()["detail"] == "Déjà pris en charge : il ne peut plus être retiré.",
+       "pris en charge : l'auteur ne le retire plus")
+    SG2 = post("/signalements", tok("s1"), json={"categorie": "balles", "detail": "Plus de balles d'entraînement."}).json()["id"]
+    ok(req("DELETE", f"/signalements/{SG2}", tok("s2")).status_code == 403
+       and req("DELETE", f"/signalements/{SG2}", tok("s1")).status_code == 200, "l'auteur retire le sien, pas un autre")
+    patch(f"/signalements/{SG}", tok("se"), json={"statut": "resolu"})
+    ok(next(y for y in get("/signalements", tok("s2")).json() if y["id"] == SG)["statut"] == "resolu", "résolu : encore affiché")
+    sql("UPDATE signalements SET maj_le = ? WHERE id = ?", (push.horodatage(push.maintenant() - timedelta(days=31)), SG))
+    ok(SG not in {y["id"] for y in get("/signalements", tok("s2")).json()}, "résolu depuis plus d'un mois : masqué")
+    SG3 = post("/signalements", tok("s2"), json={"categorie": "eclairage", "detail": "Néon qui clignote."}).json()["id"]
+    ok(req("DELETE", f"/signalements/{SG3}", tok("sb")).status_code == 200, "le bureau retire tout signalement")
+
+    # --- AF4. Suppression du compte : votes effacés, sondages et signalements anonymes
+    SV = post("/sondages", tok("se"), json={"question": "Tournoi de Noël ?", "options": ["Oui", "Non"]}).json()
+    vote("s2", SV["id"], SV["options"][0]["id"])
+    SG4 = post("/signalements", tok("s2"), json={"categorie": "table", "detail": "Table 2 rayée."}).json()["id"]
+    ok(req("DELETE", "/moi", tok("s2"), json={"mdp": MDP}).status_code == 200
+       and nb("sondage_votes", "utilisateur_id = ?", (S2,)) == 0
+       and next(y for y in get("/signalements", tok("s1")).json() if y["id"] == SG4)["auteur"] == "Ancien membre",
+       "compte supprimé : votes effacés, signalement « Ancien membre »")
+    ok(req("DELETE", "/moi", tok("se"), json={"mdp": MDP}).status_code == 200
+       and next(x for x in get("/sondages", tok("s1")).json() if x["id"] == SV["id"])["auteur"] == "Ancien membre",
+       "auteur supprimé : sondage gardé, « Ancien membre »")
+
+entrainements.maintenant, push.maintenant = heure_ent8, heure_push8
 push.reinitialiser()
 expo.vider()
 
