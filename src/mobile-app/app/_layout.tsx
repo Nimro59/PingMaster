@@ -92,6 +92,12 @@ function RootStack() {
         <Stack.Screen name="seance/[id]" />
         <Stack.Screen name="groupes" />
         <Stack.Screen name="assiduite" />
+        <Stack.Screen name="tournoi" />
+        <Stack.Screen name="equipe/[id]" />
+        <Stack.Screen name="rencontre/[id]" />
+        <Stack.Screen name="compo/[id]" />
+        <Stack.Screen name="dispos" />
+        <Stack.Screen name="championnat" />
       </Stack.Protected>
       <Stack.Protected guard={isAuth}>
         <Stack.Screen name="mdp" />

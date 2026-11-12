@@ -16,6 +16,7 @@ from securite import exiger
 router = APIRouter()
 
 CHEMIN_IMPORT = "/admin/licencies/import"
+CHEMINS_ENVOI = (CHEMIN_IMPORT, "/championnat/import")  # imports de fichier : licenciés, calendrier
 # Au-delà de 1 Mio, Starlette écrirait le fichier reçu dans un fichier temporaire sur disque
 MAX_ENVOI = 1024 * 1024
 INCONNUE = "Taille du fichier inconnue (en-tête Content-Length manquant)."
@@ -70,14 +71,14 @@ async def _refus(statut: int, motif: str, scope, receive, send):
 
 
 class LimiteEnvoi:
-    """Middleware ASGI de l'import : un envoi de taille inconnue (411) ou annoncé trop gros (413) est refusé
+    """Middleware ASGI des imports : un envoi de taille inconnue (411) ou annoncé trop gros (413) est refusé
     avant la lecture du corps, donc avant la vérification du compte ; les octets reçus sont aussi comptés."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if not (scope["type"] == "http" and scope["method"] == "POST" and scope["path"] == CHEMIN_IMPORT):
+        if not (scope["type"] == "http" and scope["method"] == "POST" and scope["path"] in CHEMINS_ENVOI):
             await self.app(scope, receive, send)
             return
         entetes = dict(scope["headers"])

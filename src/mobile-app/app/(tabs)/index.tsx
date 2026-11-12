@@ -8,6 +8,7 @@ import { NotifCard } from '@/components/club/NotifCard';
 import { PostCard } from '@/components/club/PostCard';
 import { SeanceCard } from '@/components/club/SeanceCard';
 import { ServerStatus } from '@/components/club/ServerStatus';
+import { HomeChamp } from '@/components/equipes/HomeChamp';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
@@ -155,6 +156,7 @@ export default function Home() {
               onOpen={id => router.push({ pathname: '/seance/[id]', params: { id: String(id) } })}
               onLink={() => router.push('/qui')}
             />
+            <HomeChamp />
             {!!next && <NextEvent evt={next} />}
             <Segmented
               opts={[

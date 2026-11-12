@@ -2,11 +2,11 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (barème des points, catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import) |
-| **Version** | 1.4.0 |
+| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (barème des points, catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
+| **Version** | 1.6.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
-| **Dernière mise à jour** | 9 novembre 2026 (lot 2) |
+| **Dernière mise à jour** | 12 novembre 2026 (lot 5) |
 
 ## Sommaire
 
@@ -17,12 +17,13 @@
 5. [Joueurs, classement et fiches](#5-joueurs-classement-et-fiches)
 6. [Licenciés : import et gestion (bureau)](#6-licenciés--import-et-gestion-bureau)
 7. [Entraînements, présences et assiduité](#7-entraînements-présences-et-assiduité)
-8. [Vie du club : vestiaire et agenda](#8-vie-du-club--vestiaire-et-agenda)
-9. [Messagerie](#9-messagerie)
-10. [Tournois internes](#10-tournois-internes)
-11. [Scores en direct](#11-scores-en-direct)
-12. [Correspondance écrans de l'application ↔ routes](#12-correspondance-écrans-de-lapplication--routes)
-13. [Notifications et tâche quotidienne](#13-notifications-et-tâche-quotidienne)
+8. [Championnat par équipes](#8-championnat-par-équipes)
+9. [Vie du club : vestiaire et agenda](#9-vie-du-club--vestiaire-et-agenda)
+10. [Messagerie](#10-messagerie)
+11. [Tournois internes](#11-tournois-internes)
+12. [Scores en direct](#12-scores-en-direct)
+13. [Correspondance écrans de l'application ↔ routes](#13-correspondance-écrans-de-lapplication--routes)
+14. [Notifications et tâche quotidienne](#14-notifications-et-tâche-quotidienne)
 
 ---
 
@@ -43,7 +44,7 @@ Toutes les requêtes et réponses sont en JSON (`Content-Type: application/json`
 
 ### Rôles
 
-Un compte a un rôle, dans cet ordre : `membre` < `entraineur` < `bureau` < `admin`. La colonne **Rôle** des tableaux indique le rôle **minimal** requis. Un rôle insuffisant répond `403` avec `{"detail": "Action réservée : entraîneur."}` (ou `bureau.`, `admin.`). Le rôle de « capitaine » d'équipe arrivera au lot 5.
+Un compte a un rôle, dans cet ordre : `membre` < `entraineur` < `bureau` < `admin`. La colonne **Rôle** des tableaux indique le rôle **minimal** requis. Un rôle insuffisant répond `403` avec `{"detail": "Action réservée : entraîneur."}` (ou `bureau.`, `admin.`). Être **capitaine** se règle par équipe (§8) : un compte membre peut composer et saisir les résultats de son équipe.
 
 ### Club
 
@@ -110,11 +111,12 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 ```text
 Club    = { id, nom, numero_affiliation: str|null, ville: str|null, salle_nom: str|null, salle_adresse: str|null }
 Lien    = { id, joueur_id, nom, prenom, lien: "moi"|"enfant", statut: "en_attente"|"valide"|"refuse" }
-Moi     = { id, email, prenom, nom, role, doit_changer_mdp: bool, club: Club, joueurs: Lien[], equipes: [] }
+Equipe  = { id, nom, numero, capitaine: bool }
+Moi     = { id, email, prenom, nom, role, doit_changer_mdp: bool, club: Club, joueurs: Lien[], equipes: Equipe[] }
 Session = { jeton: str, utilisateur: Moi }
 ```
 
-Dans `Lien`, `nom` et `prenom` sont ceux du **licencié** rattaché. `equipes` reste vide jusqu'au lot 5. Aucun hash (mot de passe, code club) n'est jamais renvoyé.
+Dans `Lien`, `nom` et `prenom` sont ceux du **licencié** rattaché. `equipes` : équipes de la phase en cours dont le compte est capitaine ou où joue l'un de ses licenciés rattachés (§8). Aucun hash (mot de passe, code club) n'est jamais renvoyé.
 
 ### Routes
 
@@ -232,7 +234,8 @@ Fiche      = Joueur + { classe, clt, progression, depuis, rang: int|null, phase:
 * **`rang`** (fiche) : 1 + nombre de joueurs classés actifs ayant strictement plus de points (ex æquo au même rang).
 * **`phases`** (fiche) : dernière valeur connue de chaque phase, les 8 plus récentes, avec l'écart à la phase précédente (`delta`, `null` pour la toute première).
 * **`historique`** (fiche) : toutes les valeurs de `points_historique`, par date.
-* **`tournois`** (fiche) : tournois du club où le joueur est inscrit, du plus récent au plus ancien. `equipes` reste vide jusqu'au lot 5.
+* **`tournois`** (fiche) : tournois du club où le joueur est inscrit, du plus récent au plus ancien.
+* **`equipes`** (fiche) : équipes de la saison en cours, de son effectif ou en renfort dans une composition, `[{id, nom, phase, division, titulaire (null : renfort), rencontres}]` (§8).
 * **`assiduite`** : `null` = jamais pointé ; clé absente = masquée (§1).
 
 Exemple de réponse de `GET /classement`, vue par un membre sans lien avec ces joueurs (l'assiduité de Léa, catégorie `B2`, est masquée) :
@@ -493,7 +496,129 @@ L'`assiduite` du classement et des fiches (§5) suit ces règles sur la **saison
 
 ---
 
-## 8. Vie du club : vestiaire et agenda
+## 8. Championnat par équipes
+
+Depuis le lot 5. Une **équipe** appartient à une phase (`saison` « 2026-2027 », `phase` 1 ou 2, dates de `fftt.py`) et à un
+championnat (`masculin`, ouvert aux féminines, ou `feminin`). Son **numéro** suit la hiérarchie du club (1 = la plus haute
+division) : le brûlage en dépend. Le **capitaine** est un compte désigné par le bureau : il compose, publie, saisit le
+résultat et le rang de **son** équipe, et change la date, l'heure, le lieu ou le report de ses rencontres (sinon `403`
+« Action réservée : capitaine de l'équipe ou bureau. »). Le bureau et l'admin font tout. Une **rencontre** porte un numéro de
+journée (celui du tableau de correspondance de l'échelon) ; une journée sans adversaire est une rencontre `issue = "exempt"`
+(adversaire « Exempt »). Toutes les dates suivent l'heure de Paris.
+
+### Lecture et disponibilités
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/championnat?saison=&phase=` | membre | Phase en cours par défaut. `{saison, phase, courante: {saison, phase}, equipes: [EquipeVue], convocations: [Convocation], dispos_a_donner, capitaine, journees: [{journee, date}]}`. `convocations` : rencontres à venir dont la composition publiée compte un joueur du compte ; `dispos_a_donner` : couples (joueur du compte membre d'une équipe, journée à venir) sans réponse ; `journees` : première date de chaque journée, exempts exclus. Saison mal formée : `400` ou `422`. | — |
+| `GET` | `/equipes/{id}` | membre | `Equipe` + `{bilan, gere, joueurs: [{joueur_id, prenom, nom, points, categorie, titulaire, rencontres}], rencontres: [Rencontre]}` ; `rencontres` d'un joueur : feuilles où il figure dans cette équipe. Statuts `etranger`, `mute`, `mutation_exceptionnelle`, `club_quitte` : bureau et capitaines de la phase seulement. | — |
+| `GET` | `/rencontres/{id}` | membre | `RencontreDetail`. La composition n'est visible qu'une fois publiée (brouillon : capitaine et bureau) ; le statut de chaque convocation : capitaine, bureau, et chacun pour ses joueurs. | — |
+| `GET` | `/dispos?saison=&phase=` | membre | `{saison, phase, journees: [{journee, date, passee}], joueurs: [{joueur_id, prenom, nom, equipe, dispos: [{journee, statut, commentaire}]}]}` pour soi et ses enfants rattachés. | — |
+| `PUT` | `/dispos` | membre (voir règle) | Disponibilité d'une journée (`dispo`, `incertain`, `indispo` ; `null` : retour à « pas de réponse »). Membre : soi et ses enfants, jusqu'au jour de la journée (`409` « Journée passée. ») ; capitaine d'une équipe de la phase ou bureau : tout joueur actif, à tout moment (réponse reçue de vive voix). `maj_par` garde l'auteur. | `{"saison": "2026-2027", "phase": 1, "joueur_id": 7, "journee": 3, "statut": "incertain", "commentaire": "Travail le samedi"}` |
+
+### Composition, convocations, contrôles
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/rencontres/{id}/candidats` | capitaine, bureau | Tableau du capitaine : tous les licenciés actifs (sans les non-licenciés), joueurs de l'équipe d'abord (titulaires, puis par dispo et par points), avec `equipe`, `dispo`, `commentaire`, `brule_en`, `matchs` (participations antérieures `[{journee, numero}]`), `deja` (équipe où il est déjà aligné pour la journée) et ses statuts ; plus `compo` et ses `alertes`. | — |
+| `POST` | `/rencontres/{id}/controle` | capitaine, bureau | Avertissements d'une composition envisagée, sans rien enregistrer : `{alertes: [Alerte]}`. | `{"joueurs": [3, 8, 12, 5]}` |
+| `PUT` | `/rencontres/{id}/composition` | capitaine, bureau | Composition dans l'ordre (`nb_joueurs` au plus, `400` ; doublon `400` ; licencié inactif `404` ; rencontre jouée `409`). `publier` ou composition déjà publiée : les joueurs ajoutés reçoivent leur convocation, les joueurs retirés (sauf ceux qui avaient décliné) sont prévenus ; une réponse déjà donnée est gardée. Rencontre passée : personne n'est prévenu. Réponse : `RencontreDetail` + `alertes`. | `{"joueurs": [3, 8, 12, 5], "publier": true}` |
+| `POST` | `/rencontres/{id}/reponse` | membre (soi, ses enfants convoqués), capitaine, bureau | `confirme` ou `decline` ; un refus prévient le capitaine (« Refus · Ouroux 1 »). Pas de convocation publiée ou rencontre jouée : `409` ; joueur non convoqué : `404`. | `{"joueur_id": 8, "statut": "decline"}` |
+
+**Contrôles réglementaires** (`championnat.py`, règles validées par Gabriel, JA1, le 12/11/2026, d'après les règlements FFTT
+2025) : toujours des avertissements, jamais un blocage. `Alerte = {code, niveau: "alerte"|"info", joueur_id|null, message}`.
+La qualification s'apprécie à la date initiale (RS II.110) : comptent les journées de numéro inférieur, jouées ou à venir
+avec une composition publiée (convocations déclinées et rencontres reportées exclues).
+
+| Code | Règle | Valeur par défaut (table `regles`) |
+| :--- | :--- | :--- |
+| `brulage` | R1 (RS II.112.1) : sur la feuille de 2 rencontres de la phase, un joueur ne joue plus dans une équipe de numéro supérieur à la 2e plus petite où il a joué (J1 en 1, J2 en 3 : brûlé en 3). Information « après cette rencontre, X sera brûlé en équipe 2 » quand cela l'écarte de son équipe. Remis à zéro à chaque phase. | `brulage` = 2 |
+| `journee`, `meme_jour` | R2 : une seule rencontre par journée, quelle que soit la date ; le même jour aussi. « (brouillon) » quand l'autre composition n'est pas publiée. | `une_par_journee` = 1 |
+| `j2` | R3 : en J2, au plus 1 joueur (équipe de 4 ou moins) ou 2 ayant joué la J1 dans une équipe de numéro inférieur. | `j2_max_4` = 1, `j2_max_6` = 2 |
+| `meme_poule` | R4 : deux équipes du club dans la même division et la même poule : un joueur qui a joué pour l'une ne joue pas pour l'autre. | `meme_poule` = 1 |
+| `forfait` | R5 (RS II.112.2) : forfait de l'équipe en J1, alors en J2 personne qui a joué la J1 ailleurs ; forfait à une autre journée, alors ses joueurs de la journée précédente ne jouent pas dans une équipe de numéro supérieur. Exempt ou victoire par forfait : la feuille saisie compte ; sans feuille au bout de 8 jours, les joueurs de la journée précédente de l'équipe. | `forfaits` = 1 |
+| `etrangers` | R6 (RG II.609) : 1 étranger au plus (équipe de 4 ou moins), 2 au-delà. | `etrangers_max_4` = 1, `etrangers_max_6` = 2 |
+| `mutes`, `mutation` | R7 (RG II.610) : mutés sans limite ; RG II.608.1 : mutation exceptionnelle, alerte si le club quitté figure parmi les adversaires de l'équipe dans la phase. | `mutes_max` = vide, `mutation_exceptionnelle` = 1 |
+| `licence` | R8 : licence Loisir (« à requalifier en Compétition »), non-licencié ou fiche inactive. | `licence` = 1 |
+| `incomplete` | R9 : moins de joueurs que la formule de l'équipe. | `incomplete` = 1 |
+| `points` | R10 (RS II.112.4) : points hors des bornes d'une division (ex. CD71 : 550 au plus en D4, saisi par le bureau). | `points_min`, `points_max` par division |
+| `dispo` | R11 : convoqué indisponible (alerte), incertain ou sans réponse (information). | `dispo` = 1 |
+| `feminines` | R12 (RS II.112.3) : brûlage séparé ; une joueuse alignée la même journée dans les deux championnats, sauf dérogation et dates différentes. | `feminines_derogation` = 0 |
+
+### Résultats et classement
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `PUT` | `/rencontres/{id}/resultat` | capitaine, bureau | Score (obligatoire sans `issue`, `400`), ou `issue` : `forfait_pour`, `forfait_contre`, `penalite` (score facultatif) ; compte rendu (2 000 caractères) ; `joueurs` : la feuille si elle diffère de la composition (remplace la composition, statut `confirme`, personne n'est prévenu). Avant la date : `400` (sauf forfait) ; exempt : `409`. Quand toutes les rencontres de la journée (hors reportées et exempts) ont leur résultat : annonce « Résultats du week-end · J3 » dans le vestiaire (`type = "resultats"`, une seule par journée grâce à `posts.cle`, mise à jour si un résultat change ; aucune notification). | `{"issue": null, "score_pour": 8, "score_contre": 6, "compte_rendu": "…"}` |
+| `DELETE` | `/rencontres/{id}/resultat` | capitaine, bureau | Retour à « prévue » (erreur de saisie) ; `409` sans résultat. | — |
+| `PUT` | `/equipes/{id}/rang` | capitaine, bureau | Rang dans la poule, saisi à la main (`null` : non renseigné). | `{"rang": 2}` |
+
+`bilan` = `{joues, points, victoires, nuls, defaites}` : points-rencontre RS I.201 (victoire 3, nul 2, défaite 1, pénalité ou
+forfait 0 ; victoire par forfait 3).
+
+### Gestion (bureau et admin)
+
+| Méthode | Route | Description | Corps |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/equipes` | Crée une équipe (phase en cours par défaut ; `nom` par défaut : nom du club et numéro ; `nb_joueurs` de 2 à 6, 4 par défaut). Numéro déjà pris dans la phase et le championnat : `409` ; capitaine qui n'est pas un compte actif du club : `400`. | `{"numero": 1, "division": "R3", "poule": "A", "capitaine_id": 12}` |
+| `PATCH` | `/equipes/{id}` | Numéro, nom, division, poule, formule, capitaine (`null` : retiré). | champs de `POST` |
+| `DELETE` | `/equipes/{id}` | Avec ses rencontres prévues ; `409` si une rencontre est jouée (elle compte pour le brûlage). | — |
+| `PUT` | `/equipes/{id}/joueurs` | Effectif (licenciés actifs) ; un joueur ajouté quitte son ancienne équipe de la phase, dans le même championnat. | `{"joueurs": [{"joueur_id": 3, "titulaire": true}]}` |
+| `POST` | `/championnat/copie` | Recopie dans une phase vide (`409` sinon) les équipes de la phase précédente : numéros, noms, divisions, poules, capitaines, effectifs actifs. | `{"saison": "2026-2027", "phase": 2}` |
+| `GET` | `/championnat/comptes` | Comptes actifs `[{id, prenom, nom}]`, pour désigner les capitaines. | — |
+| `POST` | `/rencontres` | Ajoute une rencontre ; même journée pour la même équipe : `409`. `exempt` (ou adversaire « Exempt ») : `issue = "exempt"`. | `{"equipe_id": 1, "journee": 3, "date": "2026-11-21", "heure": "17:00", "domicile": true, "adversaire": "TT Mâcon 2", "lieu": "Salle", "adresse": "…"}` |
+| `PATCH` | `/rencontres/{id}` | Bureau : tout, dont `juge_arbitre_id` (un JA de la liste des officiels, `400` sinon) ; capitaine : `date`, `heure`, `lieu`, `adresse`, `statut` (`prevue` ou `reportee`), autre champ `403`. Rencontre jouée : seuls le JA, le lieu et l'adresse changent (`409`). Composition publiée et `prevenir` (vrai par défaut) : les convoqués sont prévenus d'un changement de date, d'heure, de lieu ou d'un report. | `{"heure": "16:00", "prevenir": true}` |
+| `DELETE` | `/rencontres/{id}` | Avec sa composition et son covoiturage ; `409` si jouée. | — |
+| `POST` | `/championnat/import?saison=&phase=&simulation=true` | Calendrier en CSV (`;` ou `,`, UTF-8 ou Windows-1252) ou `.xlsx`, mêmes limites que l'import des licenciés (1 Mo, `411`/`413`, classeur protégé contre les « bombes zip »). Colonnes reconnues : `Équipe` (le dernier nombre de la cellule), `Journée` (« J3 » ou 3), `Date` (JJ/MM/AAAA, JJ/MM/AA, AAAA-MM-JJ), `Dom/Ext` (D, E, Domicile, Extérieur…), `Adversaire` (obligatoires), `Heure` (17:00, 17h, 17h30), `Salle`, `Adresse`, `Championnat` (pour départager deux équipes de même numéro). Réponse : `{simulation, saison, phase, nouvelles, modifiees, inchangees, erreurs: [{ligne, motif}]}` ; une rencontre est retrouvée par équipe et journée ; une rencontre jouée n'est jamais modifiée ; les erreurs ne reprennent aucune valeur du fichier. `simulation=false` applique. | fichier `fichier` (multipart) |
+| `GET` | `/championnat/joueurs` | Licenciés actifs (hors non-licenciés) et leurs statuts de la saison : `{joueur_id, prenom, nom, points, etranger, mute, mutation_exceptionnelle, club_quitte}`. | — |
+| `PATCH` | `/championnat/joueurs/{id}` | `etranger` (compte comme étranger au sens de RG II.609 : **aucune nationalité n'est enregistrée**), `mute` (pour la saison en cours), `mutation_exceptionnelle`, `club_quitte`. | `{"mute": true, "club_quitte": "Louhans"}` |
+| `PUT` | `/championnat/regles` | Valeur d'une règle (`404` inconnue ; interrupteur : 0 ou 1, `400`) ; `points_min` et `points_max` : une ligne par division (`400` sans division ; même division à la casse près : remplacée). | `{"code": "points_max", "division": "D4", "valeur": 550}` |
+| `DELETE` | `/championnat/regles?code=&division=` | Retire la ligne d'une division ; règle générale : retour à la valeur FFTT. | — |
+| `POST` | `/officiels` | Ajoute un arbitre ou un juge-arbitre (grade de 2 à 5 lettres ou chiffres, mis en majuscules : `JA1`, `AR`…) ; même grade deux fois : `409`. | `{"joueur_id": 3, "grade": "JA1"}` |
+| `DELETE` | `/officiels/{id}` | Sans autre grade de JA, le joueur n'est plus désigné sur les rencontres non jouées. | — |
+
+Lecture pour tous : `GET /championnat/regles` (`[{code, libelle, article, nombre, defaut, valeur}]`, ou `divisions:
+[{division, valeur}]` pour les règles par division) et `GET /officiels` (`[{id, joueur_id, grade, prenom, nom}]`).
+
+### Covoiturage
+
+Visible et utilisable par les convoqués (composition publiée, convocation non déclinée), leurs parents, les conducteurs,
+le capitaine et le bureau (`403` sinon), pour une rencontre à venir et non jouée (`409`). Aucun numéro de téléphone.
+
+| Méthode | Route | Description | Corps |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/rencontres/{id}/covoiturages` | Propose sa voiture (une par conducteur et par rencontre, `409`). | `{"places": 3, "depart_lieu": "Parking de la salle", "depart_heure": "13:30", "commentaire": "…"}` |
+| `PATCH` | `/covoiturages/{id}` | Conducteur : places (jamais moins que les passagers inscrits, `400`), lieu, heure, mot. | champs de `POST` |
+| `DELETE` | `/covoiturages/{id}` | Conducteur, capitaine ou bureau : la voiture et ses passagers. | — |
+| `POST` | `/covoiturages/{id}/passagers` | Soi ou son enfant (le conducteur, le capitaine, le bureau : tout joueur) ; une voiture par joueur et par rencontre (`409`), dans la limite des places (`409`). | `{"joueur_id": 8}` |
+| `DELETE` | `/covoiturages/{id}/passagers/{joueur_id}` | Soi ou son enfant, le conducteur, le capitaine, le bureau. | — |
+
+### Types renvoyés
+
+```text
+Equipe          = { id, saison, phase, championnat, numero, nom, division, poule, nb_joueurs, rang,
+                    capitaine: {id, nom ("Prénom N.")}|null }
+EquipeVue       = Equipe + { bilan, mienne: bool, capitaine_moi: bool, prochaine: Rencontre|null, derniere: Rencontre|null }
+Rencontre       = { id, equipe_id, journee, date, heure, domicile: bool, adversaire, lieu, statut: "prevue"|"reportee"|"jouee",
+                    issue: null|"exempt"|"forfait_pour"|"forfait_contre"|"penalite", score_pour, score_contre,
+                    resultat: null|"victoire"|"nul"|"defaite"|"forfait_pour"|"forfait_contre"|"penalite", publiee: bool }
+Convocation     = Rencontre + { equipe: nom, mes: [{joueur_id, prenom, statut: "convoque"|"confirme"|"decline"}] }
+RencontreDetail = Rencontre + { adresse, compte_rendu, equipe: Equipe, gere: bool, bureau: bool,
+                    juge_arbitre: {joueur_id, nom}|null, compo: [{joueur_id, prenom, nom, points, position, statut?}],
+                    mes: [{joueur_id, prenom, statut}], covoiturage: bool,
+                    covoiturages: [{id, conducteur ("Prénom N."), moi, places, libres, depart_lieu, depart_heure,
+                                    commentaire, passagers: [{joueur_id, nom ("Prénom N."), mien}]}] }
+```
+
+**Notifications** (catégorie `championnat`, activée par défaut ; jamais de nom complet) : convocation (« Convocation ·
+Ouroux 1 », « J3 contre TT Mâcon 2 (domicile), sam. 21/11 à 17:00. Confirme dans l'app. »), retrait de la composition,
+refus (au capitaine), rencontre modifiée ou reportée (aux convoqués), et par la tâche quotidienne : dispos à donner à J-7 puis
+J-3 (joueurs des équipes de la phase sans réponse pour la journée), rappel la veille (convoqués et capitaine). Lien :
+`/rencontre/{id}` ou `/dispos`.
+
+---
+
+## 9. Vie du club : vestiaire et agenda
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
@@ -510,7 +635,7 @@ Types d'événements utilisés par l'application : `entrainement`, `match`, `reu
 
 ---
 
-## 9. Messagerie
+## 10. Messagerie
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
@@ -522,7 +647,7 @@ Types d'événements utilisés par l'application : `entrainement`, `match`, `reu
 
 ---
 
-## 10. Tournois internes
+## 11. Tournois internes
 
 Cycle de vie d'un tournoi : `inscription` → `poules` → `tableau` → `termine`. Le détail des algorithmes est décrit dans [algorithme_tournoi.md](algorithme_tournoi.md). Un tournoi inexistant ou d'un autre club répond `404` sur toutes les routes.
 
@@ -570,7 +695,7 @@ Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules)
 
 ---
 
-## 11. Scores en direct
+## 12. Scores en direct
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
@@ -586,7 +711,7 @@ Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules)
 
 ---
 
-## 12. Correspondance écrans de l'application ↔ routes
+## 13. Correspondance écrans de l'application ↔ routes
 
 | Écran / composant mobile | Hook | Routes appelées |
 | :--- | :--- | :--- |
@@ -602,7 +727,9 @@ Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules)
 | Réglages → Présences (encadrement) | `usePresences` | `GET /stats/presences`, `GET /stats/presences.csv` (bureau) |
 | Stats (classement du club) | `useStats` | `GET /classement` |
 | Fiche joueur | `useFiche` | `GET /joueurs/{id}` |
-| Tournoi | `useTournoi`, `usePlayers` | toutes les routes `/tournois…`, `GET /joueurs` (ajout d'un inscrit) |
+| Équipes (onglet), équipe, rencontre, composition du capitaine, mes disponibilités, carte de l'accueil | `useEquipes` | `GET /championnat`, `GET /equipes/{id}`, `GET /rencontres/{id}`, `GET …/candidats`, `POST …/controle`, `PUT …/composition`, `POST …/reponse`, `PUT`/`DELETE …/resultat`, `PUT /equipes/{id}/rang`, `PATCH /rencontres/{id}`, covoiturage, `GET`/`PUT /dispos` |
+| Réglages → Championnat (bureau) : équipes, calendrier, règles, officiels, statuts | `useEquipes`, `usePlayers` | `/equipes…`, `/rencontres`, `POST /championnat/import`, `POST /championnat/copie`, `GET /championnat/comptes`, `/championnat/regles`, `/championnat/joueurs…`, `/officiels…`, `GET /joueurs` |
+| Équipes → Tournois internes | `useTournoi`, `usePlayers` | toutes les routes `/tournois…`, `GET /joueurs` (ajout d'un inscrit) |
 | Discussion | `useChat` | `GET /chat`, `POST /chat` |
 | Live & arbitrage | `useLive` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` |
 | Indicateur serveur | `useServer` | `GET /` |
@@ -611,7 +738,7 @@ Toutes ces routes, sauf `GET /` et `/auth/*`, sont appelées avec l'en-tête `Au
 
 ---
 
-## 13. Notifications et tâche quotidienne
+## 14. Notifications et tâche quotidienne
 
 Service d'envoi : `push.py` → API Expo (`exp.host`), lots de 100, en tâche de fond après la réponse. Destinataires : comptes actifs du club, appareil actif dont la session n'a pas été coupée (`version` = `jeton_version`), catégorie active (choix du compte, sinon défaut), jamais l'auteur. Variable Render `PUSH_POUR` : absente = tout le monde ; `aucun` = aucun envoi (arrêt d'urgence) ; liste d'identifiants = seulement ces comptes (mode d'essai). Le journal ne contient que des compteurs.
 
@@ -619,9 +746,9 @@ Service d'envoi : `push.py` → API Expo (`exp.host`), lots de 100, en tâche de
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone (10 au plus par compte). Un jeton déjà connu passe au compte connecté. `422` si jeton ou plateforme invalides. | `{"token": "ExponentPushToken[…]", "plateforme": "android"}` |
 | `POST` | `/appareils/retrait` | **sans session** | Retire le téléphone qui détient ce jeton (déconnexion, autorisation retirée). Réponse toujours identique ; 30 par heure et par adresse IP (`429`). | `{"token": "ExponentPushToken[…]"}` |
-| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces` et `entrainements` (activées par défaut), `evenements`, `mentions`, `messages` (coupées par défaut). | — |
+| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements` et `championnat` (activées par défaut), `evenements`, `mentions`, `messages` (coupées par défaut). | — |
 | `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue). | `{"active": true}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo). | — |
-| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
+| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
-Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}`, `/chat`, `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture).
+Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}`, `/chat`, `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo).

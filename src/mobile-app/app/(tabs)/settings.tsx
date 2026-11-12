@@ -122,6 +122,15 @@ export default function SettingsScreen() {
             )}
             {can('bureau') && (
               <Row
+                icon="people-circle-outline"
+                t="primary"
+                label="Championnat"
+                sub="Équipes, calendrier, règles, officiels"
+                onPress={() => router.push('/championnat')}
+              />
+            )}
+            {can('bureau') && (
+              <Row
                 icon="key-outline"
                 t="live"
                 label="Administration"

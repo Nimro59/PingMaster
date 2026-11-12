@@ -17,7 +17,7 @@ import { C, gs, rad, sp, tone, txt, type Tone } from '@/constants/theme';
 import { useFiche } from '@/hooks/useFiche';
 import { assidTone, progTone } from '@/hooks/useStats';
 import type { Assid, Fiche, IconName } from '@/types';
-import { catLabel, cltLabel, dateLabel, deltaLabel, ptsLabel, SEXE_LABEL, sinceLabel, TYPE_LABEL } from '@/utils/fmt';
+import { catLabel, cltLabel, dateLabel, deltaLabel, plural, ptsLabel, SEXE_LABEL, sinceLabel, TYPE_LABEL } from '@/utils/fmt';
 
 type Stat = { label: string; value: string; icon: IconName; t: Tone; sub: string };
 
@@ -136,6 +136,22 @@ function Body({ f }: { f: Fiche }) {
       </Section>
 
       {f.assiduite !== undefined && <AssidCard a={f.assiduite} />}
+
+      {!!f.equipes.length && (
+        <Group title="Championnat · saison en cours">
+          {f.equipes.map(e => (
+            <Row
+              key={e.id}
+              icon="people-circle-outline"
+              t="primary"
+              label={e.nom}
+              sub={[`Phase ${e.phase}`, e.division, e.titulaire === null ? 'en renfort' : null, plural(e.rencontres, 'rencontre')]
+                .filter(Boolean)
+                .join(' · ')}
+            />
+          ))}
+        </Group>
+      )}
 
       {f.tournois.length ? (
         <Group title="Tournois joués">

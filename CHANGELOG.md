@@ -2,6 +2,44 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.6.0] — Lot 5 : championnat par équipes — 2026-11-12
+
+**Pas de nouvel APK** : l'application reste en 1.2.0 et reçoit ce lot par `eas update` (aucun module natif ajouté ;
+l'itinéraire ouvre Google Maps par un lien, l'import du calendrier utilise `expo-document-picker`, déjà dans l'APK).
+L'API passe en 1.6.0, sans nouvelle dépendance. Décisions, règles validées et mise en service : `docs/plan/08-plan-lot5.md`.
+
+### Serveur
+- Migration 6 « championnat » : tables `equipes`, `equipe_joueurs`, `rencontres`, `disponibilites`, `compositions`,
+  `covoiturages`, `passagers`, `officiels`, `regles` (valeurs FFTT par défaut), `rappels` ; statuts `etranger`, `muté` sur
+  `joueurs` (sans aucune nationalité) ; clé unique des annonces automatiques sur `posts`.
+- Équipes d'une phase (numéro, division, poule, formule, capitaine), effectifs, recopie d'une phase à l'autre ; calendrier
+  par formulaire ou par fichier CSV / Excel avec aperçu (mêmes protections que l'import des licenciés).
+- Disponibilités par journée (soi et ses enfants ; capitaines et bureau pour tous) ; tableau du capitaine (dispos, brûlage,
+  joueurs déjà alignés, statuts) ; composition en brouillon ou publiée, convocations, retraits, réponses, refus signalé au
+  capitaine.
+- Contrôles réglementaires R1 à R12 validés par Gabriel (JA1) : brûlage, une rencontre par journée, 2e journée, deux
+  équipes dans une poule, forfaits et exempts, étrangers, mutés (sans limite depuis 2025) et mutation exceptionnelle,
+  licence, équipe incomplète, points par division, disponibilité, féminines. Toujours des avertissements, paramétrables
+  dans la table `regles`.
+- Résultats (score, forfait, pénalité, compte rendu, feuille), points-rencontre, rang saisi ; annonce « Résultats du
+  week-end » publiée automatiquement quand la journée est complète, mise à jour si un score change.
+- Covoiturage (voitures, places, passagers), officiels du club et désignation du juge-arbitre.
+- Notifications : nouvelle catégorie « Championnat », activée par défaut (convocation, retrait, refus, changement, report) ;
+  tâche quotidienne : dispos à J-7 puis J-3, rappel la veille, chacun une seule fois.
+- `GET /moi` et la fiche joueur donnent les équipes ; `DELETE /moi` efface les voitures du compte et le retire des capitaines.
+
+### Application
+- L'onglet **Équipes** remplace Tournoi (les tournois internes s'ouvrent depuis son en-tête) : convocations à confirmer,
+  dispos à donner, équipes de la phase avec bilan et prochaine rencontre.
+- Écrans : équipe (calendrier, effectif, classement), rencontre (itinéraire, convocation, composition, résultat,
+  covoiturage), composition du capitaine (avertissements en direct), mes disponibilités.
+- Réglages → **Championnat** (bureau) : équipes, import du calendrier, règles, officiels, statuts étranger et muté.
+- Accueil : prochaine convocation et dispos à donner. Fiche joueur : équipes de la saison. Confidentialité mise à jour.
+
+### À faire pour la mise en service
+- Gabriel : créer les équipes et leur calendrier, désigner les capitaines, saisir la règle du CD71 (D4 : 550 points au plus),
+  les officiels et les statuts étranger ou muté.
+
 ## [1.5.0] — Lot 4 : entraînements et présences — 2026-11-11
 
 **Pas de nouvel APK** : l'application reste en 1.2.0 et reçoit ce lot par `eas update` (aucun module natif ajouté ;

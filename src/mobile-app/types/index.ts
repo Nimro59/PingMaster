@@ -193,7 +193,17 @@ export type PhasePoints = {
 
 export type PointsPt = { date: string; points: number };
 
-export type Equipe = { id: number; nom: string };
+// GET /moi : équipes de la phase en cours (capitaine, ou un licencié rattaché dans l'effectif).
+export type Equipe = { id: number; nom: string; numero: number; capitaine: boolean };
+
+export type FicheEquipe = {
+  id: number;
+  nom: string;
+  phase: number;
+  division: string | null;
+  titulaire: boolean | null;
+  rencontres: number;
+};
 
 export type FicheTournoi = {
   id: number;
@@ -219,7 +229,7 @@ export type Fiche = Sportif & {
   historique: PointsPt[];
   assiduite?: Assid | null;
   tournois: FicheTournoi[];
-  equipes: Equipe[];
+  equipes: FicheEquipe[];
 };
 
 export type Post = {
@@ -459,4 +469,178 @@ export type BilanPresences = TauxPeriode & {
   groupes: (TauxPeriode & { groupe_id: number; nom: string })[];
   mois: (TauxPeriode & { mois: string })[];
   motifs: Partial<Record<Motif, number>>;
+};
+
+// ---------------------------------------------------------------------------
+// Championnat par équipes (lot 5)
+// ---------------------------------------------------------------------------
+export type Championnat = 'masculin' | 'feminin';
+export type Dispo = 'dispo' | 'incertain' | 'indispo';
+export type Issue = 'exempt' | 'forfait_pour' | 'forfait_contre' | 'penalite';
+export type Resultat = 'victoire' | 'nul' | 'defaite' | 'forfait_pour' | 'forfait_contre' | 'penalite';
+export type Convoc = 'convoque' | 'confirme' | 'decline';
+export type StatutR = 'prevue' | 'reportee' | 'jouee';
+
+export type Bilan = { joues: number; points: number; victoires: number; nuls: number; defaites: number };
+
+export type EquipeBase = {
+  id: number;
+  saison: string;
+  phase: number;
+  championnat: Championnat;
+  numero: number;
+  nom: string;
+  division: string | null;
+  poule: string | null;
+  nb_joueurs: number;
+  rang: number | null;
+  capitaine: { id: number; nom: string } | null;
+};
+
+export type Rencontre = {
+  id: number;
+  equipe_id: number;
+  journee: number;
+  date: string;
+  heure: string | null;
+  domicile: boolean;
+  adversaire: string;
+  lieu: string | null;
+  statut: StatutR;
+  issue: Issue | null;
+  score_pour: number | null;
+  score_contre: number | null;
+  resultat: Resultat | null;
+  publiee: boolean;
+};
+
+export type MaConvoc = { joueur_id: number; prenom: string; statut: Convoc };
+
+export type EquipeVue = EquipeBase & {
+  bilan: Bilan;
+  mienne: boolean;
+  capitaine_moi: boolean;
+  prochaine: Rencontre | null;
+  derniere: Rencontre | null;
+};
+
+export type Convocation = Rencontre & { equipe: string; mes: MaConvoc[] };
+
+export type PhaseRef = { saison: string; phase: number };
+
+export type ChampVue = PhaseRef & {
+  courante: PhaseRef;
+  equipes: EquipeVue[];
+  convocations: Convocation[];
+  dispos_a_donner: number;
+  capitaine: boolean;
+  journees: { journee: number; date: string }[];
+};
+
+// Visible to the bureau and to the captains of the phase only.
+export type Statuts = { etranger: boolean; mute: boolean; mutation_exceptionnelle: boolean; club_quitte: string | null };
+
+export type MembreEquipe = Partial<Statuts> & {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  points: number | null;
+  categorie: string | null;
+  titulaire: boolean;
+  rencontres: number;
+};
+
+export type EquipeDetail = EquipeBase & { bilan: Bilan; gere: boolean; joueurs: MembreEquipe[]; rencontres: Rencontre[] };
+
+export type Aligne = { joueur_id: number; prenom: string; nom: string; points: number | null; position: number; statut?: Convoc };
+
+export type Passager = { joueur_id: number; nom: string; mien: boolean };
+
+export type Covoit = {
+  id: number;
+  conducteur: string;
+  moi: boolean;
+  places: number;
+  libres: number;
+  depart_lieu: string | null;
+  depart_heure: string | null;
+  commentaire: string | null;
+  passagers: Passager[];
+};
+
+export type Alerte = { code: string; niveau: 'alerte' | 'info'; joueur_id: number | null; message: string };
+
+export type RencontreDetail = Rencontre & {
+  adresse: string | null;
+  compte_rendu: string | null;
+  equipe: EquipeBase;
+  gere: boolean;
+  bureau: boolean;
+  juge_arbitre: { joueur_id: number; nom: string } | null;
+  compo: Aligne[];
+  mes: MaConvoc[];
+  covoiturage: boolean;
+  covoiturages: Covoit[];
+  alertes?: Alerte[];
+};
+
+export type Candidat = Statuts & {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  points: number | null;
+  categorie: string | null;
+  type_licence: TypeLicence | null;
+  equipe: { id: number; numero: number; nom: string } | null;
+  titulaire: boolean;
+  dispo: Dispo | null;
+  commentaire: string | null;
+  brule_en: number | null;
+  matchs: { journee: number; numero: number }[];
+  deja: string | null;
+};
+
+export type Candidats = { joueurs: Candidat[]; compo: { joueur_id: number; statut: Convoc }[]; alertes: Alerte[] };
+
+export type MaDispo = { journee: number; statut: Dispo; commentaire: string | null };
+
+export type DispoJoueur = { joueur_id: number; prenom: string; nom: string; equipe: string | null; dispos: MaDispo[] };
+
+export type Dispos = PhaseRef & { joueurs: DispoJoueur[]; journees: { journee: number; date: string; passee: boolean }[] };
+
+export type Regle = {
+  code: string;
+  libelle: string;
+  article: string;
+  nombre: boolean;
+  defaut: number | null;
+  valeur?: number | null;
+  divisions?: { division: string; valeur: number | null }[];
+};
+
+export type Officiel = { id: number; joueur_id: number; grade: string; prenom: string; nom: string };
+
+export type StatutJoueur = Statuts & { joueur_id: number; prenom: string; nom: string; points: number | null };
+
+export type CompteMini = { id: number; prenom: string; nom: string };
+
+export type CalLigne = {
+  ligne: number;
+  equipe: string;
+  journee: number;
+  date: string;
+  heure: string | null;
+  domicile: boolean;
+  adversaire: string;
+  lieu: string | null;
+  adresse: string | null;
+  issue: Issue | null;
+};
+
+export type ImportCal = PhaseRef & {
+  simulation: boolean;
+  nouvelles: CalLigne[];
+  modifiees: CalLigne[];
+  inchangees: number;
+  erreurs: { ligne: number; motif: string }[];
 };

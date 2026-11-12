@@ -2,9 +2,9 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés) |
+| **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés), `src/backend/championnat.py` (règles de qualification du championnat, rappels) |
 | **Moteurs** | PostgreSQL en production (Neon.tech) · SQLite en développement local |
-| **Dernière mise à jour** | 9 novembre 2026 (lot 2, migration 3) |
+| **Dernière mise à jour** | 12 novembre 2026 (lot 5, migration 6) |
 
 ## Sommaire
 
@@ -84,10 +84,13 @@ La fonction `initialiser_db()` est appelée au **démarrage de l'API** (gestionn
 | 3 | `licencies` | Lot 2 : colonne `joueurs.maj_le` ; tables `points_historique` (index unique `idx_ph_jour`) et `imports` ; licences vides ou faites d'espaces remises à `NULL` ; vocabulaire de `type_licence` converti en une seule instruction (`traditionnelle` → `competition`, `promotionnelle` → `loisir`, ancien `loisir` → `non_licencie` ; voir §4). Ajouts seulement : rien n'est supprimé. |
 | 4 | `notifications` | Lot 3 : tables `appareils`, `preferences_notif` et `tickets_push` ; colonnes `posts.important`, `evenements.statut`, `motif_annulation`, `maj_le` et `auteur_id`, `messages.mentions`. Les lignes existantes reçoivent `important = 0` et `statut = 'prevu'`. Ajouts seulement. |
 | 5 | `entrainements` | Lot 4 : tables `groupes`, `joueur_groupes`, `creneaux`, `fermetures`, `seances` ; `presences` complétée **sur place** (`seance_id`, `motif`, `motif_texte`, `pointe_par`, `par_encadrement`, `pointe_le`, index unique `idx_presences_seance`) pour que l'API précédente lise encore la table. Chaque jour déjà pointé devient une séance ponctuelle sans groupe ni heure ; un doublon du même jour garde le pointage le plus récent ; une date `JJ-MM-AAAA` est reprise, une date illisible laissée sans séance. Rien n'est supprimé. |
+| 6 | `championnat` | Lot 5 : tables `equipes`, `equipe_joueurs`, `rencontres`, `disponibilites`, `compositions`, `covoiturages`, `passagers`, `officiels`, `regles` (remplie pour chaque club avec les valeurs FFTT de `championnat.REGLES`), `rappels` ; colonnes `joueurs.etranger`, `mute_saison`, `mutation_exceptionnelle`, `club_quitte` (anciens joueurs : `0`, `NULL`) et `posts.cle` (index unique `idx_posts_cle`). Ajouts seulement. |
 
 La base de production, déjà en lot 1 (`[1, 2]`), ne reçoit que la migration 3 au premier démarrage de l'API 1.3.0. Une base plus ancienne (sans `schema_version`) passe par les migrations 1, 2 et 3. Dans les deux cas, `schema_version` contient ensuite `[1, 2, 3]`. Pour le lot 1, une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). Pour le lot 2, une nouvelle copie de cette base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 3 : `[1, 2, 3]`, mêmes comptages de lignes dans les 9 tables d'origine, licences conservées, `points_historique.points` en double précision. `tests/test_api.py` vérifie ces passages sur chaque moteur lorsqu'il démarre sur une base vide : base « socle » avec des données anciennes → migrations 1 et 2 (`[1, 2]`), puis joueurs écrits avec l'ancien vocabulaire → migration 3, lancée deux fois de suite (`[1, 2, 3]`, lignes conservées, licences vides à `NULL`, nouveau vocabulaire, rattachement au club 1 des messages d'autres `club_id` et sans `club_id`).
 
 Pour le lot 4, une copie PostgreSQL de la base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 5 : `[1, 2, 3, 4, 5]`, 4 anciens pointages sur 2 jours repris en 2 séances ; `tests/test_api.py` vérifie la reprise (doublon, date `JJ-MM-AAAA`, date illisible) et le rejeu sans effet.
+
+Pour le lot 5, une copie PostgreSQL de la base de référence a été migrée (migrations 1 à 6 : `[1, 2, 3, 4, 5, 6]`, 14 règles FFTT, joueurs marqués non étrangers) ; `tests/test_api.py` vérifie les colonnes exactes des nouvelles tables, les règles par défaut et le rejeu sans effet. La base de production (`[1 … 5]`) ne reçoit que la migration 6.
 
 Pour une nouvelle migration : ajouter `(N, "nom", fonction)` en fin de liste, sans jamais modifier une migration déjà livrée. Outils disponibles : `colonnes(cursor, table)` (noms des colonnes existantes) et `ajouter_colonne(cursor, table, "nom TYPE DEFAULT ...")` (sans effet si la colonne existe). Ne jamais écrire de « ? » littéral dans le texte SQL (converti en paramètre sous PostgreSQL).
 
@@ -122,9 +125,20 @@ erDiagram
     tournois ||--o{ participants_tournoi : "regroupe"
     tournois ||--o{ matchs_tournoi : "contient"
     participants_tournoi |o--o{ matchs_tournoi : "joue"
+    equipes ||--o{ equipe_joueurs : "a pour effectif"
+    joueurs ||--o{ equipe_joueurs : "joue dans"
+    equipes ||--o{ rencontres : "dispute"
+    rencontres ||--o{ compositions : "aligne"
+    joueurs ||--o{ compositions : "est convoqué"
+    joueurs ||--o{ disponibilites : "donne"
+    rencontres ||--o{ covoiturages : "organise"
+    utilisateurs ||--o{ covoiturages : "conduit"
+    covoiturages ||--o{ passagers : "emmène"
+    joueurs ||--o{ officiels : "arbitre"
+    utilisateurs |o--o{ equipes : "capitaine"
 ```
 
-Les données du club (`joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs`, `messages`, `points_historique`, `imports`, `groupes`, `creneaux`, `fermetures`, `seances`) portent un `club_id` (valeur `1`) : toutes les lectures de l'API sont filtrées dessus et toute création reçoit le `club_id` du compte connecté. `participants_tournoi` et `matchs_tournoi` dépendent de leur tournoi, `joueur_groupes` de son groupe. `posts.auteur_id`, `messages.auteur_id` et `imports.utilisateur_id` désignent le compte auteur (sans clé étrangère : ils passent à `NULL` à la suppression du compte). Types indiqués sous la forme PostgreSQL / SQLite lorsqu'ils diffèrent.
+Les données du club (`joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs`, `messages`, `points_historique`, `imports`, `groupes`, `creneaux`, `fermetures`, `seances`, `equipes`, `rencontres`, `disponibilites`, `officiels`, `regles`) portent un `club_id` (valeur `1`) : toutes les lectures de l'API sont filtrées dessus et toute création reçoit le `club_id` du compte connecté. `participants_tournoi` et `matchs_tournoi` dépendent de leur tournoi, `joueur_groupes` de son groupe. `posts.auteur_id`, `messages.auteur_id` et `imports.utilisateur_id` désignent le compte auteur (sans clé étrangère : ils passent à `NULL` à la suppression du compte). Types indiqués sous la forme PostgreSQL / SQLite lorsqu'ils diffèrent.
 
 ### `schema_version` — migrations appliquées
 
@@ -195,6 +209,10 @@ Contrainte `UNIQUE (utilisateur_id, joueur_id)`. Règles appliquées par l'API :
 | `categorie` | `TEXT` | facultatif | Catégorie d'âge en **code court** : `P`, `B1`, `B2`, `M1`, `M2`, `C1`, `C2`, `J1`, `J2`, `J3`, `J4`, `S`, `V40`, `V45` … `V90` (libellés longs dans `fftt.CATEGORIES`). `NULL` = inconnue, traitée comme celle d'un mineur (§6) |
 | `type_licence` | `TEXT` | facultatif | `competition`, `loisir` ou `non_licencie` (tableau ci-dessous) ; `NULL` = inconnu |
 | `maj_le` | `TEXT` | facultatif | Date (`AAAA-MM-JJ`, UTC) de la dernière modification par un import ou par le bureau (migration 3) |
+| `etranger` | `INTEGER` | défaut `0` | `1` : compte comme étranger en championnat par équipes (RG II.609 : ni UE, ni EEE, ni Suisse, ni Royaume-Uni, sauf moins de 18 ans nés en France ou professionnel reconnu). **Aucune nationalité n'est enregistrée** (migration 6, bureau) |
+| `mute_saison` | `TEXT` | facultatif | Saison de la mutation (« 2026-2027 ») : muté pour cette saison seulement |
+| `mutation_exceptionnelle` | `INTEGER` | défaut `0` | Mutation exceptionnelle (RG II.608.1) |
+| `club_quitte` | `TEXT` | facultatif | Club quitté, comparé aux adversaires de la poule (contrôle R7) |
 
 **Vocabulaire de `type_licence`** (depuis la migration 3) :
 
@@ -306,6 +324,79 @@ dans sa saison ; insertion `ON CONFLICT DO NOTHING` (idempotente). Lancée à la
 par la tâche quotidienne et à la première lecture de `GET /seances` de la journée. Toutes les règles horaires (génération,
 fenêtre de pointage de 30 min avant à 2 h après le début, statistiques) suivent l'heure de Paris (`zoneinfo`, paquet `tzdata`).
 
+### `equipes` — équipes d'une phase du championnat (migration 6)
+
+| Colonne | Type | Contraintes | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `SERIAL` / `INTEGER` | clé primaire | |
+| `club_id` | `INTEGER` | défaut `1` | Club ; **unique** avec `saison`, `phase`, `championnat`, `numero` |
+| `saison`, `phase` | `TEXT`, `INTEGER` | `NOT NULL` | « 2026-2027 » et `1` ou `2` (dates de phase : `fftt.py`) |
+| `championnat` | `TEXT` | défaut `masculin` | `masculin` (ouvert aux féminines) ou `feminin` : brûlage séparé (RS II.112.3) |
+| `numero` | `INTEGER` | `NOT NULL` | Rang dans la hiérarchie du club (1 = plus haute division) : base du brûlage |
+| `nom` | `TEXT` | `NOT NULL` | Nom affiché (défaut : nom du club et numéro) |
+| `division`, `poule` | `TEXT` | | « R3 », « D4 »… ; deux équipes de même division et poule déclenchent le contrôle R4 |
+| `nb_joueurs` | `INTEGER` | défaut `4` | Formule (2 à 6) : contrôles R3, R6, R9 |
+| `capitaine_id` | `INTEGER` | → `utilisateurs` | Compte capitaine (`NULL` après suppression du compte) |
+| `rang`, `maj_le` | `INTEGER`, `TEXT` | | Rang dans la poule, saisi à la main |
+
+### `equipe_joueurs` — effectif d'une équipe (migration 6)
+
+`equipe_id` → `equipes`, `joueur_id` → `joueurs` (clé primaire double, index `idx_ej_joueur`), `titulaire` (`1` par défaut).
+Un joueur n'est que dans une équipe par phase et par championnat (l'API le déplace).
+
+### `rencontres` — calendrier et résultats (migration 6)
+
+| Colonne | Type | Contraintes | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `SERIAL` / `INTEGER` | clé primaire | |
+| `club_id` | `INTEGER` | défaut `1` | Club ; index `idx_rencontres_date` (`club_id`, `date`) |
+| `equipe_id` | `INTEGER` | → `equipes`, **unique** avec `journee` | Équipe du club |
+| `journee` | `INTEGER` | `NOT NULL` | Numéro de journée (tableau de correspondance de l'échelon) : une rencontre reportée garde sa journée |
+| `date`, `heure` | `TEXT` | `date` `NOT NULL` | `AAAA-MM-JJ`, `HH:MM` |
+| `domicile` | `INTEGER` | défaut `1` | `0` : à l'extérieur |
+| `adversaire`, `lieu`, `adresse` | `TEXT` | `adversaire` `NOT NULL` | « Exempt » pour une journée sans rencontre |
+| `statut` | `TEXT` | défaut `prevue` | `prevue`, `reportee` (ne compte pour le brûlage qu'une fois jouée), `jouee` |
+| `issue` | `TEXT` | | `exempt`, `forfait_pour`, `forfait_contre`, `penalite` ; `NULL` : score |
+| `score_pour`, `score_contre` | `INTEGER` | | Points-parties |
+| `compte_rendu` | `TEXT` | | Repris dans l'annonce des résultats de la journée |
+| `compo_publiee_le` | `TEXT` | | Publication de la composition (convocations envoyées) ; `NULL` : brouillon |
+| `juge_arbitre_id` | `INTEGER` | → `joueurs` | JA du club désigné (liste `officiels`) |
+| `maj_le` | `TEXT` | | |
+
+### `disponibilites` — dispos par journée (migration 6)
+
+Clé primaire (`joueur_id`, `saison`, `phase`, `journee`) ; `statut` : `dispo`, `incertain`, `indispo` ; `commentaire` (200
+caractères, visible des capitaines et du bureau) ; `maj_par` (compte qui a répondu, `NULL` après suppression) ; `maj_le`.
+Une dispo vaut pour toutes les équipes de la journée.
+
+### `compositions` — joueurs alignés et convocations (migration 6)
+
+Clé primaire (`rencontre_id`, `joueur_id`), index `idx_compo_joueur` ; `position` (ordre de la feuille), `statut`
+(`convoque`, `confirme`, `decline`), `repondu_le`. Les joueurs non déclinés d'une rencontre jouée (ou publiée, ou d'un
+exempt) forment la feuille comptée par le brûlage.
+
+### `covoiturages` et `passagers` — déplacements (migration 6)
+
+`covoiturages` : `id`, `rencontre_id` → `rencontres`, `conducteur_id` → `utilisateurs`, `places`, `depart_lieu`,
+`depart_heure`, `commentaire`, `cree_le`. `passagers` : (`covoiturage_id`, `joueur_id`) clé primaire, `inscrit_par` (compte,
+`NULL` après suppression). Aucun numéro de téléphone.
+
+### `officiels` — arbitres et juges-arbitres du club (migration 6)
+
+`id`, `club_id`, `joueur_id` → `joueurs`, `grade` (`JA1`, `JA2`, `JA3`, `AC`, `AR`, `AN`…), **unique** (`joueur_id`, `grade`).
+
+### `regles` — paramètres des contrôles réglementaires (migration 6)
+
+Clé primaire (`club_id`, `code`, `division`) ; `division` vide = toutes divisions (seules `points_min` et `points_max` ont des
+lignes par division) ; `valeur` entière, `NULL` = sans limite, `1` / `0` pour un interrupteur. Remplie à la migration avec les
+valeurs FFTT de `championnat.REGLES` ; une règle sans ligne prend sa valeur FFTT. Liste des codes : `api_endpoints.md`, §8.
+
+### `rappels` — rappels déjà envoyés (migration 6)
+
+`cle` (clé primaire : `dispos7:{club}:{saison}:{phase}:{journée}`, `dispos3:…`, `veille:{rencontre}`) et `envoye_le` : la
+tâche quotidienne n'envoie chaque rappel qu'une fois ; lignes de plus de 400 jours effacées. Aucune donnée personnelle.
+
+
 ### `matchs` — matchs libres (classement interne)
 
 | Colonne | Type | Contraintes | Description |
@@ -331,6 +422,7 @@ fenêtre de pointage de 30 min avant à 2 h après le début, statistiques) suiv
 | `club_id` | `INTEGER` | défaut `1` | Club |
 | `auteur_id` | `INTEGER` | facultatif | Compte auteur (`NULL` pour les annonces antérieures au lot 1 ou après suppression du compte) |
 | `important` | `INTEGER` | défaut `0` | `1` : annonce importante, notifiée au club (migration 4 ; bureau et admin seulement) |
+| `cle` | `TEXT` | **unique** (`idx_posts_cle`) | Annonce automatique : `resultats:{club}:{saison}:{phase}:{journée}` (« Résultats du week-end »), mise à jour au lieu d'être doublée ; `NULL` pour les annonces écrites à la main (migration 6) |
 
 ### `evenements` — agenda du club
 
@@ -459,6 +551,10 @@ Variables d'environnement (Render) :
 | Points à chaque import | `points_historique` | Progression de la phase, graphique de la fiche joueur |
 | Comptes chiffrés de chaque import et compte auteur | `imports` | Suivi des imports par le bureau (« dernier import ») |
 | Groupes d'entraînement, présences aux séances, absences prévenues et leur motif | `joueur_groupes`, `presences` | Organisation des entraînements, suivi de l'assiduité par l'encadrement |
+| Équipes, disponibilités (et leur mot), compositions et réponses aux convocations, résultats | `equipe_joueurs`, `disponibilites`, `compositions`, `rencontres` | Organisation du championnat par équipes |
+| Statuts « compte comme étranger » et « muté » | `joueurs` | Contrôles réglementaires du championnat (bureau et capitaines seulement) |
+| Voitures proposées et passagers | `covoiturages`, `passagers` | Déplacements aux rencontres |
+| Grade d'arbitre ou de juge-arbitre | `officiels` | Désignation du juge-arbitre des rencontres à domicile |
 | Résultats de matchs libres et de tournois | `matchs`, `matchs_tournoi` | Statistiques et organisation sportive |
 | Messages et annonces | `messages`, `posts` | Communication interne |
 
@@ -466,7 +562,8 @@ Principes appliqués :
 
 * **Minimisation :** aucune adresse postale, date de naissance ni coordonnée téléphonique n'est collectée. Seule donnée proche de la santé : le **motif d'une absence prévenue** (« Malade », « Blessure »), choisi dans une liste courte, sans détail médical. Il n'est visible que de l'encadrement et des comptes rattachés au joueur ; il n'apparaît ni dans les notifications, ni dans l'export CSV, ni pour les autres membres (qui ne voient que les prénoms des présents des séances de leurs groupes).
 * **Consentement :** l'inscription exige l'acceptation de la politique de confidentialité (`consenti_le`).
-* **Suppression du compte** (`DELETE /moi`) : le compte et ses rattachements sont effacés ; ses annonces et messages restent visibles mais anonymisés (« Ancien membre », `auteur_id` à `NULL`) ; l'auteur de ses imports, de ses pointages (`pointe_par`), de ses fermetures et l'entraîneur de ses créneaux passent à `NULL` (les pointages restent). Les fiches licenciés, qui appartiennent au club, sont conservées.
+* **Suppression du compte** (`DELETE /moi`) : le compte et ses rattachements sont effacés ; ses annonces et messages restent visibles mais anonymisés (« Ancien membre », `auteur_id` à `NULL`) ; l'auteur de ses imports, de ses pointages (`pointe_par`), de ses fermetures et l'entraîneur de ses créneaux passent à `NULL` (les pointages restent) ; ses voitures proposées et leurs passagers sont effacés ; il n'est plus capitaine ; l'auteur des disponibilités et des passagers inscrits passe à `NULL`. Les fiches licenciés, qui appartiennent au club, sont conservées.
+* **Championnat :** les disponibilités et leur mot ne sont visibles que des capitaines de la phase, du bureau, du joueur et de ses parents ; les statuts étranger et muté, du bureau et des capitaines (sans nationalité) ; le covoiturage, des convoqués, de leurs parents, des conducteurs, du capitaine et du bureau, sans aucun numéro de téléphone. Une notification ne contient jamais de nom complet (« Prénom N. » au capitaine pour un refus). Une composition publiée est visible de tous les membres, comme les feuilles de rencontre de la FFTT.
 * **Mineurs :** un enfant n'a pas besoin de compte : un parent rattache sa fiche licencié (lien `enfant`), après validation par le bureau.
 * **Visibilité des fiches** (`comptes.Regard`, une seule règle pour toutes les routes) : numéro et type de licence visibles seulement du bureau, de l'admin, du joueur et de ses parents rattachés ; assiduité d'un mineur (catégorie `P` à `J4`) ou de catégorie inconnue masquée aux autres membres (visible de l'encadrement et des proches) ; fiche d'un joueur inactif visible seulement du bureau, de l'admin et des proches. Un champ masqué est retiré de la réponse (clé absente). Détail : `api_endpoints.md`, §1.
 * **Fichier d'import :** lu en mémoire, jamais écrit sur disque ni conservé. Les colonnes non reconnues (adresse, téléphone, e-mail, certificat…) ne sont pas importées : l'aperçu les liste pour le montrer. La date de naissance sert seulement à calculer la catégorie, elle n'est jamais enregistrée. Les messages d'erreur et les journaux du serveur ne reprennent aucune valeur du fichier (numéro de ligne et motif seulement).
@@ -482,7 +579,8 @@ Principes appliqués :
 | :--- | :--- | :--- |
 | Multi-club | Toutes les données portent `club_id = 1` et l'API filtre dessus, mais l'inscription rattache toujours au club 1 et aucun écran ne gère plusieurs clubs. `joueurs.licence` est unique sur toute la table (numéros FFTT nationaux). | Choix du club à l'inscription (code club propre à chaque club) quand l'application s'ouvrira à d'autres clubs ; unicité de la licence par club. |
 | Joueurs inactifs | Conservés sans limite de durée. | Anonymisation après 3 saisons sans licence (lot 7). |
-| Phases | Dates de début écrites dans `fftt.py` (1er juillet, 1er janvier). | Table des phases au lot 5 (championnat par équipes). |
+| Phases | Dates de début écrites dans `fftt.py` (1er juillet, 1er janvier) ; une équipe porte sa saison et sa phase, sans table des phases (décision du lot 5). | Table des phases si un échelon change le calendrier. |
+| Championnat | Classement de poule saisi à la main (rang), points-rencontre calculés sur nos seuls résultats ; journées supposées correspondre d'une division à l'autre (le bureau saisit le numéro du tableau de correspondance). | Données FFTT (poules, résultats, feuilles) si l'API est accordée. |
 | Matchs libres | `POST /match` modifie les mêmes points que l'import (le prochain import qui donne des points les remplace). Le bouton de l'application est retiré depuis le lot 2. | Route remplacée par le calculateur de points au lot 7. |
 | Limitation des tentatives | Compteurs en mémoire (remis à zéro au redémarrage, propres à chaque processus). L'adresse vient de `True-Client-IP` / `CF-Connecting-IP`, posés par Cloudflare devant Render mais non documentés par Render : à revérifier en cas de changement d'hébergeur (sans eux, le repli `X-Forwarded-For` peut être falsifié par le client). Une adresse IPv6 est comptée seule (pas de regroupement par préfixe /64). Le compteur par compte permet à un tiers de bloquer la connexion d'un compte pendant 15 minutes. | Stocker les échecs en base ; regrouper les adresses IPv6 par /64. |
 | Temps réel | Rafraîchissement périodique (2 s pour la discussion, 3 s pour les directs). | WebSocket ou notifications push. |

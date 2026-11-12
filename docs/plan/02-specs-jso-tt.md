@@ -235,6 +235,8 @@ puis paramétrées dans une table de règles plutôt qu'écrites en dur.
 
 **Écran** : nouvel onglet « Équipes » (mes équipes, prochaine rencontre, dispos à donner, résultats).
 
+Décisions de Gabriel du 12/11/2026 et règles validées : `docs/plan/08-plan-lot5.md`.
+
 **Critères** : une journée complète (dispos → compo → convocation → résultat) se fait entièrement dans l'app ; tests des contrôles réglementaires sur des cas types.
 
 ---
@@ -321,7 +323,7 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 - [ ] Rattachement d'un compte à un licencié : validé par le bureau (proposé) ou automatique ?
 - [ ] Qui est bureau, entraîneur, capitaine au démarrage ?
 - [x] Quel export de licenciés est disponible (SPID, tableur du secrétaire) ? → Tableur du club rempli à la main (09/11/2026) ; un export SPID sera demandé plus tard au club ou à la ligue.
-- [ ] Règles de brûlage, mutés et étrangers applicables aux divisions des équipes du club en 2026-2027.
+- [x] Règles de brûlage, mutés et étrangers applicables aux divisions des équipes du club en 2026-2027 → validées par Gabriel (JA1) le 12/11/2026 : `docs/plan/08-plan-lot5.md`, §1.
 - [ ] Groupes et créneaux d'entraînement réels du club.
 - [ ] Photos dans l'app dès le lot 7 ou plus tard ?
 - [ ] Hébergeur de la version web.

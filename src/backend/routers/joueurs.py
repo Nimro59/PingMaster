@@ -130,7 +130,7 @@ def get_classement(u: dict = Depends(utilisateur_courant)):
 @router.get("/joueurs/{joueur_id}")
 def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
     """Fiche d'un joueur : points, classement, rang parmi les classés, progression, une valeur par phase,
-    historique des points, assiduité, tournois joués. equipes reste vide jusqu'au lot 5."""
+    historique des points, assiduité, tournois joués, équipes de la saison (rencontres jouées dans chacune)."""
     phase = phase_de(licencies.aujourdhui())
     club_id = u["club_id"]
     conn = get_db_connection()
@@ -152,6 +152,7 @@ def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
         """, (joueur_id, club_id))
         tournois = [{**t, "date": horodatage(t["date"])} for t in rows(cursor)]
         assiduite = ent.assiduites(cursor, club_id, joueur_id).get(joueur_id)
+        equipes = _equipes(cursor, club_id, joueur_id)
     finally:
         conn.close()
     sportif = _sportif(j, historique, phase)
@@ -164,8 +165,27 @@ def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
         "historique": [{"date": d, "points": p} for d, p in historique],
         "assiduite": assiduite,
         "tournois": tournois,
-        "equipes": [],
+        "equipes": equipes,
     })
+
+
+def _equipes(cursor, club_id: int, joueur_id: int) -> List[dict]:
+    """Équipes de la saison en cours : celles de son effectif et celles où il a joué (remplacement)."""
+    saison = ent.saison(ent.aujourdhui())
+    cursor.execute("""
+        SELECT e.id, e.nom, e.phase, e.division, e.numero, e.championnat, MAX(ej.titulaire) AS titulaire,
+               COUNT(DISTINCT CASE WHEN r.statut = 'jouee' AND c.statut <> 'decline' THEN r.id END) AS rencontres
+        FROM equipes e
+        LEFT JOIN equipe_joueurs ej ON ej.equipe_id = e.id AND ej.joueur_id = ?
+        LEFT JOIN rencontres r ON r.equipe_id = e.id
+        LEFT JOIN compositions c ON c.rencontre_id = r.id AND c.joueur_id = ?
+        WHERE e.club_id = ? AND e.saison = ? AND (ej.joueur_id IS NOT NULL OR c.joueur_id IS NOT NULL)
+        GROUP BY e.id, e.nom, e.phase, e.division, e.numero, e.championnat
+        ORDER BY e.phase, e.championnat DESC, e.numero
+    """, (joueur_id, joueur_id, club_id, saison))
+    return [{"id": e["id"], "nom": e["nom"], "phase": e["phase"], "division": e["division"],
+             "titulaire": None if e["titulaire"] is None else bool(e["titulaire"]), "rencontres": e["rencontres"]}
+            for e in rows(cursor)]
 
 
 @router.post("/joueur/ajouter")

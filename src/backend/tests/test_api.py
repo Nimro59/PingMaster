@@ -45,6 +45,7 @@ from fastapi.routing import APIRoute  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import api  # noqa: E402
+import championnat  # noqa: E402
 import database  # noqa: E402
 import entrainements  # noqa: E402
 import fftt  # noqa: E402
@@ -181,7 +182,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == [1, 2, 3, 4, 5], f"schema_version = [1, 2, 3, 4, 5] (passage {passage})")
+        ok(versions() == [1, 2, 3, 4, 5, 6], f"schema_version = [1, 2, 3, 4, 5, 6] (passage {passage})")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -229,11 +230,25 @@ if vierge:
            "doublon ancien et date illisible : gardés, sans séance (ignorés)")
         ok(all(sql(f"SELECT COUNT(*) FROM {t}") == [(0,)] for t in ("groupes", "joueur_groupes", "creneaux", "fermetures")),
            "tables du lot 4 vides")
+        ok(cols("equipes") == {"id", "club_id", "saison", "phase", "championnat", "numero", "nom", "division", "poule",
+                               "nb_joueurs", "capitaine_id", "rang", "maj_le"}
+           and cols("rencontres") == {"id", "club_id", "equipe_id", "journee", "date", "heure", "domicile", "adversaire",
+                                      "lieu", "adresse", "statut", "issue", "score_pour", "score_contre", "compte_rendu",
+                                      "compo_publiee_le", "juge_arbitre_id", "maj_le"}
+           and cols("disponibilites") == {"club_id", "joueur_id", "saison", "phase", "journee", "statut", "commentaire",
+                                          "maj_par", "maj_le"}, "migration 6 : tables du championnat")
+        ok({"etranger", "mute_saison", "mutation_exceptionnelle", "club_quitte"} <= cols("joueurs") and "cle" in cols("posts")
+           and sql("SELECT DISTINCT etranger, mutation_exceptionnelle FROM joueurs") == [(0, 0)],
+           "migration 6 : statuts des joueurs (aucune nationalité), clé des annonces automatiques")
+        ok(sorted(sql("SELECT code, valeur FROM regles WHERE club_id = 1 AND division = ''")) == sorted(
+            (r.code, r.defaut) for r in championnat.REGLES if not r.par_division), "migration 6 : règles FFTT du club 1")
     conn = database.get_db_connection()
     database._notifications(conn.cursor())
     database._entrainements(conn.cursor())
+    database._championnat(conn.cursor())
     conn.commit()
     conn.close()
+    ok(sql("SELECT COUNT(*) FROM regles") == [(14,)], "migration 6 rejouée : sans effet")
     ok(sql("SELECT COUNT(*) FROM seances") == [(1,)] and sql("SELECT COUNT(*) FROM presences WHERE seance_id IS NULL") == [(2,)],
        "migration 5 rejouée : sans effet")
     ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le"}
@@ -367,7 +382,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.5.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.6.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -2251,9 +2266,10 @@ with TestClient(api.app) as anon:
     avancer(seconds=1)
     ok(retirer(jeton_w("inconnu"), ip="198.51.100.77").status_code == 200, "une heure plus tard (horloge) : 200")
 
-    # --- W9. Préférences : seuls les annonces importantes et les entraînements de ses groupes sont actifs par défaut
+    # --- W9. Préférences : seuls les annonces importantes, les entraînements et le championnat sont actifs par défaut
     DEFAUT = [{"categorie": "annonces", "libelle": "Annonces importantes", "active": True},
               {"categorie": "entrainements", "libelle": "Entraînements", "active": True},
+              {"categorie": "championnat", "libelle": "Championnat", "active": True},
               {"categorie": "evenements", "libelle": "Événements", "active": False},
               {"categorie": "mentions", "libelle": "Mentions", "active": False},
               {"categorie": "messages", "libelle": "Tous les messages", "active": False}]
@@ -2263,7 +2279,7 @@ with TestClient(api.app) as anon:
     r = choisir("wb", "evenements", {"active": True})
     ok(r.status_code == 200 and r.json() == {"categorie": "evenements", "libelle": "Événements", "active": True},
        f"réponse : la catégorie modifiée {r.text}")
-    ok(get("/moi/notifications", tok("wb")).json() == [*DEFAUT[:2], {**DEFAUT[2], "active": True}, *DEFAUT[3:]],
+    ok(get("/moi/notifications", tok("wb")).json() == [*DEFAUT[:3], {**DEFAUT[3], "active": True}, *DEFAUT[4:]],
        "seule cette catégorie change")
     ok(choisir("wb", "evenements", {"active": True}).status_code == 200
        and nb("preferences_notif", "utilisateur_id = ?", (WB,)) == 1, "même valeur deux fois : une seule ligne")
@@ -2365,7 +2381,7 @@ with TestClient(api.app) as anon:
     # --- Catégories : seules les annonces importantes sont actives par défaut ; « general » sans interrupteur
     ok([(c.code, c.libelle, c.defaut, c.priorite, c.ttl) for c in push.CATEGORIES] == [
         ("annonces", "Annonces importantes", True, "high", 259200), ("entrainements", "Entraînements", True, "high", 86400),
-        ("evenements", "Événements", False, "high", 259200),
+        ("championnat", "Championnat", True, "high", 172800), ("evenements", "Événements", False, "high", 259200),
         ("mentions", "Mentions", False, "high", 86400), ("messages", "Tous les messages", False, "normal", 86400)],
        "catégories : libellés, défauts, priorité, durée")
     ok((push.GENERAL.code, push.GENERAL.priorite, push.GENERAL.ttl) == ("general", "high", 3600), "notification d'essai")
@@ -3272,7 +3288,8 @@ nouvelle_section()
 securite.reinitialiser_limite()
 for table in ("tickets_push", "appareils", "preferences_notif"):
     sql(f"DELETE FROM {table}")
-VIDE = {"seances_creees": 0, "recus": {}, "tickets_effaces": 0, "appareils_effaces": 0}
+VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_veille": 0, "recus": {}, "tickets_effaces": 0,
+        "appareils_effaces": 0}
 
 
 def tache(entete=None, ip=None):
@@ -3831,6 +3848,620 @@ with TestClient(api.app) as anon:
 
 entrainements.maintenant = heure_ent
 entrainements._genere.clear()
+push.reinitialiser()
+expo.vider()
+
+# =====================================================================
+# AC. Lot 5 : championnat par équipes. Heure de Paris réglable (lundi 16/11/2026, phase 1 de 2026-2027) ; règles sur
+#     des cas types (sans base), puis le parcours complet avec des comptes, joueurs, équipes et rencontres inventés.
+# =====================================================================
+from collections import defaultdict  # noqa: E402
+
+S5 = "2026-2027"
+H5 = [datetime(2026, 11, 16, 10, 0, tzinfo=PARIS)]
+heure_ent5 = entrainements.maintenant
+entrainements.maintenant = lambda: H5[0]
+for table in ("tickets_push", "appareils", "preferences_notif"):
+    sql(f"DELETE FROM {table}")
+push.reinitialiser()
+expo.vider()
+securite.reinitialiser_limite()
+
+E5 = {1: (1, "masculin", "R3", "A", 4), 2: (2, "masculin", "D1", "B", 4), 3: (3, "masculin", "D4", "C", 4),
+      4: (4, "masculin", "D4", "C", 4), 5: (1, "feminin", "R2", "F", 3), 6: (5, "masculin", "D2", "Z", 6)}
+DATES5 = {1: "2026-09-26", 2: "2026-10-10", 3: "2026-10-24", 4: "2026-11-07"}
+FJ = {i: {"prenom": f"J{i}", "nom": "Moteur", "points": 800, "type_licence": "competition", "actif": 1, "etranger": 0,
+          "mute_saison": None, "mutation_exceptionnelle": 0, "club_quitte": None} for i in range(1, 31)}
+SANS_DISPO = championnat.Regles([("dispo", "", 0)])
+JOUR5 = date(2026, 11, 16)
+
+
+def r5(e, k, statut="jouee", issue=None, pub=True, adv="Adversaire 1", jour=None):
+    """Rencontre inventée : id = 10 × équipe + journée."""
+    return e * 10 + k, (e, k, jour or DATES5[k], statut, issue, pub, adv)
+
+
+def ctx5(*rencontres, compos=None, membres=None):
+    """Contexte d'une phase sans base ; compos : {rencontre: [joueurs]}, un numéro négatif = convocation déclinée."""
+    c = object.__new__(championnat.Contexte)
+    c.saison, c.phase = S5, 1
+    c.equipes = {i: {"id": i, "numero": n, "championnat": ch, "division": d, "poule": p, "nb_joueurs": nb,
+                     "nom": f"Équipe {n}{' F' if ch == 'feminin' else ''}"} for i, (n, ch, d, p, nb) in E5.items()}
+    c.rencontres = {i: {"id": i, "equipe_id": e, "journee": k, "date": d, "statut": st, "issue": iss,
+                        "compo_publiee_le": "2026-09-01T00:00:00Z" if pub else None, "adversaire": adv}
+                    for i, (e, k, d, st, iss, pub, adv) in rencontres}
+    c.compos = defaultdict(list)
+    for rid, joueurs_ in (compos or {}).items():
+        c.compos[rid] = [{"joueur_id": abs(j), "statut": "decline" if j < 0 else "convoque"} for j in joueurs_]
+    c.membres = defaultdict(dict, membres or {})
+    c.par_journee = {(r_["equipe_id"], r_["journee"]): r_ for r_ in c.rencontres.values()}
+    return c
+
+
+def alertes5(c, rid, alignes, vals=SANS_DISPO, dispos=None, jour=JOUR5):
+    return championnat.controler(c, c.rencontres[rid], alignes, FJ, vals, dispos or {}, jour)
+
+
+def codes5(*args, **kw):
+    return {(a["code"], a["joueur_id"]) for a in alertes5(*args, **kw)}
+
+
+def regles5(*lignes):
+    return championnat.Regles([("dispo", "", 0), *lignes])
+
+
+# --- AC1. Moteur des contrôles : cas types de chaque règle (validées par Gabriel, JA1, le 12/11/2026)
+ok(championnat.brule_en([1, 3], 2) == 3 and championnat.brule_en([3, 1, 2], 2) == 2 and championnat.brule_en([2], 2) is None
+   and championnat.brule_en([1, 1], None) is None, "brûlé en : 2e plus petit numéro d'équipe joué")
+c5 = ctx5(r5(1, 1), r5(2, 2), r5(3, 2), r5(2, 3, "prevue", pub=False), r5(3, 3, "prevue", pub=False),
+          r5(4, 3, "prevue", pub=False), compos={11: [1, 2], 22: [1], 32: [2]})
+ok(("brulage", 1) in codes5(c5, 33, [1]) and ("brulage", 1) not in codes5(c5, 23, [1]),
+   "R1 : J1 en équipe 1, J2 en équipe 2 : brûlé en 2, plus en 3")
+ok([a["message"] for a in alertes5(c5, 33, [1]) if a["code"] == "brulage"]
+   == ["J1 M. est brûlé en équipe 2 (J1 en 1, J2 en 2) : il ne peut plus jouer en équipe 3."], "R1 : message")
+ok(("brulage", 2) in codes5(c5, 43, [2]) and not {("brulage", 2)} & (codes5(c5, 33, [2]) | codes5(c5, 23, [2])),
+   "R1 : J1 en 1, J2 en 3 : brûlé en 3 (en 2 et en 3 oui, en 4 non)")
+c5 = ctx5(r5(2, 1), r5(2, 3, "prevue", pub=False), r5(3, 3, "prevue", pub=False), compos={21: [3]}, membres={3: {3: 1}})
+ok([a["niveau"] for a in alertes5(c5, 23, [3]) if a["code"] == "brulage"] == ["info"]
+   and ("brulage", 3) not in codes5(c5, 33, [3]),
+   "R1 : une 2e rencontre en équipe 2 brûlerait ce joueur de l'équipe 3 (information) ; dans son équipe : rien")
+c5 = ctx5(r5(1, 1), r5(1, 2, "reportee"), r5(2, 2, "prevue"), r5(3, 2), r5(3, 3, "prevue", pub=False),
+          compos={11: [4, 5, 6], 12: [4], 22: [5], 32: [-6]})
+ok(("brulage", 4) not in codes5(c5, 33, [4]) and ("brulage", 5) in codes5(c5, 33, [5])
+   and ("brulage", 6) not in codes5(c5, 33, [6]),
+   "R1 : rencontre reportée et convocation déclinée non comptées ; composition publiée à venir comptée")
+c5 = ctx5(r5(1, 1), r5(1, 3), r5(2, 2, "prevue", pub=False, jour="2026-11-20"), compos={11: [7], 13: [7]})
+ok(("brulage", 7) not in codes5(c5, 22, [7]), "R1 : rencontre reportée jouée plus tard : seules les journées précédentes")
+c5 = ctx5(r5(1, 1, "prevue"), r5(2, 1, "prevue", pub=False), r5(1, 2, "prevue", pub=False),
+          r5(2, 3, "prevue", pub=False, jour=DATES5[2]), compos={11: [8], 12: [9]})
+ok(("journee", 8) in codes5(c5, 21, [8]), "R2 : déjà aligné la même journée dans une autre équipe")
+ok([a["message"] for a in alertes5(c5, 23, [9]) if a["code"] == "meme_jour"]
+   == ["J9 M. joue déjà ce jour-là en Équipe 1 (brouillon)."], "R2 : le même jour, dans un brouillon")
+ok(not {x for x in codes5(c5, 21, [8], regles5(("une_par_journee", "", 0))) if x[0] in ("journee", "meme_jour")},
+   "R2 coupée dans la table des règles : plus d'avertissement")
+c5 = ctx5(r5(1, 1), r5(2, 1), r5(2, 2, "prevue", pub=False), r5(6, 2, "prevue", pub=False),
+          compos={11: [1, 2, 3], 21: [4]})
+ok(("j2", None) in codes5(c5, 22, [1, 2, 10, 11]) and ("j2", None) not in codes5(c5, 22, [1, 10, 11, 12]),
+   "R3 : en J2, un seul joueur venu d'une équipe de numéro inférieur (équipe de 4)")
+ok(("j2", None) in codes5(c5, 62, [1, 2, 4, 10, 11, 12]) and ("j2", None) not in codes5(c5, 62, [1, 2, 10, 11, 12, 13]),
+   "R3 : deux au plus pour une équipe de 6")
+c5 = ctx5(r5(3, 1), r5(2, 1), r5(4, 2, "prevue", pub=False), compos={31: [14], 21: [15]})
+ok(("meme_poule", 14) in codes5(c5, 42, [14]) and ("meme_poule", 15) not in codes5(c5, 42, [15]),
+   "R4 : deux équipes du club dans la même poule")
+c5 = ctx5(r5(1, 1), r5(2, 1, issue="forfait_contre"), r5(2, 2, "prevue", pub=False), r5(1, 2),
+          r5(1, 3, issue="forfait_contre"), r5(2, 3, "prevue", pub=False), compos={11: [16], 12: [17]})
+ok(("forfait", 16) in codes5(c5, 22, [16]), "R5 : forfait de l'équipe en J1 : en J2, personne qui a joué la J1 ailleurs")
+ok(("forfait", 17) in codes5(c5, 23, [17]), "R5 : forfait à une autre journée : ses joueurs de la journée précédente ne descendent pas")
+c5 = ctx5(r5(3, 1, "prevue", issue="exempt", pub=False), r5(3, 2), r5(4, 3, "prevue", pub=False), compos={31: [18], 32: [18]})
+ok(("brulage", 18) in codes5(c5, 43, [18]), "R5 : la feuille d'une équipe exempte compte pour le brûlage")
+c5 = ctx5(r5(3, 1), r5(3, 2, "prevue", issue="exempt", pub=False), r5(4, 3, "prevue", pub=False), compos={31: [19]})
+ok(("brulage", 19) in codes5(c5, 43, [19]) and ("brulage", 19) not in codes5(c5, 43, [19], jour=date(2026, 10, 15)),
+   "R5 : exempt sans feuille au bout de 8 jours : les joueurs de la journée précédente comptent")
+FJ[20]["etranger"] = FJ[21]["etranger"] = 1
+c5 = ctx5(r5(1, 3, "prevue", pub=False), r5(1, 4, "prevue", pub=False, adv="TT CHALON 2"), r5(6, 3, "prevue", pub=False))
+ok(("etrangers", None) in codes5(c5, 13, [20, 21, 1, 2]) and ("etrangers", None) not in codes5(c5, 13, [20, 1, 2, 3])
+   and ("etrangers", None) not in codes5(c5, 63, [20, 21, 1, 2, 3, 4]),
+   "R6 : un étranger par rencontre (équipe de 4 ou moins), deux au-delà")
+for i in (22, 23, 24):
+    FJ[i]["mute_saison"] = S5
+FJ[25].update(mute_saison=S5, mutation_exceptionnelle=1, club_quitte="TT Chalon")
+ok(("mutes", None) not in codes5(c5, 13, [22, 23, 24, 1])
+   and ("mutes", None) in codes5(c5, 13, [22, 23, 24, 1], regles5(("mutes_max", "", 2))),
+   "R7 : mutés sans limite par défaut (RG II.610), limite fixée par le club")
+ok(("mutation", 25) in codes5(c5, 13, [25]) and ("mutation", 25) not in codes5(c5, 13, [25], regles5(("mutation_exceptionnelle", "", 0))),
+   "R7 : mutation exceptionnelle, club quitté dans la poule")
+FJ[25]["mute_saison"] = "2025-2026"
+ok(("mutation", 25) not in codes5(c5, 13, [25]), "R7 : mutation d'une autre saison : rien")
+FJ[26]["type_licence"], FJ[27]["type_licence"], FJ[28]["actif"] = "loisir", "non_licencie", 0
+ok({("licence", 26), ("licence", 27), ("licence", 28)} <= codes5(c5, 13, [26, 27, 28, 1])
+   and ("licence", 1) not in codes5(c5, 13, [26, 27, 28, 1]), "R8 : licence Loisir, sans licence, fiche inactive")
+ok([a["message"] for a in alertes5(c5, 13, [26]) if a["code"] == "licence"]
+   == ["J26 M. a une licence Loisir : à requalifier en Compétition avant la rencontre."], "R8 : message Loisir")
+ok(("incomplete", None) in codes5(c5, 13, [1, 2, 3]) and ("incomplete", None) not in codes5(c5, 13, [1, 2, 3, 4])
+   and ("incomplete", None) not in codes5(c5, 13, [1, 2, 3], regles5(("incomplete", "", 0))), "R9 : équipe incomplète")
+FJ[29]["points"], FJ[30]["points"] = 600, 550
+c5 = ctx5(r5(3, 3, "prevue", pub=False), r5(2, 3, "prevue", pub=False), r5(1, 3, "prevue", pub=False))
+v5 = regles5(("points_max", "d 4", 550), ("points_min", "R3", 1000))
+ok(("points", 29) in codes5(c5, 33, [29], v5) and ("points", 30) not in codes5(c5, 33, [30], v5)
+   and ("points", 29) not in codes5(c5, 23, [29], v5) and ("points", 1) in codes5(c5, 13, [1], v5),
+   "R10 : 550 points au plus en D4 (division sans casse ni espace), minimum en R3, rien ailleurs")
+a5 = alertes5(c5, 13, [1, 2, 3, 4], championnat.Regles([]), {(1, 3): {"statut": "indispo"}, (2, 3): {"statut": "incertain"},
+                                                             (4, 3): {"statut": "dispo"}})
+ok([(a["code"], a["niveau"], a["joueur_id"]) for a in a5 if a["code"] == "dispo"]
+   == [("dispo", "alerte", 1), ("dispo", "info", 2), ("dispo", "info", 3)],
+   "R11 : indisponible (alerte), incertain et sans réponse (informations)")
+ok([a["niveau"] for a in a5] == sorted(a["niveau"] for a in a5), "alertes d'abord, puis informations")
+c5 = ctx5(r5(1, 3, "prevue"), r5(5, 3, "prevue", pub=False), r5(5, 1), r5(5, 2), r5(4, 3, "prevue", pub=False),
+          compos={13: [2], 51: [3], 52: [3]})
+deroge5 = regles5(("feminines_derogation", "", 1))
+ok(("feminines", 2) in codes5(c5, 53, [2]) and ("feminines", 2) in codes5(c5, 53, [2], deroge5),
+   "R12 : la même journée dans les deux championnats, à la même date : alerte même avec dérogation")
+ok(("brulage", 3) not in codes5(c5, 43, [3]), "R12 : pas de correspondance du brûlage entre les deux championnats")
+c5 = ctx5(r5(1, 3, "prevue"), r5(5, 3, "prevue", pub=False, jour="2026-10-25"), compos={13: [2]})
+ok(("feminines", 2) in codes5(c5, 53, [2]) and ("feminines", 2) not in codes5(c5, 53, [2], deroge5),
+   "R12 : dérogation et dates différentes : permis")
+ok(championnat.bilan([{"statut": "jouee", "issue": None, "score_pour": 8, "score_contre": 6},
+                      {"statut": "jouee", "issue": None, "score_pour": 7, "score_contre": 7},
+                      {"statut": "jouee", "issue": None, "score_pour": 5, "score_contre": 9},
+                      {"statut": "jouee", "issue": "forfait_contre", "score_pour": None, "score_contre": None},
+                      {"statut": "jouee", "issue": "penalite", "score_pour": None, "score_contre": None},
+                      {"statut": "jouee", "issue": "exempt", "score_pour": None, "score_contre": None},
+                      {"statut": "prevue", "issue": None, "score_pour": None, "score_contre": None}])
+   == {"joues": 5, "points": 6, "victoires": 1, "nuls": 1, "defaites": 3},
+   "points-rencontre : victoire 3, nul 2, défaite 1, forfait et pénalité 0, exempt et à venir hors bilan")
+print(f"[{ENGINE}] Lot 5 : moteur des contrôles OK")
+
+
+def jour5(jour, h=10):
+    H5[0] = datetime.combine(date.fromisoformat(jour), datetime.min.time()).replace(hour=h, tzinfo=PARIS)
+
+
+def joueur5(prenom, points, type_licence="competition", sexe="M", categorie="S", actif=1):
+    conn_ = database.get_db_connection()
+    try:
+        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, nom, prenom, points, sexe, categorie, "
+                              "type_licence, actif) VALUES (1, 'CINQ', ?, ?, ?, ?, ?, ?)",
+                              (prenom, points, sexe, categorie, type_licence, actif))
+        conn_.commit()
+    finally:
+        conn_.close()
+    return jid
+
+
+def calendrier(contenu, simulation=True, nom="calendrier.csv", qui="bur", **params):
+    return post("/championnat/import", tok(qui), params={"simulation": str(simulation).lower(), **params},
+                files={"fichier": (nom, contenu, "application/octet-stream")})
+
+
+def compo5(qui, rid, joueurs_, publier=False):
+    return envoi4(qui, "PUT", f"/rencontres/{rid}/composition", {"joueurs": joueurs_, "publier": publier})
+
+
+def resultat5(qui, rid, **corps):
+    return req("PUT", f"/rencontres/{rid}/resultat", tok(qui), json=corps)
+
+
+def dispo5(qui, jid, journee, statut, **kw):
+    return req("PUT", "/dispos", tok(qui), json={"saison": S5, "phase": 1, "joueur_id": jid, "journee": journee,
+                                                 "statut": statut, **kw})
+
+
+def a_qui(msgs):
+    return sorted(TOK5[m["to"]] for m in msgs)
+
+
+def codes_api(r_):
+    return {(a["code"], a["joueur_id"]) for a in r_.json()["alertes"]}
+
+
+A = [joueur5(f"Adulte{i}", 1500 - 100 * i) for i in range(1, 9)]  # 1400 à 700 points
+K1, K2 = joueur5("Kenzo", 700, categorie="M1"), joueur5("Kim", 500, sexe="F", categorie="B2")
+F1, L1 = joueur5("Flora", 900, sexe="F"), joueur5("Loïc", 600, "loisir")
+N1, X1 = joueur5("Nadia", None, "non_licencie", "F"), joueur5("Ancien", 800, actif=0)
+
+with TestClient(api.app) as anon:
+    for cle5, prenom5 in (("ca5", "Camille"), ("cb5", "Basile"), ("pa5", "Pauline"), ("jo5", "Joël")):
+        nouveau_compte(cle5, prenom5, "Cinq")
+    lier("ca5", A[0], "moi")
+    lier("jo5", A[1], "moi")
+    lier("pa5", K1, "enfant")
+    lier("pa5", K2, "enfant")
+    TOK5 = {appareil(q, f"c-{q}")[1]: q for q in ("ca5", "cb5", "pa5", "jo5", "mem")}
+    club5 = get("/club", tok("mem")).json()["nom"]
+
+    # --- AC2. Équipes de la phase : bureau seulement ; numéro unique par phase et championnat
+    EQ = {"numero": 1, "division": "R3", "poule": "A", "capitaine_id": U["ca5"]["id"]}
+    for qui in ("mem", "ent", "ca5"):
+        ok(post("/equipes", tok(qui), json=EQ).status_code == 403, f"{qui} : création d'équipe refusée")
+    r = post("/equipes", tok("bur"), json=EQ)
+    ok(r.status_code == 200 and (r.json()["saison"], r.json()["phase"], r.json()["nom"], r.json()["nb_joueurs"])
+       == (S5, 1, f"{club5} 1", 4) and r.json()["capitaine"] == {"id": U["ca5"]["id"], "nom": "Camille C."},
+       f"équipe 1 : phase en cours, nom du club par défaut, formule à 4, capitaine {r.text}")
+    E1 = r.json()["id"]
+    ok(post("/equipes", tok("bur"), json=EQ).status_code == 409, "même numéro dans la même phase")
+    ok(post("/equipes", tok("bur"), json={**EQ, "numero": 8, "capitaine_id": 999999}).status_code == 400, "capitaine inconnu")
+    ok(post("/equipes", tok("bur"), json={**EQ, "numero": 8, "nb_joueurs": 7}).status_code == 422, "formule de 2 à 6 joueurs")
+    ok(post("/equipes", tok("bur"), json={**EQ, "numero": 8, "saison": "2026-2028"}).status_code == 400, "saison invalide")
+    E2 = post("/equipes", tok("bur"), json={"numero": 2, "nom": "Ouroux 2", "division": "D1", "poule": "B",
+                                           "capitaine_id": U["cb5"]["id"]}).json()["id"]
+    E3 = post("/equipes", tok("bur"), json={"numero": 3, "nom": "Ouroux 3", "division": "D4", "poule": "C"}).json()["id"]
+    r = post("/equipes", tok("bur"), json={"numero": 1, "championnat": "feminin", "nom": "Ouroux F", "division": "R2",
+                                           "nb_joueurs": 3})
+    ok(r.status_code == 200, f"équipe 1 du championnat féminin : même numéro permis {r.text}")
+    EF = r.json()["id"]
+    r = patch(f"/equipes/{E1}", tok("bur"), json={"nom": " Ouroux  1 "})
+    ok(r.status_code == 200 and r.json()["nom"] == "Ouroux 1", f"équipe renommée {r.text}")
+    ok(patch(f"/equipes/{E1}", tok("ca5"), json={"nom": "X"}).status_code == 403, "capitaine : pas la gestion de l'équipe")
+    ok(patch(f"/equipes/{E2}", tok("bur"), json={"numero": 1}).status_code == 409, "numéro déjà pris")
+    r = get("/championnat/comptes", tok("bur"))
+    ok(r.status_code == 200 and {U["ca5"]["id"], U["mem"]["id"]} <= {x["id"] for x in r.json()}
+       and set(r.json()[0]) == {"id", "prenom", "nom"} and get("/championnat/comptes", tok("ca5")).status_code == 403,
+       "comptes à désigner comme capitaines : bureau, sans e-mail")
+
+    # --- AC3. Effectifs : un joueur ajouté quitte son ancienne équipe de la phase (même championnat)
+    def effectif5(e, ids, remplacants=()):
+        return req("PUT", f"/equipes/{e}/joueurs", tok("bur"),
+                   json={"joueurs": [{"joueur_id": j, "titulaire": j not in remplacants} for j in ids]})
+
+    ok(effectif5(E1, [X1]).status_code == 404, "joueur inactif refusé")
+    ok(req("PUT", f"/equipes/{E1}/joueurs", tok("ca5"), json={"joueurs": []}).status_code == 403, "effectif : bureau")
+    ok(effectif5(E1, A[:5], [A[4]]).status_code == 200, "effectif de l'équipe 1")
+    ok(effectif5(E2, A[4:]).status_code == 200 and sql("SELECT equipe_id, titulaire FROM equipe_joueurs WHERE joueur_id = ?",
+                                                        (A[4],)) == [(E2, 1)], "le joueur ajouté à l'équipe 2 quitte l'équipe 1")
+    effectif5(E3, [K1, K2, L1])
+    effectif5(EF, [F1, K2])
+    ok(sorted(sql("SELECT equipe_id FROM equipe_joueurs WHERE joueur_id = ?", (K2,))) == sorted([(E3,), (EF,)]),
+       "deux championnats : une équipe dans chacun")
+
+    # --- AC4. Calendrier : formulaire (bureau), puis fichier CSV ou Excel avec aperçu
+    RC = {"equipe_id": E1, "journee": 1, "date": "2026-09-26", "heure": "17:00", "domicile": True,
+          "adversaire": " TT  Mâcon 2 ", "lieu": "Salle G. Dangin", "adresse": "25 rue Gaillard, Ouroux"}
+    ok(post("/rencontres", tok("ca5"), json=RC).status_code == 403, "calendrier : bureau")
+    r = post("/rencontres", tok("bur"), json=RC)
+    ok(r.status_code == 200 and (r.json()["adversaire"], r.json()["statut"], r.json()["domicile"], r.json()["compo"])
+       == ("TT Mâcon 2", "prevue", True, []) and r.json()["equipe"]["nom"] == "Ouroux 1", f"rencontre créée {r.text}")
+    R11 = r.json()["id"]
+    ok(post("/rencontres", tok("bur"), json=RC).status_code == 409, "même journée pour la même équipe")
+    ok(post("/rencontres", tok("bur"), json={**RC, "journee": 9, "heure": "25:00"}).status_code == 422, "heure invalide")
+    R12 = post("/rencontres", tok("bur"), json={**RC, "journee": 2, "date": "2026-10-10", "domicile": False,
+                                               "adversaire": "Chalon TT 1", "lieu": None, "adresse": None}).json()["id"]
+    R13 = post("/rencontres", tok("bur"), json={**RC, "journee": 3, "date": "2026-11-21", "adversaire": "TT Le Creusot 1",
+                                               "lieu": None, "adresse": None}).json()["id"]
+    R14 = post("/rencontres", tok("bur"), json={**RC, "journee": 4, "date": "2026-11-28", "domicile": False,
+                                               "adversaire": "TT Chalon 3", "lieu": None, "adresse": None}).json()["id"]
+    CAL = [["Équipe", "Journée", "Date", "Heure", "Dom/Ext", "Adversaire", "Salle", "Adresse"],
+           ["Ouroux 2", "J1", "26/09/2026", "20h", "E", "Tournus 1", "", ""],
+           ["2", "2", "10/10/2026", "20:00", "D", "Mâcon 3", "Salle G. Dangin", ""],
+           ["2", "3", "21/11/2026", "20h30", "D", "Louhans 2", "", ""],
+           ["3", "1", "2026-09-25", "", "Domicile", "Exempt", "", ""],
+           ["3", "2", "09/10/26", "19h", "ext", "Cuisery 1", "", ""],
+           ["3", "3", "20/11/2026", "19h", "E", "Sennecey 2", "", "1 place de la Mairie"],
+           ["9", "1", "26/09/2026", "", "D", "Inconnue", "", ""],
+           ["2", "5", "31/02/2026", "", "D", "Date fausse", "", ""],
+           ["2", "6", "05/12/2026", "", "?", "Lieu flou", "", ""],
+           ["1", "5", "12/12/2026", "", "D", "Ambiguë", "", ""]]
+    ok(calendrier(en_csv(CAL), qui="ca5").status_code == 403, "import du calendrier : bureau")
+    r = calendrier(en_csv(CAL))
+    b = r.json()
+    ok(r.status_code == 200 and b["simulation"] and len(b["nouvelles"]) == 6 and b["modifiees"] == [] and b["inchangees"] == 0,
+       f"aperçu : 6 rencontres nouvelles {r.text[:300]}")
+    ok(b["erreurs"] == [{"ligne": 8, "motif": "équipe inconnue pour cette phase"}, {"ligne": 9, "motif": "date illisible"},
+                        {"ligne": 10, "motif": "domicile ou extérieur ?"},
+                        {"ligne": 11, "motif": "deux championnats : ajoute la colonne championnat"}],
+       f"lignes en erreur : numéro et motif seulement {b['erreurs']}")
+    ok(b["nouvelles"][0] == {"ligne": 2, "equipe": "Ouroux 2", "journee": 1, "date": "2026-09-26", "heure": "20:00",
+                             "domicile": False, "adversaire": "Tournus 1", "lieu": None, "adresse": None, "issue": None}
+       and b["nouvelles"][3]["issue"] == "exempt" and b["nouvelles"][4]["date"] == "2026-10-09"
+       and b["nouvelles"][2]["heure"] == "20:30", f"lignes lues (J1, 20h, E, exempt, année à 2 chiffres) {b['nouvelles']}")
+    ok(sql("SELECT COUNT(*) FROM rencontres WHERE equipe_id IN (?, ?)", (E2, E3)) == [(0,)], "aperçu : rien d'écrit")
+    r = calendrier(en_csv(CAL), simulation=False)
+    ok(r.status_code == 200 and len(r.json()["nouvelles"]) == 6
+       and sql("SELECT COUNT(*) FROM rencontres WHERE equipe_id IN (?, ?)", (E2, E3)) == [(6,)], "calendrier importé")
+    ok(calendrier(en_csv(CAL)).json()["inchangees"] == 6 and calendrier(en_xlsx(CAL), nom="cal.xlsx").json()["inchangees"] == 6,
+       "même fichier, en CSV puis en Excel : rien à changer")
+    CAL2 = [ligne[:] for ligne in CAL]
+    CAL2[3][3] = "20h45"
+    b = calendrier(en_csv(CAL2, sep=",")).json()
+    ok(len(b["modifiees"]) == 1 and b["modifiees"][0]["heure"] == "20:45" and b["inchangees"] == 5,
+       "séparateur « , » et heure changée : une rencontre modifiée")
+    ok(calendrier(en_csv([["Nom", "Date"], ["x", "1/1/2027"]])).status_code == 400, "colonnes obligatoires absentes")
+    ok(calendrier(b"").status_code == 400, "fichier vide")
+    r = calendrier(en_csv([["Équipe", "Championnat", "Journée", "Date", "Domicile", "Adversaire"],
+                           ["1", "Dames", "3", "21/11/2026", "D", "Mâcon F"]]), simulation=False)
+    ok(r.status_code == 200 and [x["equipe"] for x in r.json()["nouvelles"]] == ["Ouroux F"], "colonne championnat : équipe féminine")
+    RID = {(e, k): rid for rid, e, k in sql("SELECT id, equipe_id, journee FROM rencontres WHERE equipe_id IN (?, ?, ?, ?)",
+                                             (E1, E2, E3, EF))}
+    R21, R22, R23, R31, R33, RF3 = RID[(E2, 1)], RID[(E2, 2)], RID[(E2, 3)], RID[(E3, 1)], RID[(E3, 3)], RID[(EF, 3)]
+
+    # --- AC5. Disponibilités par journée : soi et ses enfants ; capitaine et bureau pour tous
+    r = get("/dispos", tok("pa5")).json()
+    ok([(j["joueur_id"], j["equipe"]) for j in r["joueurs"]] == [(K1, "Ouroux 3"), (K2, "Ouroux 3")]
+       and r["journees"] == [{"journee": 1, "date": "2026-09-26", "passee": True}, {"journee": 2, "date": "2026-10-09", "passee": True},
+                             {"journee": 3, "date": "2026-11-20", "passee": False}, {"journee": 4, "date": "2026-11-28", "passee": False}],
+       f"parent : ses deux enfants ; journées (première date, exempts exclus) {r}")
+    ok(dispo5("pa5", K1, 3, "dispo").status_code == 200, "parent : dispo de son enfant")
+    ok(dispo5("pa5", A[0], 3, "dispo").status_code == 403, "pas pour le joueur d'un autre compte")
+    ok(dispo5("pa5", K1, 1, "dispo").status_code == 409, "journée passée")
+    ok(dispo5("cb5", K1, 1, "indispo").status_code == 200, "capitaine de la phase : tout joueur, même après la date")
+    r = dispo5("jo5", A[1], 3, "incertain", commentaire="  Travail  le samedi ")
+    ok(r.status_code == 200 and r.json()["commentaire"] == "Travail le samedi", f"commentaire nettoyé {r.text}")
+    ok(dispo5("jo5", A[1], 4, "dispo").status_code == 200 and dispo5("jo5", A[1], 4, None).status_code == 200
+       and sql("SELECT COUNT(*) FROM disponibilites WHERE joueur_id = ? AND journee = 4", (A[1],)) == [(0,)],
+       "statut vide : retour à « pas de réponse »")
+    ok(dispo5("jo5", A[1], 31, "dispo").status_code == 422 and dispo5("jo5", X1, 3, "dispo").status_code == 403,
+       "journée hors limites ; joueur d'un autre compte")
+    ok(sql("SELECT maj_par FROM disponibilites WHERE joueur_id = ? AND journee = 1", (K1,)) == [(U["cb5"]["id"],)],
+       "auteur de la réponse gardé")
+    r = get("/championnat", tok("pa5")).json()
+    eq5 = {e["id"]: e for e in r["equipes"]}
+    ok([e["id"] for e in r["equipes"]] == [E1, E2, E3, EF] and r["courante"] == {"saison": S5, "phase": 1}
+       and (r["saison"], r["phase"], r["capitaine"]) == (S5, 1, False), "vue d'ensemble : masculin puis féminin, par numéro")
+    ok(eq5[E3]["mienne"] and not eq5[E1]["mienne"] and eq5[E3]["prochaine"]["journee"] == 3 and eq5[E3]["derniere"] is None
+       and eq5[E1]["capitaine"]["nom"] == "Camille C.", "mes équipes, prochaine rencontre")
+    ok(r["dispos_a_donner"] == 3, f"dispos à donner : Kenzo J4, Kim J3 et J4 {r['dispos_a_donner']}")
+    ok(get("/championnat", tok("ca5")).json()["capitaine"], "capitaine d'une équipe de la phase")
+    ok(get("/moi", tok("pa5")).json()["equipes"] == [{"id": E3, "nom": "Ouroux 3", "numero": 3, "capitaine": False},
+                                                    {"id": EF, "nom": "Ouroux F", "numero": 1, "capitaine": False}]
+       and get("/moi", tok("ca5")).json()["equipes"] == [{"id": E1, "nom": "Ouroux 1", "numero": 1, "capitaine": True}],
+       "GET /moi : équipes de la phase en cours")
+
+    # --- AC6. Compositions des journées passées, résultats ; contrôles nourris par la base
+    ok(compo5("mem", R11, A[:3])[0].status_code == 403 and compo5("cb5", R11, A[:3])[0].status_code == 403,
+       "composition : capitaine de l'équipe ou bureau")
+    ok(compo5("ca5", R11, [A[0], A[0]])[0].status_code == 400 and compo5("ca5", R11, A[:5])[0].status_code == 400
+       and compo5("ca5", R11, [A[0], X1])[0].status_code == 404, "doublon, plus de 4 joueurs, joueur inactif : refusés")
+    r, msgs = compo5("ca5", R11, [A[0], A[1], A[2], A[4]], True)
+    ok(r.status_code == 200 and r.json()["publiee"] and msgs == [] and [c["joueur_id"] for c in r.json()["compo"]]
+       == [A[0], A[1], A[2], A[4]], "journée passée : publiée sans convocation envoyée")
+    ok(resultat5("ca5", R11, score_pour=8, score_contre=6).json()["resultat"] == "victoire", "J1 : victoire 8-6")
+    r, _ = compo5("cb5", R21, A[5:], True)
+    ok(("incomplete", None) in codes_api(r), "équipe 2 à trois joueurs : incomplète")
+    resultat5("cb5", R21, score_pour=5, score_contre=9)
+    compo5("ca5", R12, [A[0], A[1], A[2], A[4]], True)
+    ok(resultat5("ca5", R12, score_pour=7, score_contre=7).json()["resultat"] == "nul", "J2 : nul")
+    r, _ = compo5("cb5", R22, A[4:])
+    ok(("journee", A[4]) in codes_api(r) and r.json()["publiee"] is False, "J2 : déjà aligné en équipe 1 (brouillon gardé)")
+    r = get(f"/rencontres/{R23}/candidats", tok("cb5"))
+    cand = {x["joueur_id"]: x for x in r.json()["joueurs"]}
+    ok(r.status_code == 200 and cand[A[4]]["brule_en"] == 1 and cand[A[4]]["matchs"] == [{"journee": 1, "numero": 1},
+                                                                                    {"journee": 2, "numero": 1}]
+       and cand[A[4]]["equipe"]["id"] == E2, f"candidats : brûlé en 1 après J1 et J2 en équipe 1 {cand[A[4]]}")
+    ok(N1 not in cand and X1 not in cand and L1 in cand and cand[K1]["dispo"] == "dispo" and cand[K2]["dispo"] is None
+       and cand[A[1]]["dispo"] == "incertain"
+       and cand[A[1]]["commentaire"] == "Travail le samedi", "candidats : licenciés actifs, dispos et commentaires")
+    ok([x["joueur_id"] for x in r.json()["joueurs"][:4]] == A[4:], "joueurs de l'équipe d'abord, par points")
+    ok(set(cand[A[4]]) >= {"etranger", "mute", "mutation_exceptionnelle", "club_quitte", "deja", "titulaire"},
+       "statuts pour le capitaine")
+    r, _ = compo5("cb5", R23, A[4:])
+    ok(("brulage", A[4]) in codes_api(r), "J3 : brûlé en équipe 1, plus en équipe 2")
+    ok(get(f"/rencontres/{R23}/candidats", tok("mem")).status_code == 403
+       and get(f"/rencontres/{R23}/candidats", tok("ca5")).status_code == 403
+       and get(f"/rencontres/{R23}/candidats", tok("bur")).status_code == 200, "candidats : capitaine de l'équipe ou bureau")
+
+    # --- AC7. Publication : convocations, retraits, réponses ; refus signalé au capitaine
+    r, msgs = compo5("ca5", R13, [A[0], A[1], A[2], K1])
+    ok(r.status_code == 200 and msgs == [] and not r.json()["publiee"], "brouillon : personne n'est prévenu")
+    r = get(f"/rencontres/{R13}", tok("jo5")).json()
+    ok(r["compo"] == [] and r["mes"] == [] and not r["gere"], "brouillon invisible des membres")
+    r, msgs = compo5("ca5", R13, [A[0], A[1], A[2], K1], True)
+    ok(r.json()["publiee"] and a_qui(msgs) == ["jo5", "pa5"], f"publication : convoqués et parents, sauf l'auteur {a_qui(msgs)}")
+    ok({(m["title"], m["body"], m["data"]["lien"], m["channelId"]) for m in msgs}
+       == {("Convocation · Ouroux 1", "J3 contre TT Le Creusot 1 (domicile), sam. 21/11 à 17:00. Confirme dans l'app.",
+            f"/rencontre/{R13}", "championnat")}, f"texte de la convocation {msgs[0]}")
+    r, msgs = compo5("ca5", R13, [A[0], A[1], A[2], A[3]])
+    ok(a_qui(msgs) == ["pa5"] and msgs[0]["title"] == "Composition modifiée · Ouroux 1"
+       and msgs[0]["body"] == "J3 contre TT Le Creusot 1 : plus dans la composition.",
+       "joueur retiré prévenu ; joueur ajouté sans compte : rien")
+    r, msgs = envoi4("jo5", "POST", f"/rencontres/{R13}/reponse", {"joueur_id": A[1], "statut": "decline"})
+    ok(r.status_code == 200 and a_qui(msgs) == ["ca5"] and msgs[0]["title"] == "Refus · Ouroux 1"
+       and msgs[0]["body"] == "Adulte2 C. ne pourra pas jouer la J3 contre TT Le Creusot 1.", f"refus : capitaine prévenu {msgs}")
+    r, msgs = envoi4("jo5", "POST", f"/rencontres/{R13}/reponse", {"joueur_id": A[1], "statut": "confirme"})
+    ok(r.json()["statut"] == "confirme" and msgs == [], "confirmation : personne n'est prévenu")
+    ok(post(f"/rencontres/{R13}/reponse", tok("jo5"), json={"joueur_id": A[0], "statut": "confirme"}).status_code == 403
+       and post(f"/rencontres/{R13}/reponse", tok("pa5"), json={"joueur_id": K1, "statut": "confirme"}).status_code == 404,
+       "réponse : pour soi ou ses enfants convoqués")
+    ok(post(f"/rencontres/{R14}/reponse", tok("jo5"), json={"joueur_id": A[1], "statut": "confirme"}).status_code == 409,
+       "pas de convocation publiée")
+    r = get(f"/rencontres/{R13}", tok("jo5")).json()
+    ok(r["mes"] == [{"joueur_id": A[1], "prenom": "Adulte2", "statut": "confirme"}]
+       and [("statut" in c) for c in r["compo"]] == [False, True, False, False], "membre : statut de ses joueurs seulement")
+    r = post(f"/rencontres/{R13}/controle", tok("ca5"), json={"joueurs": [A[0], A[1], A[2], A[4]]})
+    ok(("journee", A[4]) in codes_api(r) and any("(brouillon)" in a["message"] for a in r.json()["alertes"])
+       and [c[0] for c in sql("SELECT joueur_id FROM compositions WHERE rencontre_id = ? ORDER BY position", (R13,))]
+       == A[:4], "contrôle sans enregistrer : aligné dans le brouillon de l'équipe 2")
+
+    # --- AC8. Résultats : après la date ; annonce « Résultats du week-end » quand la journée est complète
+    ok(resultat5("ca5", R13, score_pour=9, score_contre=5).status_code == 400, "rencontre pas encore jouée")
+    jour5("2026-11-22")
+    ok(resultat5("cb5", R13, score_pour=9, score_contre=5).status_code == 403, "résultat : capitaine de l'équipe ou bureau")
+    ok(resultat5("ca5", R13, score_pour=9).status_code == 400, "score incomplet")
+    ok(resultat5("ca5", R31, issue="penalite").status_code == 403 and resultat5("bur", R31, issue="penalite").status_code == 409,
+       "équipe exempte : pas de résultat")
+    r = resultat5("ca5", R13, score_pour=9, score_contre=5, compte_rendu=" Belle victoire ")
+    ok(r.status_code == 200 and (r.json()["statut"], r.json()["resultat"], r.json()["compte_rendu"])
+       == ("jouee", "victoire", "Belle victoire"), f"J3 : victoire {r.text[:200]}")
+    ok(resultat5("cb5", R23, issue="forfait_pour").json()["resultat"] == "forfait_pour", "victoire par forfait")
+    ok(resultat5("bur", R33, score_pour=4, score_contre=10).status_code == 200, "le bureau saisit l'équipe sans capitaine")
+    ok(sql("SELECT COUNT(*) FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:3",)) == [(0,)]
+       and sql("SELECT titre FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:1",)) == [("Résultats du week-end · J1",)]
+       and sql("SELECT COUNT(*) FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:2",)) == [(0,)],
+       "J3 incomplète : pas encore d'annonce ; J1 complète (exempt exclu) : annoncée ; J2 en attente")
+    resultat5("bur", RF3, score_pour=2, score_contre=8)
+    ANNONCE5 = ("Ouroux 1 (R3) – TT Le Creusot 1 : 9-5, victoire\nOuroux 2 (D1) – Louhans 2 : victoire par forfait\n"
+                "Ouroux 3 (D4) – Sennecey 2 : 4-10, défaite\nOuroux F (R2) – Mâcon F : 2-8, défaite\n\nOuroux 1 : Belle victoire")
+    p5 = sql("SELECT id, titre, contenu, auteur, type, important FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:3",))
+    ok(len(p5) == 1 and p5[0][1:] == ("Résultats du week-end · J3", ANNONCE5, club5, "resultats", 0),
+       f"annonce automatique, sans notification {p5}")
+    resultat5("ca5", R13, score_pour=8, score_contre=6)
+    p6 = sql("SELECT id, contenu FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:3",))
+    ok(p6 == [(p5[0][0], ANNONCE5.replace("9-5", "8-6").replace("\n\nOuroux 1 : Belle victoire", ""))],
+       f"score corrigé : la même annonce mise à jour {p6}")
+    ok(any(x["id"] == p5[0][0] and x["auteur"] == club5 for x in get("/vestiaire", tok("mem")).json()), "annonce dans le fil")
+    ok(req("DELETE", f"/rencontres/{R13}/resultat", tok("ca5")).json()["statut"] == "prevue"
+       and req("DELETE", f"/rencontres/{R13}/resultat", tok("ca5")).status_code == 409, "résultat effacé (erreur de saisie)")
+    resultat5("ca5", R13, score_pour=8, score_contre=6, compte_rendu="Belle victoire")
+    ok(req("PUT", f"/equipes/{E1}/rang", tok("ca5"), json={"rang": 2}).status_code == 200
+       and req("PUT", f"/equipes/{E1}/rang", tok("cb5"), json={"rang": 1}).status_code == 403, "rang : capitaine ou bureau")
+    r = get(f"/equipes/{E1}", tok("mem")).json()
+    ok(r["bilan"] == {"joues": 3, "points": 8, "victoires": 2, "nuls": 1, "defaites": 0} and r["rang"] == 2 and not r["gere"],
+       f"bilan de l'équipe 1 : V, N, V {r['bilan']}")
+    ok([(j["joueur_id"], j["rencontres"]) for j in r["joueurs"]] == [(A[0], 3), (A[1], 3), (A[2], 3), (A[3], 1)]
+       and "etranger" not in r["joueurs"][0], "effectif : rencontres jouées dans l'équipe ; statuts cachés des membres")
+
+    # --- AC9. Covoiturage : convoqués, parents, capitaine ; places comptées ; une voiture par joueur
+    r, msgs = compo5("ca5", R14, [A[0], A[1], A[3], K1], True)
+    ok(a_qui(msgs) == ["jo5", "pa5"], "J4 publiée")
+    CV = {"places": 2, "depart_lieu": " Parking  de la salle ", "depart_heure": "13:30"}
+    ok(post(f"/rencontres/{R14}/covoiturages", tok("mem"), json=CV).status_code == 403, "covoiturage : membre non concerné")
+    r = post(f"/rencontres/{R14}/covoiturages", tok("pa5"), json=CV)
+    cv5 = r.json()["covoiturages"]
+    ok(r.status_code == 200 and len(cv5) == 1 and (cv5[0]["conducteur"], cv5[0]["moi"], cv5[0]["libres"], cv5[0]["depart_lieu"])
+       == ("Pauline C.", True, 2, "Parking de la salle"), f"parent d'un convoqué : propose sa voiture {cv5}")
+    CV1 = cv5[0]["id"]
+    ok(post(f"/rencontres/{R14}/covoiturages", tok("pa5"), json=CV).status_code == 409, "une voiture par conducteur")
+    ok(post(f"/covoiturages/{CV1}/passagers", tok("jo5"), json={"joueur_id": A[1]}).json()["covoiturages"][0]["libres"] == 1,
+       "convoqué inscrit")
+    ok(post(f"/covoiturages/{CV1}/passagers", tok("pa5"), json={"joueur_id": K1}).json()["covoiturages"][0]["libres"] == 0,
+       "le conducteur inscrit son enfant")
+    ok(post(f"/covoiturages/{CV1}/passagers", tok("ca5"), json={"joueur_id": A[3]}).status_code == 409, "plus de place")
+    ok(post(f"/covoiturages/{CV1}/passagers", tok("jo5"), json={"joueur_id": A[0]}).status_code == 403,
+       "passager : soi ou ses enfants")
+    r = get(f"/rencontres/{R14}", tok("jo5")).json()
+    ok(r["covoiturage"] and r["covoiturages"][0]["passagers"] == [{"joueur_id": A[1], "nom": "Adulte2 C.", "mien": True},
+                                                                  {"joueur_id": K1, "nom": "Kenzo C.", "mien": False}],
+       f"passagers : « Prénom N. » {r['covoiturages']}")
+    r = get(f"/rencontres/{R14}", tok("mem")).json()
+    ok(not r["covoiturage"] and r["covoiturages"] == [] and len(r["compo"]) == 4, "membre non concerné : compo, pas de covoiturage")
+    ok(req("DELETE", f"/covoiturages/{CV1}/passagers/{A[1]}", tok("jo5")).status_code == 200
+       and req("DELETE", f"/covoiturages/{CV1}", tok("jo5")).status_code == 403, "passager retiré ; voiture : conducteur")
+    ok(patch(f"/covoiturages/{CV1}", tok("pa5"), json={"places": 1}).status_code == 200
+       and patch(f"/covoiturages/{CV1}", tok("jo5"), json={"places": 3}).status_code == 403, "places : conducteur")
+    ok(post(f"/rencontres/{R13}/covoiturages", tok("ca5"), json=CV).status_code == 409, "rencontre jouée : plus de covoiturage")
+
+    # --- AC10. Officiels du club ; juge-arbitre désigné par le bureau
+    ok(post("/officiels", tok("mem"), json={"joueur_id": A[2], "grade": "JA1"}).status_code == 403, "officiels : bureau")
+    r = post("/officiels", tok("bur"), json={"joueur_id": A[2], "grade": " ja1 "})
+    ok(r.status_code == 200 and r.json()["grade"] == "JA1", f"grade en majuscules {r.text}")
+    O5 = r.json()["id"]
+    ok(post("/officiels", tok("bur"), json={"joueur_id": A[2], "grade": "JA1"}).status_code == 409, "même grade deux fois")
+    post("/officiels", tok("bur"), json={"joueur_id": A[3], "grade": "AR"})
+    ok([(o["joueur_id"], o["grade"]) for o in get("/officiels", tok("mem")).json()] == [(A[3], "AR"), (A[2], "JA1")],
+       "liste des officiels")
+    ok(patch(f"/rencontres/{R14}", tok("bur"), json={"juge_arbitre_id": A[3]}).status_code == 400, "désignation : un JA")
+    ok(patch(f"/rencontres/{R14}", tok("ca5"), json={"juge_arbitre_id": A[2]}).status_code == 403, "désignation : bureau")
+    r = patch(f"/rencontres/{R14}", tok("bur"), json={"juge_arbitre_id": A[2], "prevenir": False})
+    ok(r.json()["juge_arbitre"] == {"joueur_id": A[2], "nom": "Adulte3 CINQ"}, f"JA désigné {r.json()['juge_arbitre']}")
+    ok(req("DELETE", f"/officiels/{O5}", tok("bur")).status_code == 200
+       and sql("SELECT juge_arbitre_id FROM rencontres WHERE id = ?", (R14,)) == [(None,)], "plus JA : désignation retirée")
+
+    # --- AC11. Changement de date, d'heure, report : convoqués prévenus (sauf qui agit)
+    r, msgs = envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"heure": "16:00"})
+    ok(r.status_code == 200 and a_qui(msgs) == ["jo5", "pa5"]
+       and (msgs[0]["title"], msgs[0]["body"]) == ("Rencontre modifiée · Ouroux 1", "J4 contre TT Chalon 3, sam. 28/11 à 16:00."),
+       f"heure changée {msgs}")
+    ok(envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"heure": "16:30", "prevenir": False})[1] == []
+       and envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"heure": "16:30"})[1] == [], "sans prévenir ; sans changement")
+    ok(patch(f"/rencontres/{R14}", tok("ca5"), json={"adversaire": "X"}).status_code == 403, "capitaine : pas l'adversaire")
+    r, msgs = envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"statut": "reportee"})
+    ok(r.json()["statut"] == "reportee" and msgs[0]["title"] == "Rencontre reportée · Ouroux 1"
+       and msgs[0]["body"] == "J4 contre TT Chalon 3 : nouvelle date à venir.", "report")
+    r, msgs = envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"statut": "prevue", "date": "2026-12-12"})
+    ok(r.json()["date"] == "2026-12-12" and "sam. 12/12" in msgs[0]["body"], "nouvelle date")
+    ok(patch(f"/rencontres/{R13}", tok("ca5"), json={"heure": "18:00"}).status_code == 409, "rencontre jouée : date figée")
+
+    # --- AC12. Règles du club et statuts des joueurs (étranger, muté) : bureau
+    regles_ = {x["code"]: x for x in get("/championnat/regles", tok("mem")).json()}
+    ok(len(regles_) == len(championnat.REGLES) and regles_["brulage"]["valeur"] == 2 and regles_["mutes_max"]["valeur"] is None
+       and regles_["points_max"]["divisions"] == [] and regles_["brulage"]["article"] == "RS II.112.1",
+       "règles : valeurs FFTT")
+    PM = {"code": "points_max", "division": "D4", "valeur": 550}
+    ok(req("PUT", "/championnat/regles", tok("ca5"), json=PM).status_code == 403, "règles : bureau")
+    ok(req("PUT", "/championnat/regles", tok("bur"), json=PM).status_code == 200, "CD71 : 550 points au plus en D4")
+    ok(req("PUT", "/championnat/regles", tok("bur"), json={**PM, "code": "inconnue"}).status_code == 404
+       and req("PUT", "/championnat/regles", tok("bur"), json={**PM, "division": None}).status_code == 400
+       and req("PUT", "/championnat/regles", tok("bur"), json={"code": "meme_poule", "valeur": 5}).status_code == 400,
+       "règle inconnue, division manquante, interrupteur à 0 ou 1")
+    r = post(f"/rencontres/{R33}/controle", tok("bur"), json={"joueurs": [A[3]]})
+    ok([a["message"] for a in r.json()["alertes"] if a["code"] == "points"] == ["Adulte4 C. a 1100 points : 550 au plus en D4."],
+       "contrôle : points maximum de la division")
+    ok(req("PUT", "/championnat/regles", tok("bur"), json={**PM, "division": "d4", "valeur": 600}).status_code == 200
+       and {x["code"]: x for x in get("/championnat/regles", tok("bur")).json()}["points_max"]["divisions"]
+       == [{"division": "d4", "valeur": 600}], "même division (casse) : remplacée")
+    ok(req("DELETE", "/championnat/regles?code=points_max&division=D4", tok("bur")).status_code == 200
+       and sql("SELECT COUNT(*) FROM regles WHERE code = 'points_max'") == [(0,)], "ligne de division retirée")
+    ok(req("PUT", "/championnat/regles", tok("bur"), json={"code": "mutes_max", "valeur": 1}).status_code == 200
+       and req("DELETE", "/championnat/regles?code=mutes_max", tok("bur")).status_code == 200
+       and {x["code"]: x for x in get("/championnat/regles", tok("bur")).json()}["mutes_max"]["valeur"] is None,
+       "règle générale effacée : valeur FFTT")
+    ok(patch(f"/championnat/joueurs/{A[5]}", tok("ca5"), json={"etranger": True}).status_code == 403, "statuts : bureau")
+    patch(f"/championnat/joueurs/{A[5]}", tok("bur"), json={"etranger": True})
+    r = patch(f"/championnat/joueurs/{A[6]}", tok("bur"), json={"mute": True, "mutation_exceptionnelle": True,
+                                                                "club_quitte": " Louhans "})
+    ok(r.json() == {"joueur_id": A[6], "etranger": False, "mute": True, "mutation_exceptionnelle": True, "club_quitte": "Louhans"}
+       and sql("SELECT mute_saison FROM joueurs WHERE id = ?", (A[6],)) == [(S5,)], f"muté pour la saison en cours {r.text}")
+    ok({x["joueur_id"]: x["etranger"] for x in get("/championnat/joueurs", tok("bur")).json()}[A[5]] is True
+       and get("/championnat/joueurs", tok("cb5")).status_code == 403, "liste des statuts : bureau")
+    ok("etranger" in get(f"/equipes/{E2}", tok("cb5")).json()["joueurs"][0]
+       and "etranger" not in get(f"/equipes/{E2}", tok("jo5")).json()["joueurs"][0], "statuts : capitaines et bureau")
+    r = post(f"/rencontres/{R23}/controle", tok("cb5"), json={"joueurs": [A[6], A[5]]})
+    ok(("mutation", A[6]) in codes_api(r), "mutation exceptionnelle : club quitté dans la poule (Louhans 2)")
+
+    # --- AC13. Tâche quotidienne : dispos à J-7 puis J-3 (sans réponse), rappel la veille ; jamais deux fois
+    R15 = post("/rencontres", tok("bur"), json={**RC, "journee": 5, "date": "2026-12-05", "adversaire": "Gueugnon 1",
+                                               "lieu": None, "adresse": None}).json()["id"]
+    post("/rencontres", tok("bur"), json={**RC, "equipe_id": E2, "journee": 5, "date": "2026-12-05", "adversaire": "Digoin 1"})
+    jour5("2026-11-28")
+    dispo5("jo5", A[1], 5, "dispo")
+    expo.appels.clear()
+    r = tache4().json()
+    msgs = expo.messages()
+    ok((r["rappels_dispos"], r["rappels_veille"]) == (1, 0) and a_qui(msgs) == ["ca5", "pa5"]
+       and (msgs[0]["title"], msgs[0]["body"], msgs[0]["data"]["lien"])
+       == ("Disponibilités", "Donne tes dispos pour la J5 (sam. 05/12).", "/dispos"),
+       f"J-7 : joueurs des équipes sans réponse (pas Joël, qui a répondu) {r} {a_qui(msgs)}")
+    ok(tache4().json()["rappels_dispos"] == 0, "relancée le même jour : rien")
+    jour5("2026-12-02")
+    ok(tache4().json()["rappels_dispos"] == 1, "J-3 : nouveau rappel")
+    compo5("ca5", R15, A[:4], True)
+    jour5("2026-12-04")
+    expo.appels.clear()
+    r = tache4().json()
+    msgs = expo.messages()
+    ok((r["rappels_dispos"], r["rappels_veille"]) == (0, 1) and a_qui(msgs) == ["ca5", "jo5"]
+       and msgs[0]["title"] == "Demain · Ouroux 1" and msgs[0]["body"] == "Contre Gueugnon 1, sam. 05/12 à 17:00.",
+       f"veille : convoqués et capitaine {r} {a_qui(msgs)}")
+    ok(tache4().json()["rappels_veille"] == 0, "veille : une seule fois")
+
+    # --- AC14. Phase 2 : équipes recopiées ; fiche joueur ; suppressions
+    ok(post("/championnat/copie", tok("ca5"), json={"saison": S5, "phase": 2}).status_code == 403, "copie : bureau")
+    r = post("/championnat/copie", tok("bur"), json={"saison": S5, "phase": 2})
+    ok(r.status_code == 200 and r.json()["equipes"] == 4, f"phase 2 : 4 équipes recopiées {r.text}")
+    ok(post("/championnat/copie", tok("bur"), json={"saison": S5, "phase": 2}).status_code == 409, "phase déjà remplie")
+    p2 = get(f"/championnat?saison={S5}&phase=2", tok("mem")).json()
+    E1B = next(e["id"] for e in p2["equipes"] if e["nom"] == "Ouroux 1")
+    ok([e["nom"] for e in p2["equipes"]] == ["Ouroux 1", "Ouroux 2", "Ouroux 3", "Ouroux F"]
+       and [j["joueur_id"] for j in get(f"/equipes/{E1B}", tok("mem")).json()["joueurs"]] == A[:4],
+       "noms, capitaines et effectifs recopiés")
+    f5 = get(f"/joueurs/{A[4]}", tok("mem")).json()["equipes"]
+    ok([(e["id"], e["phase"], e["titulaire"], e["rencontres"]) for e in f5][:2] == [(E1, 1, None, 2), (E2, 1, True, 1)]
+       and len(f5) == 3, f"fiche : équipes de la saison, remplacement compris {f5}")
+    ok(req("DELETE", f"/equipes/{E1}", tok("bur")).status_code == 409
+       and req("DELETE", f"/rencontres/{R11}", tok("bur")).status_code == 409, "rencontres jouées : gardées (brûlage)")
+    ok(req("DELETE", f"/equipes/{E1B}", tok("bur")).status_code == 200
+       and sql("SELECT COUNT(*) FROM equipe_joueurs WHERE equipe_id = ?", (E1B,)) == [(0,)], "équipe sans rencontre jouée : effacée")
+    ok(req("DELETE", f"/rencontres/{R15}", tok("ca5")).status_code == 403 and req("DELETE", f"/rencontres/{R15}", tok("bur")).status_code == 200
+       and sql("SELECT COUNT(*) FROM compositions WHERE rencontre_id = ?", (R15,)) == [(0,)], "rencontre prévue effacée (bureau)")
+
+    # --- AC15. Comptes supprimés (RGPD) : covoiturages du conducteur, capitaine, auteur des dispos
+    for qui in ("pa5", "ca5", "jo5"):
+        ok(req("DELETE", "/moi", tok(qui), json={"mdp": MDP}).status_code == 200, f"{qui} supprime son compte")
+    ok(sql("SELECT COUNT(*) FROM covoiturages WHERE conducteur_id = ?", (U["pa5"]["id"],)) == [(0,)]
+       and sql("SELECT COUNT(*) FROM passagers WHERE covoiturage_id = ?", (CV1,)) == [(0,)]
+       and sql("SELECT capitaine_id FROM equipes WHERE id = ?", (E1,)) == [(None,)]
+       and sql("SELECT maj_par, statut FROM disponibilites WHERE joueur_id = ? AND journee = 3", (A[1],)) == [(None, "incertain")],
+       "plus de trace des comptes ; dispos et équipes gardées")
+
+entrainements.maintenant = heure_ent5
 push.reinitialiser()
 expo.vider()
 

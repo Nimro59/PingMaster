@@ -1,8 +1,9 @@
 """Lecture des comptes : club, rattachements aux licenciés, profil « Moi », ce qu'un compte voit des fiches."""
 from typing import Dict, FrozenSet, List, NamedTuple, Optional
 
+import entrainements as ent
 from database import one, rows
-from fftt import est_mineur
+from fftt import est_mineur, phase_de
 from securite import a_le_role
 
 _CHAMPS = "id, nom, numero_affiliation, ville, salle_nom, salle_adresse"
@@ -34,6 +35,20 @@ def liens(cursor, utilisateur_ids: List[int]) -> Dict[int, List[dict]]:
     return resultat
 
 
+def equipes_du_compte(cursor, u: dict) -> List[dict]:
+    """Équipes de la phase en cours dont le compte est capitaine ou où joue l'un de ses licenciés rattachés."""
+    jour = ent.aujourdhui()
+    cursor.execute("""
+        SELECT DISTINCT e.id, e.nom, e.numero, e.championnat, e.capitaine_id FROM equipes e
+        LEFT JOIN equipe_joueurs ej ON ej.equipe_id = e.id
+        LEFT JOIN utilisateur_joueurs uj ON uj.joueur_id = ej.joueur_id AND uj.utilisateur_id = ? AND uj.statut = 'valide'
+        WHERE e.club_id = ? AND e.saison = ? AND e.phase = ? AND (e.capitaine_id = ? OR uj.id IS NOT NULL)
+        ORDER BY e.championnat DESC, e.numero
+    """, (u["id"], u["club_id"], ent.saison(jour), phase_de(jour).numero, u["id"]))
+    return [{"id": e["id"], "nom": e["nom"], "numero": e["numero"], "capitaine": e["capitaine_id"] == u["id"]}
+            for e in rows(cursor)]
+
+
 def profil(cursor, u: dict) -> dict:
     """Réponse « Moi » d'un compte (sans aucune donnée secrète)."""
     return {
@@ -45,7 +60,7 @@ def profil(cursor, u: dict) -> dict:
         "doit_changer_mdp": bool(u["doit_changer_mdp"]),
         "club": club_public(cursor, u["club_id"]),
         "joueurs": liens(cursor, [u["id"]])[u["id"]],
-        "equipes": [],
+        "equipes": equipes_du_compte(cursor, u),
     }
 
 

@@ -550,6 +550,131 @@ def _entrainements(cursor):
     cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_presences_seance ON presences(seance_id, joueur_id)")
 
 
+def _championnat(cursor):
+    """Lot 5 : équipes d'une phase, calendrier, disponibilités par journée, compositions, covoiturage, officiels,
+    règles de qualification (valeurs FFTT de championnat.REGLES), rappels envoyés ; statuts des joueurs (étranger,
+    muté) ; clé unique d'une annonce automatique (résultats d'une journée)."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS equipes (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        saison TEXT NOT NULL,
+        phase INTEGER NOT NULL,
+        championnat TEXT NOT NULL DEFAULT 'masculin',
+        numero INTEGER NOT NULL,
+        nom TEXT NOT NULL,
+        division TEXT,
+        poule TEXT,
+        nb_joueurs INTEGER NOT NULL DEFAULT 4,
+        capitaine_id INTEGER REFERENCES utilisateurs(id),
+        rang INTEGER,
+        maj_le TEXT,
+        UNIQUE (club_id, saison, phase, championnat, numero)
+    )""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS equipe_joueurs (
+        equipe_id INTEGER NOT NULL REFERENCES equipes(id),
+        joueur_id INTEGER NOT NULL REFERENCES joueurs(id),
+        titulaire INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (equipe_id, joueur_id)
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ej_joueur ON equipe_joueurs(joueur_id)")
+    # juge_arbitre_id : un joueur du club inscrit comme JA dans officiels
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS rencontres (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        equipe_id INTEGER NOT NULL REFERENCES equipes(id),
+        journee INTEGER NOT NULL,
+        date TEXT NOT NULL,
+        heure TEXT,
+        domicile INTEGER NOT NULL DEFAULT 1,
+        adversaire TEXT NOT NULL,
+        lieu TEXT,
+        adresse TEXT,
+        statut TEXT NOT NULL DEFAULT 'prevue',
+        issue TEXT,
+        score_pour INTEGER,
+        score_contre INTEGER,
+        compte_rendu TEXT,
+        compo_publiee_le TEXT,
+        juge_arbitre_id INTEGER REFERENCES joueurs(id),
+        maj_le TEXT,
+        UNIQUE (equipe_id, journee)
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_rencontres_date ON rencontres(club_id, date)")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS disponibilites (
+        club_id INTEGER DEFAULT 1,
+        joueur_id INTEGER NOT NULL REFERENCES joueurs(id),
+        saison TEXT NOT NULL,
+        phase INTEGER NOT NULL,
+        journee INTEGER NOT NULL,
+        statut TEXT NOT NULL,
+        commentaire TEXT,
+        maj_par INTEGER,
+        maj_le TEXT NOT NULL,
+        PRIMARY KEY (joueur_id, saison, phase, journee)
+    )""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS compositions (
+        rencontre_id INTEGER NOT NULL REFERENCES rencontres(id),
+        joueur_id INTEGER NOT NULL REFERENCES joueurs(id),
+        position INTEGER NOT NULL,
+        statut TEXT NOT NULL DEFAULT 'convoque',
+        repondu_le TEXT,
+        PRIMARY KEY (rencontre_id, joueur_id)
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_compo_joueur ON compositions(joueur_id)")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS covoiturages (
+        id {pk},
+        rencontre_id INTEGER NOT NULL REFERENCES rencontres(id),
+        conducteur_id INTEGER NOT NULL REFERENCES utilisateurs(id),
+        places INTEGER NOT NULL,
+        depart_lieu TEXT,
+        depart_heure TEXT,
+        commentaire TEXT,
+        cree_le TEXT NOT NULL
+    )""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS passagers (
+        covoiturage_id INTEGER NOT NULL REFERENCES covoiturages(id),
+        joueur_id INTEGER NOT NULL REFERENCES joueurs(id),
+        inscrit_par INTEGER,
+        PRIMARY KEY (covoiturage_id, joueur_id)
+    )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS officiels (
+        id {pk},
+        club_id INTEGER DEFAULT 1,
+        joueur_id INTEGER NOT NULL REFERENCES joueurs(id),
+        grade TEXT NOT NULL,
+        UNIQUE (joueur_id, grade)
+    )""")
+    # division '' : toutes les divisions ; valeur NULL : sans limite
+    cursor.execute("""CREATE TABLE IF NOT EXISTS regles (
+        club_id INTEGER NOT NULL DEFAULT 1,
+        code TEXT NOT NULL,
+        division TEXT NOT NULL DEFAULT '',
+        valeur INTEGER,
+        PRIMARY KEY (club_id, code, division)
+    )""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS rappels (
+        cle TEXT PRIMARY KEY,
+        envoye_le TEXT NOT NULL
+    )""")
+    for table, definition in [
+        ("joueurs", "etranger INTEGER DEFAULT 0"),  # compte comme étranger en championnat (RG II.609), sans nationalité
+        ("joueurs", "mute_saison TEXT"),
+        ("joueurs", "mutation_exceptionnelle INTEGER DEFAULT 0"),
+        ("joueurs", "club_quitte TEXT"),
+        ("posts", "cle TEXT"),
+    ]:
+        ajouter_colonne(cursor, table, definition)
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_cle ON posts(cle)")
+    from championnat import REGLES
+    cursor.execute("SELECT id FROM club")
+    for club_id in [r[0] for r in cursor.fetchall()]:
+        for r in REGLES:
+            if not r.par_division:
+                cursor.execute("INSERT INTO regles (club_id, code, division, valeur) VALUES (?, ?, '', ?) "
+                               "ON CONFLICT (club_id, code, division) DO NOTHING", (club_id, r.code, r.defaut))
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -569,6 +694,7 @@ MIGRATIONS = [
     (3, "licencies", _licencies),
     (4, "notifications", _notifications),
     (5, "entrainements", _entrainements),
+    (6, "championnat", _championnat),
 ]
 
 

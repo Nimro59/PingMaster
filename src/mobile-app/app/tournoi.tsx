@@ -50,8 +50,8 @@ export default function TournoiScreen() {
   if (sel) return <Detail key={sel.id} t={sel} isOrga={isOrga} onBack={back} />;
 
   return (
-    <Screen>
-      <Header caption="Compétitions" title="Tournois" />
+    <Screen edges={['top', 'bottom']}>
+      <Header back caption="Compétitions" title="Tournois" />
       <FlatList
         data={list}
         keyExtractor={t => String(t.id)}
@@ -196,7 +196,7 @@ function Detail({ t, isOrga, onBack }: { t: Tournoi; isOrga: boolean; onBack: ()
   };
 
   return (
-    <Screen>
+    <Screen edges={['top', 'bottom']}>
       <Header
         back
         onBack={onBack}

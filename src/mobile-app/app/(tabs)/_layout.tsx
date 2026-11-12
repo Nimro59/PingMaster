@@ -8,7 +8,7 @@ import type { IconName } from '@/types';
 const TABS: { name: string; title: string; icon: IconName; on: IconName }[] = [
   { name: 'index', title: 'Accueil', icon: 'home-outline', on: 'home' },
   { name: 'seances', title: 'Séances', icon: 'fitness-outline', on: 'fitness' },
-  { name: 'tournoi', title: 'Tournoi', icon: 'trophy-outline', on: 'trophy' },
+  { name: 'equipes', title: 'Équipes', icon: 'people-circle-outline', on: 'people-circle' },
   { name: 'stats', title: 'Stats', icon: 'stats-chart-outline', on: 'stats-chart' },
   { name: 'settings', title: 'Réglages', icon: 'settings-outline', on: 'settings' },
 ];

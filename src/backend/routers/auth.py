@@ -261,7 +261,11 @@ def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_coura
         cursor.execute("DELETE FROM appareils WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM preferences_notif WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("UPDATE evenements SET auteur_id = NULL WHERE auteur_id = ?", (u["id"],))
-        for table, colonne in (("creneaux", "entraineur_id"), ("presences", "pointe_par"), ("fermetures", "cree_par")):
+        cursor.execute("DELETE FROM passagers WHERE covoiturage_id IN "
+                       "(SELECT id FROM covoiturages WHERE conducteur_id = ?)", (u["id"],))
+        cursor.execute("DELETE FROM covoiturages WHERE conducteur_id = ?", (u["id"],))
+        for table, colonne in (("creneaux", "entraineur_id"), ("presences", "pointe_par"), ("fermetures", "cree_par"),
+                               ("equipes", "capitaine_id"), ("disponibilites", "maj_par"), ("passagers", "inscrit_par")):
             cursor.execute(f"UPDATE {table} SET {colonne} = NULL WHERE {colonne} = ?", (u["id"],))
         cursor.execute("DELETE FROM utilisateur_joueurs WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("UPDATE utilisateur_joueurs SET valide_par = NULL WHERE valide_par = ?", (u["id"],))

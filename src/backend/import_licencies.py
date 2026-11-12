@@ -256,7 +256,7 @@ def _decoder(contenu: bytes) -> Tuple[str, str]:
     raise FichierInvalide("Encodage non reconnu : enregistre le fichier en CSV UTF-8.")
 
 
-def _csv(texte: str) -> Tuple[str, List[Tuple[int, list]]]:
+def _csv(texte: str, score_entete: Optional[Callable[[list], int]] = None) -> Tuple[str, List[Tuple[int, list]]]:
     """Séparateur qui reconnaît le plus d'intitulés (« ; » à égalité)."""
     choix, refus = None, None
     for sep in (";", ","):
@@ -267,7 +267,7 @@ def _csv(texte: str) -> Tuple[str, List[Tuple[int, list]]]:
         except FichierInvalide as e:
             refus = refus or e
             continue
-        score = max((_score(c) for n, c in grille if n <= LIGNES_ENTETE), default=0)
+        score = max(((score_entete or _score)(c) for n, c in grille if n <= LIGNES_ENTETE), default=0)
         if choix is None or score > choix[0]:
             choix = (score, sep, grille)
     if choix is None:
@@ -339,13 +339,33 @@ def lire(contenu: bytes, jour: Optional[date] = None) -> Lecture:
         raise FichierInvalide(ILLISIBLE) from None
 
 
-def _lire(contenu: bytes, jour: date) -> Lecture:
+def _verifier(contenu: bytes):
     if not contenu:
         raise FichierInvalide("Fichier vide.")
     if len(contenu) > MAX_OCTETS:
         raise FichierInvalide(TROP_GROS, 413)
     if contenu.startswith(b"\xd0\xcf\x11\xe0"):
         raise FichierInvalide(XLS)
+
+
+def grille_fichier(contenu: bytes, score_entete: Callable[[list], int]) -> List[Tuple[int, list]]:
+    """Cellules d'un autre tableur (calendrier du championnat), avec les mêmes limites et protections que l'import
+    des licenciés ; score_entete choisit le séparateur d'un CSV."""
+    try:
+        _verifier(contenu)
+        if contenu.startswith(b"PK\x03\x04"):
+            return _xlsx(contenu)
+        if b"\x00" in contenu:
+            raise FichierInvalide(FORMAT)
+        return _csv(_decoder(contenu)[0], score_entete)[1]
+    except FichierInvalide:
+        raise
+    except Exception:
+        raise FichierInvalide(ILLISIBLE) from None
+
+
+def _lire(contenu: bytes, jour: date) -> Lecture:
+    _verifier(contenu)
     if contenu.startswith(b"PK\x03\x04"):
         lecture, grille = Lecture("xlsx"), _xlsx(contenu)
     else:

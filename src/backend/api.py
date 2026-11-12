@@ -9,8 +9,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import IS_PG, initialiser_db
-from routers import (auth, chat, club, evenements, groupes, joueurs, licencies, lives, notifications, seances, taches,
-                     tournois, vestiaire)
+from routers import (auth, championnat, chat, club, evenements, groupes, joueurs, licencies, lives, notifications,
+                     seances, taches, tournois, vestiaire)
 
 
 @asynccontextmanager
@@ -20,7 +20,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="PingMaster API", version="1.5.0", lifespan=lifespan)
+app = FastAPI(title="PingMaster API", version="1.6.0", lifespan=lifespan)
 
 # Ajouté avant CORS, donc à l'intérieur : ses refus (413, 411) portent aussi les en-têtes CORS
 app.add_middleware(licencies.LimiteEnvoi)
@@ -39,6 +39,6 @@ def home():
     return {"status": "online", "version": app.version, "base": "PostgreSQL" if IS_PG else "SQLite"}
 
 
-for module in (auth, club, joueurs, licencies, groupes, seances, vestiaire, evenements, tournois, chat, lives,
+for module in (auth, club, joueurs, licencies, groupes, seances, championnat, vestiaire, evenements, tournois, chat, lives,
                notifications, taches):
     app.include_router(module.router)
