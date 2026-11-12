@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés), `src/backend/championnat.py` (règles de qualification du championnat, rappels) |
 | **Moteurs** | PostgreSQL en production (Neon.tech) · SQLite en développement local |
-| **Dernière mise à jour** | 12 novembre 2026 (lot 5, migration 6) |
+| **Dernière mise à jour** | 12 novembre 2026 (lot 6, migration 7) |
 
 ## Sommaire
 
@@ -85,12 +85,15 @@ La fonction `initialiser_db()` est appelée au **démarrage de l'API** (gestionn
 | 4 | `notifications` | Lot 3 : tables `appareils`, `preferences_notif` et `tickets_push` ; colonnes `posts.important`, `evenements.statut`, `motif_annulation`, `maj_le` et `auteur_id`, `messages.mentions`. Les lignes existantes reçoivent `important = 0` et `statut = 'prevu'`. Ajouts seulement. |
 | 5 | `entrainements` | Lot 4 : tables `groupes`, `joueur_groupes`, `creneaux`, `fermetures`, `seances` ; `presences` complétée **sur place** (`seance_id`, `motif`, `motif_texte`, `pointe_par`, `par_encadrement`, `pointe_le`, index unique `idx_presences_seance`) pour que l'API précédente lise encore la table. Chaque jour déjà pointé devient une séance ponctuelle sans groupe ni heure ; un doublon du même jour garde le pointage le plus récent ; une date `JJ-MM-AAAA` est reprise, une date illisible laissée sans séance. Rien n'est supprimé. |
 | 6 | `championnat` | Lot 5 : tables `equipes`, `equipe_joueurs`, `rencontres`, `disponibilites`, `compositions`, `covoiturages`, `passagers`, `officiels`, `regles` (remplie pour chaque club avec les valeurs FFTT de `championnat.REGLES`), `rappels` ; colonnes `joueurs.etranger`, `mute_saison`, `mutation_exceptionnelle`, `club_quitte` (anciens joueurs : `0`, `NULL`) et `posts.cle` (index unique `idx_posts_cle`). Ajouts seulement. |
+| 7 | `tournois` | Lot 6 : options sur `tournois` (`jour`, `heure`, `cloture`, `description`, `double`, `manches`, `places`, `consolante`, `detail`, `handicap_pas`, `handicap_max`, `arbitrage`) ; partenaire (`joueur2_id`, `nom_invite2`) et `place` finale sur `participants_tournoi` ; sous-tableau (`place`, `taille`), table, arbitre, forfait et détail des manches sur `matchs_tournoi` ; index `idx_mt_tournoi`, `idx_pt_tournoi`. Les matchs de tableau existants reçoivent `place = 1` et la taille de leur tour (`Finale` = 2, `1/2` = 4…) ; les tournois existants : 3 manches gagnantes, simple, sans arbitre proposé. Ajouts seulement. |
 
 La base de production, déjà en lot 1 (`[1, 2]`), ne reçoit que la migration 3 au premier démarrage de l'API 1.3.0. Une base plus ancienne (sans `schema_version`) passe par les migrations 1, 2 et 3. Dans les deux cas, `schema_version` contient ensuite `[1, 2, 3]`. Pour le lot 1, une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). Pour le lot 2, une nouvelle copie de cette base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 3 : `[1, 2, 3]`, mêmes comptages de lignes dans les 9 tables d'origine, licences conservées, `points_historique.points` en double précision. `tests/test_api.py` vérifie ces passages sur chaque moteur lorsqu'il démarre sur une base vide : base « socle » avec des données anciennes → migrations 1 et 2 (`[1, 2]`), puis joueurs écrits avec l'ancien vocabulaire → migration 3, lancée deux fois de suite (`[1, 2, 3]`, lignes conservées, licences vides à `NULL`, nouveau vocabulaire, rattachement au club 1 des messages d'autres `club_id` et sans `club_id`).
 
 Pour le lot 4, une copie PostgreSQL de la base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 5 : `[1, 2, 3, 4, 5]`, 4 anciens pointages sur 2 jours repris en 2 séances ; `tests/test_api.py` vérifie la reprise (doublon, date `JJ-MM-AAAA`, date illisible) et le rejeu sans effet.
 
 Pour le lot 5, une copie PostgreSQL de la base de référence a été migrée (migrations 1 à 6 : `[1, 2, 3, 4, 5, 6]`, 14 règles FFTT, joueurs marqués non étrangers) ; `tests/test_api.py` vérifie les colonnes exactes des nouvelles tables, les règles par défaut et le rejeu sans effet. La base de production (`[1 … 5]`) ne reçoit que la migration 6.
+
+Pour le lot 6, une copie PostgreSQL de la base de référence a été migrée deux fois (migrations 1 à 7 : `[1, 2, 3, 4, 5, 6, 7]`, nouvelles colonnes présentes, second passage sans effet). La base de production (`[1 … 6]`) ne reçoit que la migration 7.
 
 Pour une nouvelle migration : ajouter `(N, "nom", fonction)` en fin de liste, sans jamais modifier une migration déjà livrée. Outils disponibles : `colonnes(cursor, table)` (noms des colonnes existantes) et `ajouter_colonne(cursor, table, "nom TYPE DEFAULT ...")` (sans effet si la colonne existe). Ne jamais écrire de « ? » littéral dans le texte SQL (converti en paramètre sous PostgreSQL).
 
@@ -449,8 +452,18 @@ tâche quotidienne n'envoie chaque rappel qu'une fois ; lignes de plus de 400 jo
 | `nom` | `TEXT` | `NOT NULL` | Nom du tournoi |
 | `date` | `TIMESTAMP` | défaut maintenant | Date de création |
 | `status` | `TEXT` | défaut `'inscription'` | `inscription`, `poules`, `tableau`, `termine` |
-| `nb_tables` | `INTEGER` | défaut `4` | Tables disponibles (information) |
+| `nb_tables` | `INTEGER` | défaut `4` | Tables numérotées de 1 à `nb_tables` pour l'appel des matchs |
 | `club_id` | `INTEGER` | défaut `1` | Club organisateur |
+| `jour` / `heure` | `TEXT` | facultatif | Date (`AAAA-MM-JJ`) et heure (`HH:MM`) du tournoi (migration 7) |
+| `cloture` | `TEXT` | facultatif | Fin des inscriptions par les membres, heure de Paris `AAAA-MM-JJTHH:MM` ; l'encadrement inscrit jusqu'au lancement |
+| `description` | `TEXT` | facultatif | Texte libre (horaires, lots…) |
+| `double` | `INTEGER` | défaut `0` | `1` : paires de deux joueurs |
+| `manches` | `INTEGER` | défaut `3` | Manches gagnantes (2, 3 ou 4) |
+| `places` | `INTEGER` | défaut `0` | « Tous classés » : chaque participant joue toutes ses places |
+| `consolante` | `INTEGER` | défaut `0` | Tableau des non-qualifiés des poules (toujours créé en « tous classés ») |
+| `detail` | `INTEGER` | défaut `0` | Détail des manches exigé à la saisie |
+| `handicap_pas` / `handicap_max` | `INTEGER` | facultatif | Handicap : 1 point d'avance par `handicap_pas` points d'écart, `handicap_max` au plus (`NULL` : sans handicap) |
+| `arbitrage` | `TEXT` | défaut `'aucun'` | Arbitre proposé à l'appel : `aucun`, `perdant` ou `vainqueur` du match précédent sur la table |
 
 ### `participants_tournoi` — inscrits (membres ou invités)
 
@@ -462,6 +475,8 @@ tâche quotidienne n'envoie chaque rappel qu'une fois ; lignes de plus de 400 jo
 | `nom_invite` | `TEXT` | facultatif | Renseigné pour un joueur extérieur |
 | `points_depart` | `INTEGER` | défaut `500` | Points servant au placement en poule : ceux de la fiche du licencié (arrondis ; `0` pour un licencié sans points, affiché « NC » dans l'application), ou ceux saisis pour un invité |
 | `poule` | `TEXT` | facultatif | Lettre de poule (`A`, `B`…) attribuée à la génération |
+| `joueur2_id` / `nom_invite2` | `INTEGER` → `joueurs(id)` / `TEXT` | facultatif | Partenaire en double (licencié ou invité) ; `points_depart` = somme des deux (migration 7) |
+| `place` | `INTEGER` | facultatif | Place finale, écrite quand le tournoi est terminé (ex aequo possibles sans « tous classés ») |
 
 ### `matchs_tournoi` — rencontres d'un tournoi
 
@@ -469,13 +484,19 @@ tâche quotidienne n'envoie chaque rappel qu'une fois ; lignes de plus de 400 jo
 | :--- | :--- | :--- | :--- |
 | `id` | `SERIAL` / `INTEGER` | clé primaire | |
 | `tournoi_id` | `INTEGER` | → `tournois(id)` | Tournoi |
-| `poule` | `TEXT` | | Lettre de poule, ou `'Tableau'` pour la phase finale |
+| `poule` | `TEXT` | | Lettre de poule, `'Tableau'` (tableau final) ou `'Consolante'` (non-qualifiés ; places suivantes en « tous classés ») |
 | `joueur1_id` | `INTEGER` | → `participants_tournoi(id)`, facultatif | `NULL` = exempt |
 | `joueur2_id` | `INTEGER` | → `participants_tournoi(id)`, facultatif | `NULL` = exempt |
 | `score1` / `score2` | `INTEGER` | défaut `0` | Manches gagnées par chaque joueur |
 | `termine` | `BOOLEAN` | défaut faux | Résultat validé |
 | `tour` | `TEXT` | | `"1"`, `"2"`… en poule ; `1/16` … `Finale` en tableau |
 | `ordre` | `INTEGER` | facultatif | Position du match dans son tour de tableau (sert à la qualification automatique) |
+| `place` / `taille` | `INTEGER` | facultatif | Sous-tableau du match en tableau : places `place` à `place + taille - 1` (migration 7) |
+| `table_num` | `INTEGER` | facultatif | Table de l'appel ; libérée quand le match est terminé (la valeur reste pour l'arbitre proposé) |
+| `appele_le` / `fini_le` | `TEXT` | facultatif | Appel et fin du match (ISO UTC) |
+| `arbitre_id` | `INTEGER` | → `participants_tournoi(id)`, facultatif | Arbitre proposé à l'appel |
+| `forfait` | `INTEGER` | défaut `0` | `1` ou `2` : joueur 1 ou 2 forfait (0 point-partie) |
+| `manches` | `TEXT` | facultatif | Détail des manches `11-8 9-11 11-5` |
 
 ### `messages` — messagerie du club
 

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams } from 'expo-router';
 import { ReactNode, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Badge, Dot } from '@/components/ui/Badge';
@@ -12,8 +13,11 @@ import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
-import { useLive } from '@/hooks/useLive';
+import { useLive, type Board, type SetPts } from '@/hooks/useLive';
+import { useSession } from '@/hooks/useSession';
+import { saveLive } from '@/hooks/useTournoi';
 import type { IconName, Live, LiveWtt } from '@/types';
+import { ask } from '@/utils/ask';
 
 type LiveState = ReturnType<typeof useLive>;
 
@@ -27,13 +31,23 @@ type PanelProps = {
 };
 
 export default function LiveScreen() {
-  const live = useLive();
-  return live.isArb ? <Arbitre live={live} /> : <Spectator live={live} />;
+  const { j1, j2, tm } = useLocalSearchParams<{ j1?: string; j2?: string; tm?: string }>();
+  const { can } = useSession();
+
+  const onEnd = async ({ st1, st2 }: Board, sets: SetPts[]) => {
+    if (!tm || !can('entraineur') || st1 === st2) return;
+    if (await ask('Résultat du tournoi', `Enregistrer ${st1}-${st2} pour ${j1} contre ${j2} ?`, 'Enregistrer')) {
+      await saveLive(Number(tm), st1, st2, sets);
+    }
+  };
+
+  const live = useLive({ j1, j2, tm, onEnd });
+  return live.isArb ? <Arbitre live={live} /> : <Spectator live={live} isTournoi={!!tm} />;
 }
 
-function Spectator({ live }: { live: LiveState }) {
+function Spectator({ live, isTournoi }: { live: LiveState; isTournoi: boolean }) {
   const { isRefresh, refresh, j1, j2, setJ1, setJ2, canStart, start } = live;
-  const [isOpen, setOpen] = useState(false);
+  const [isOpen, setOpen] = useState(isTournoi);
 
   const onGo = () => {
     if (start()) setOpen(false);
@@ -55,7 +69,7 @@ function Spectator({ live }: { live: LiveState }) {
         visible={isOpen}
         onClose={() => setOpen(false)}
         title="Lancer un live"
-        sub="Le score sera diffusé en direct au club."
+        sub={isTournoi ? 'Match du tournoi : à la fin, le score peut y être enregistré.' : 'Le score sera diffusé en direct au club.'}
       >
         <View style={s.form}>
           <Input icon="person-outline" placeholder="Joueur 1 (ex: Moi)" value={j1} onChangeText={setJ1} />

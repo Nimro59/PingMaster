@@ -55,6 +55,7 @@ CATEGORIES = (
     Categorie("annonces", "Annonces importantes", True, "high", 3 * JOUR),
     Categorie("entrainements", "Entraînements", True, "high", JOUR),
     Categorie("championnat", "Championnat", True, "high", 2 * JOUR),
+    Categorie("tournois", "Tournois internes", True, "high", 3600),  # appel d'un match : inutile une heure après
     Categorie("evenements", "Événements", False, "high", 3 * JOUR),
     Categorie("mentions", "Mentions", False, "high", JOUR),
     Categorie("messages", "Tous les messages", False, "normal", JOUR),

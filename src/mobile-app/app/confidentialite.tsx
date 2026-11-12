@@ -25,7 +25,7 @@ const parts = (ofClub: string): Part[] => [
       'Pour le championnat par équipes : les équipes, tes disponibilités par journée et le mot que tu y ajoutes, les compositions, tes réponses aux convocations, les résultats et les comptes rendus ; les voitures proposées et leurs passagers.',
       'Pour les contrôles réglementaires, le bureau peut noter qu’un joueur compte comme étranger ou qu’il est muté cette saison : aucune nationalité n’est enregistrée.',
       'Les messages de la discussion et les annonces publiées.',
-      'Les scores et résultats des tournois internes.',
+      'Les scores, places et résultats des tournois internes, et le nom des invités saisi par l’organisateur.',
       'La liste des licenciés du club, importée par le bureau depuis le tableur du club : nom, prénom, n° de licence, sexe, catégorie, points et type de licence. Le fichier est lu au moment de l’import puis oublié : le serveur ne le conserve pas et ne garde qu’un journal des imports (date, auteur, nombre de lignes).',
       'L’historique des points de chaque licencié, relevé à chaque import, pour suivre sa progression.',
       'Les personnes sans licence (parents, joueurs à l’essai) peuvent être ajoutées à la main par le bureau : nom, prénom, sexe et catégorie.',

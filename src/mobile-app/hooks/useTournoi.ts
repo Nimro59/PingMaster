@@ -1,35 +1,75 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { POLL } from '@/constants/config';
 import { api, errMsg, useApi } from '@/hooks/useApi';
 import { byName } from '@/hooks/usePlayers';
-import type { Joueur, Match, Participant, Poule, Poules, Statut, Tournoi } from '@/types';
+import type { Joueur, Match, Palmares, Participant, Statut, Tableau, Tournoi, TournoiDetail } from '@/types';
 import { ask, tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
 
-export type Tab = 'inscrits' | 'poules' | 'tableau';
+export type Tab = 'inscrits' | 'poules' | 'tableau' | 'tables' | 'classement';
 
+export type Reglages = Partial<
+  Pick<
+    Tournoi,
+    | 'nom'
+    | 'nb_tables'
+    | 'jour'
+    | 'heure'
+    | 'cloture'
+    | 'description'
+    | 'double'
+    | 'manches'
+    | 'places'
+    | 'consolante'
+    | 'detail'
+    | 'handicap_pas'
+    | 'handicap_max'
+    | 'arbitrage'
+  >
+>;
+
+export type Entry = {
+  joueur_id?: number;
+  nom_invite?: string;
+  points?: number;
+  partenaire_id?: number;
+  nom_invite2?: string;
+  points2?: number;
+};
+
+export type ScoreIn = { score1?: number; score2?: number; manches?: [number, number][]; forfait?: 1 | 2 };
+
+type Act = 'save' | 'add' | 'del' | 'gen' | 'close' | 'score' | 'table';
 type Round = { tour: string; matchs: Match[] };
-type Rank = Participant & { j: number; v: number };
-type Act = 'create' | 'add' | 'gen' | 'close' | 'score';
-type Entry = { joueur_id: number; points: number } | { nom_invite: string; points: number };
+export type Col = { key: string; title: string; matchs: Match[] };
+export type Bloc = { key: string; place: number; size: number; cols: Col[] };
 
 export const BYE = 'Exempté';
-const TAB_OF: Record<Statut, Tab> = { inscription: 'inscrits', poules: 'poules', tableau: 'tableau', termine: 'tableau' };
-const ROUNDS = ['1/64', '1/32', '1/16', '1/8', '1/4', '1/2', 'Finale'];
+export const TAB_OF: Record<Statut, Tab> = {
+  inscription: 'inscrits',
+  poules: 'tables',
+  tableau: 'tables',
+  termine: 'classement',
+};
 
-export const isDone = (m: Match) => !!m.termine;
-export const hasBye = (m: Match) => m.j1 === BYE || m.j2 === BYE;
-export const winSide = (m: Match) => (isDone(m) ? Math.sign(m.s1 - m.s2) : 0);
+// A game is won at 11 with a 2-point lead (12-10, 13-11... after 10-10).
+export const isSet = (a: number, b: number) => {
+  const hi = Math.max(a, b);
+  const lo = Math.min(a, b);
+  return hi >= 11 && hi - lo >= 2 && (hi === 11 || hi - lo === 2);
+};
+
+export const hasBye = (m: Match) => m.j1_id == null || m.j2_id == null;
+export const winSide = (m: Match) => (m.termine ? Math.sign(m.s1 - m.s2) : 0);
+export const played = (matchs: Match[]) => matchs.filter(m => m.termine).length;
+export const isLive = (s: Statut) => s === 'poules' || s === 'tableau';
 
 export function winnerOf(m: Match) {
   const w = winSide(m);
   if (!w) return null;
   return w > 0 ? m.j1 : m.j2;
 }
-
-export const played = (matchs: Match[]) => matchs.filter(isDone).length;
-export const poolKeys = (poules: Poules) => Object.keys(poules).filter(k => k !== 'Tableau').sort();
-export const poolMatchs = (poules: Poules) => poolKeys(poules).flatMap(k => poules[k].matchs);
 
 export const tours = (matchs: Match[]) =>
   [...matchs]
@@ -41,22 +81,64 @@ export const tours = (matchs: Match[]) =>
       return acc;
     }, []);
 
-export const rounds = (matchs: Match[]): Round[] =>
-  ROUNDS.map(tour => ({ tour, matchs: matchs.filter(m => m.tour === tour) })).filter(r => r.matchs.length > 0);
-
-export function standings({ joueurs, matchs }: Poule): Rank[] {
-  const done = matchs.filter(isDone);
-  return joueurs
-    .map((p, i) => {
-      const mine = done.filter(m => m.j1 === p.nom || m.j2 === p.nom);
-      return { ...p, j: mine.length, v: mine.filter(m => winnerOf(m) === p.nom).length, i };
-    })
-    .sort((a, b) => b.v - a.v || a.i - b.i);
+// A sub-tableau (place, size) starts a bracket of its own when it is the root or takes the losers of its parent:
+// main bracket first, then places 3-4, 5-8, 7-8... Matches between two byes are hidden.
+export function blocs(tb: Tableau): Bloc[] {
+  const by = new Map<string, Match[]>();
+  for (const m of tb.matchs) {
+    if (m.place == null || m.taille == null || (m.j1_id == null && m.j2_id == null)) continue;
+    const k = `${m.place}-${m.taille}`;
+    by.set(k, [...(by.get(k) ?? []), m]);
+  }
+  const roots = [...by.keys()]
+    .map(k => k.split('-').map(Number))
+    .filter(([p, s]) => (p === tb.debut && s === tb.taille) || (p - tb.debut) % (2 * s) !== 0)
+    .sort((a, b) => a[0] - b[0]);
+  return roots.map(([p, size]) => {
+    const cols: Col[] = [];
+    for (let s = size; s >= 2; s /= 2) {
+      const matchs = (by.get(`${p}-${s}`) ?? []).sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0));
+      if (matchs.length) cols.push({ key: `${p}-${s}`, title: matchs[0].tour, matchs });
+    }
+    return { key: `${p}-${size}`, place: p, size, cols };
+  });
 }
 
+export const context = (m: Match) =>
+  m.poule === 'Tableau' ? m.tour : m.poule === 'Consolante' ? `Consolante · ${m.tour}` : `Poule ${m.poule} · tour ${m.tour}`;
+
 export function freePlayers(list: Joueur[], parts: Participant[]) {
-  const taken = new Set(parts.map(p => p.joueur_id));
+  const taken = new Set(parts.flatMap(p => [p.joueur_id, p.joueur2_id]));
   return list.filter(j => !taken.has(j.id)).sort(byName);
+}
+
+export function formatLabel(t: Tournoi) {
+  return [
+    t.double ? 'Double' : 'Simple',
+    `${t.manches} manches gagnantes`,
+    t.places ? 'tous classés' : t.consolante ? 'consolante' : null,
+    t.handicap_pas ? 'handicap' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+// Score of a broadcast match: the games' detail when it matches the sets won, else the sets only.
+export async function saveLive(matchId: number, st1: number, st2: number, sets: [number, number][]) {
+  const g1 = sets.filter(([a, b]) => a > b).length;
+  const isFull = sets.every(([a, b]) => isSet(a, b)) && g1 === st1 && sets.length - g1 === st2;
+  try {
+    await api.post(
+      '/tournois/match',
+      isFull ? { match_id: matchId, manches: sets } : { match_id: matchId, score1: st1, score2: st2 },
+    );
+    hap.ok();
+    return true;
+  } catch (e) {
+    hap.err();
+    tell('Score non enregistré', `${errMsg(e)} Saisis-le depuis le tournoi.`);
+    return false;
+  }
 }
 
 const fail = (msg: string) => {
@@ -65,20 +147,13 @@ const fail = (msg: string) => {
   return false;
 };
 
-const confirm = async (title: string, msg: string, ok: string, onOk: () => Promise<boolean>) => {
-  if (!(await ask(title, msg, ok))) return false;
-  hap.hit();
-  return onOk();
-};
-
 function useAct() {
   const [busy, setBusy] = useState<Act | null>(null);
 
-  const act = async (kind: Act, fn: () => Promise<string | void>) => {
+  const act = async (kind: Act, fn: () => Promise<void>) => {
     setBusy(kind);
     try {
-      const msg = await fn();
-      if (msg) return fail(msg);
+      await fn();
       hap.ok();
       return true;
     } catch (e) {
@@ -93,6 +168,7 @@ function useAct() {
 
 export function useTournois() {
   const { data: list, isLoad, isReady, err, run } = useApi<Tournoi[]>('/tournois', []);
+  const pal = useApi<Palmares | null>('/tournois/palmares', null);
   const { busy, act } = useAct();
 
   useFocusEffect(
@@ -101,105 +177,97 @@ export function useTournois() {
     }, [run]),
   );
 
-  const create = async (nom: string, nbTables: string) =>
-    !!nom &&
-    act('create', async () => {
-      await api.post('/tournois', { nom, nb_tables: parseInt(nbTables) });
+  const create = async (r: Reglages) => {
+    let id: number | null = null;
+    const isOk = await act('save', async () => {
+      id = (await api.post<{ id: number }>('/tournois', r)).id;
       run(true);
     });
+    return isOk ? id : null;
+  };
 
-  return { list, isLoad, isReady, err, refresh: run, create, isSaving: busy === 'create' };
+  return { list, isLoad, isReady, err, refresh: run, create, isSaving: busy === 'save', pal };
 }
 
-export function useTournoi(init: Tournoi) {
-  const { id } = init;
-  const [status, setStatus] = useState(init.status);
-  const [tab, setTab] = useState(TAB_OF[init.status]);
+export function useTournoi(id: number) {
+  const { data, isLoad, isReady, err, run } = useApi<TournoiDetail | null>(`/tournois/${id}`, null);
   const [isRefresh, setRefresh] = useState(false);
-  const parts = useApi<Participant[] | null>(`/tournois/${id}/participants`, null);
-  const pools = useApi<Poules | null>(`/tournois/${id}/poules`, null);
   const { busy, act } = useAct();
-  const { run: fetchParts } = parts;
-  const { run: fetchPools } = pools;
+  const status = data?.tournoi.status;
+  const isRun = !!status && isLive(status);
 
-  const fetchTab = useCallback(
-    (view: Tab, silent = false) => (view === 'inscrits' ? fetchParts(silent) : fetchPools(silent)),
-    [fetchParts, fetchPools],
+  useFocusEffect(
+    useCallback(() => {
+      run(true);
+      if (!isRun) return;
+      const t = setInterval(() => run(true), POLL.tournoi);
+      return () => clearInterval(t);
+    }, [run, isRun]),
   );
-
-  useEffect(() => {
-    fetchTab(TAB_OF[init.status]);
-  }, [fetchTab, init.status]);
-
-  const show = (view: Tab) => {
-    setTab(view);
-    fetchTab(view, !!(view === 'inscrits' ? parts.data : pools.data));
-  };
 
   const reload = async () => {
     setRefresh(true);
-    await fetchTab(tab, true);
+    await run(true);
     setRefresh(false);
   };
 
-  const advance = (next: Statut) => {
-    setStatus(next);
-    setTab(TAB_OF[next]);
-    fetchPools();
+  const call = (kind: Act, fn: () => Promise<unknown>) =>
+    act(kind, async () => {
+      await fn();
+      await run(true);
+    });
+
+  const save = (r: Reglages) => call('save', () => api.patch(`/tournois/${id}`, r));
+
+  const remove = async () => {
+    if (!(await ask('Supprimer le tournoi', 'Inscrits, matchs et résultats seront effacés.', 'Supprimer', true))) {
+      return false;
+    }
+    return act('del', async () => {
+      await api.del(`/tournois/${id}`);
+    });
   };
 
-  const register = (entry: Entry) =>
-    act('add', async () => {
-      await api.post('/tournois/inscription', { tournoi_id: id, ...entry });
-      await fetchParts(true);
-    });
+  const register = (e: Entry) => call('add', () => api.post('/tournois/inscription', { tournoi_id: id, ...e }));
 
-  const addGuest = async (nom: string, pts: string) =>
-    !!nom && register({ nom_invite: nom, points: parseInt(pts) });
+  const unregister = async (p: Participant) => {
+    if (!(await ask('Désinscription', `Retirer ${p.nom} du tournoi ?`, 'Retirer', true))) return false;
+    return call('del', () => api.del(`/tournois/${id}/participants/${p.id}`));
+  };
 
-  const addMember = (j: Joueur) => register({ joueur_id: j.id, points: Math.round(j.points ?? 0) });
+  const launch = async () => {
+    if (!(await ask('Lancement', 'Clore les inscriptions, former les poules et appeler les premiers matchs ?', 'Lancer'))) {
+      return false;
+    }
+    return call('gen', () => api.post(`/tournois/${id}/generation`));
+  };
 
-  const launch = () =>
-    confirm('Lancement','Verrouiller les inscriptions et générer les poules ?', 'Générer', () =>
-      act('gen', async () => {
-        await api.post(`/tournois/${id}/generation`);
-        advance('poules');
-      }),
-    );
+  const closePools = async () => {
+    if (!(await ask('Fin des poules', 'Générer les tableaux à partir du classement des poules ?', 'Générer'))) return false;
+    return call('close', () => api.post(`/tournois/${id}/cloture-poules`));
+  };
 
-  const closePools = () =>
-    confirm('Fin des Poules',"Générer l'arbre final ?", 'Générer Tableau', () =>
-      act('close', async () => {
-        const res = await api.post<{ error?: string }>(`/tournois/${id}/cloture-poules`);
-        if (res?.error) return res.error;
-        advance('tableau');
-      }),
-    );
+  const score = (match_id: number, s: ScoreIn) => call('score', () => api.post('/tournois/match', { match_id, ...s }));
 
-  const updScore = (match_id: number, score1: number, score2: number) =>
-    act('score', async () => {
-      await api.post('/tournois/match', { match_id, score1, score2 });
-      fetchPools(true);
-    });
-
-  const shown = tab === 'inscrits' ? parts : pools;
+  const table = (m: Match, num: number | null) =>
+    call('table', () => api.post(`/tournois/matchs/${m.id}/table`, { table: num }));
 
   return {
-    status,
-    tab,
-    show,
-    parts: parts.data,
-    poules: pools.data,
-    isLoad: shown.isLoad,
-    err: shown.err,
-    retry: () => fetchTab(tab),
+    d: data,
+    isLoad,
+    isReady,
+    err,
+    retry: () => run(),
     isRefresh,
     reload,
     busy,
-    addGuest,
-    addMember,
+    save,
+    remove,
+    register,
+    unregister,
     launch,
     closePools,
-    updScore,
+    score,
+    table,
   };
 }

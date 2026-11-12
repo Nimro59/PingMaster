@@ -210,6 +210,7 @@ export type FicheTournoi = {
   nom: string;
   date: string | null;
   status: Statut;
+  place: number | null;
 };
 
 export type Fiche = Sportif & {
@@ -258,38 +259,104 @@ export type Evenement = {
 
 export type Statut = 'inscription' | 'poules' | 'tableau' | 'termine';
 
+export type Arbitrage = 'aucun' | 'perdant' | 'vainqueur';
+
+export type Podium = { place: number; nom: string };
+
 export type Tournoi = {
   id: number;
   nom: string;
   date: string;
+  jour: string | null;
+  heure: string | null;
+  cloture: string | null;
+  description: string | null;
   status: Statut;
   nb_tables: number;
+  double: boolean;
+  manches: number;
+  places: boolean;
+  consolante: boolean;
+  detail: boolean;
+  handicap_pas: number | null;
+  handicap_max: number | null;
+  arbitrage: Arbitrage;
+  ouvert: boolean;
+  nb_inscrits: number;
+  inscrit?: boolean;
+  podium?: Podium[];
 };
 
 export type Participant = {
   id: number;
-  joueur_id?: number | null;
+  joueur_id: number | null;
+  joueur2_id: number | null;
   nom: string;
   points: number;
-  rang?: number;
+  poule: string | null;
+  place: number | null;
+  moi: boolean;
 };
+
+export type Handicap = { joueur: 1 | 2; points: number };
 
 export type Match = {
   id: number;
+  poule: string;
+  tour: string;
+  ordre: number | null;
+  place: number | null;
+  taille: number | null;
   j1: string;
   j2: string;
+  j1_id: number | null;
+  j2_id: number | null;
   s1: number;
   s2: number;
-  termine: boolean | number;
-  tour: string;
+  termine: boolean;
+  forfait: 0 | 1 | 2;
+  manches: [number, number][] | null;
+  table: number | null;
+  appele_le: string | null;
+  arbitre: string | null;
+  handicap: Handicap | null;
+  moi: boolean;
 };
 
-export type Poule = {
-  joueurs: Participant[];
-  matchs: Match[];
+export type PouleJoueur = {
+  id: number;
+  nom: string;
+  points: number;
+  rang: number;
+  moi: boolean;
+  joues: number;
+  victoires: number;
+  pp: number;
 };
 
-export type Poules = Record<string, Poule>;
+export type Poule = { lettre: string; joueurs: PouleJoueur[]; matchs: Match[] };
+
+export type Tableau = { cle: 'Tableau' | 'Consolante'; debut: number; fin: number; taille: number; matchs: Match[] };
+
+export type TableInfo = { num: number; match: Match | null };
+
+export type Classe = { place: number; id: number; nom: string; moi: boolean };
+
+export type TournoiDetail = {
+  tournoi: Tournoi;
+  inscrits: Participant[];
+  poules: Poule[];
+  tableaux: Tableau[];
+  tables: TableInfo[];
+  file: Match[];
+  attente: number;
+  classement: Classe[];
+};
+
+export type Palmares = {
+  tournois: { id: number; nom: string; jour: string | null; date: string | null; double: boolean; podium: Podium[] }[];
+  joueurs: { joueur_id: number; nom: string; titres: number; finales: number; podiums: number }[];
+};
 
 export type Message = {
   id: number;

@@ -5,23 +5,25 @@ import { PlayerPicker } from '@/components/club/PlayerPicker';
 import { Avatar } from '@/components/ui/Avatar';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
+import { Chip, Chips } from '@/components/ui/Chip';
 import { Input } from '@/components/ui/Input';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { gs, sp, txt } from '@/constants/theme';
 import { usePlayers } from '@/hooks/usePlayers';
 import { useSession } from '@/hooks/useSession';
-import { freePlayers } from '@/hooks/useTournoi';
+import { freePlayers, type Entry } from '@/hooks/useTournoi';
 import type { Joueur, Participant } from '@/types';
 import { ptsLabel } from '@/utils/fmt';
 
 type Mode = 'membre' | 'invite';
+type Pick = { mode: Mode; j: Joueur | null; nom: string; pts: string };
 
 type Props = {
   parts: Participant[];
   isOrga: boolean;
+  isDouble: boolean;
   isLoad: boolean;
-  onMember: (j: Joueur) => Promise<boolean>;
-  onGuest: (nom: string, pts: string) => Promise<boolean>;
+  onAdd: (e: Entry) => Promise<boolean>;
 };
 
 const MODES: SegOpt<Mode>[] = [
@@ -29,45 +31,67 @@ const MODES: SegOpt<Mode>[] = [
   { key: 'invite', label: 'Invité' },
 ];
 
+const EMPTY: Pick = { mode: 'membre', j: null, nom: '', pts: '500' };
+
+const isSet = (p: Pick) => (p.mode === 'membre' ? !!p.j : !!p.nom.trim() && !!p.pts);
+
+function entry(p: Pick, isSecond: boolean): Entry {
+  if (p.mode === 'membre') return isSecond ? { partenaire_id: p.j?.id } : { joueur_id: p.j?.id };
+  const nom = p.nom.trim();
+  const pts = parseInt(p.pts) || 0;
+  return isSecond ? { nom_invite2: nom, points2: pts } : { nom_invite: nom, points: pts };
+}
+
 export function AddBar({ isOrga, ...rest }: Props) {
   return isOrga ? <OrgaBar {...rest} /> : <SelfBar {...rest} />;
 }
 
-function OrgaBar({ parts, isLoad, onMember, onGuest }: Omit<Props, 'isOrga'>) {
+function OrgaBar({ parts, isDouble, isLoad, onAdd }: Omit<Props, 'isOrga'>) {
   const { list } = usePlayers();
-  const [mode, setMode] = useState<Mode>('membre');
-  const [pick, setPick] = useState<Joueur | null>(null);
+  const [a, setA] = useState<Pick>(EMPTY);
+  const [b, setB] = useState<Pick>(EMPTY);
   const [resetKey, setResetKey] = useState(0);
-  const [nom, setNom] = useState('');
-  const [pts, setPts] = useState('500');
   const free = useMemo(() => freePlayers(list, parts), [list, parts]);
-  const isMember = mode === 'membre';
-
-  const onMode = (next: Mode) => {
-    setMode(next);
-    setPick(null);
-  };
+  const isSame = isDouble && !!a.j && a.j.id === b.j?.id;
+  const isOk = isSet(a) && (!isDouble || isSet(b)) && !isSame;
 
   const onSub = async () => {
-    if (!isMember) {
-      if (await onGuest(nom, pts)) setNom('');
-      return;
-    }
-    if (pick && (await onMember(pick))) {
-      setPick(null);
-      setResetKey(k => k + 1);
-    }
+    if (!(await onAdd({ ...entry(a, false), ...(isDouble ? entry(b, true) : {}) }))) return;
+    setA(EMPTY);
+    setB(EMPTY);
+    setResetKey(k => k + 1);
   };
 
   return (
     <Card elevated style={s.card}>
-      <Segmented opts={MODES} value={mode} onChange={onMode} />
-      {isMember ? (
+      <Slot title={isDouble ? 'Joueur 1' : undefined} v={a} onChange={setA} free={free} resetKey={resetKey} />
+      {isDouble && (
+        <Slot title="Partenaire" v={b} onChange={setB} free={free.filter(j => j.id !== a.j?.id)} resetKey={resetKey} />
+      )}
+      <Btn label={isDouble ? 'Inscrire la paire' : 'Inscrire'} icon="person-add" onPress={onSub} isLoad={isLoad} disabled={!isOk} />
+    </Card>
+  );
+}
+
+type SlotProps = {
+  title?: string;
+  v: Pick;
+  onChange: (p: Pick) => void;
+  free: Joueur[];
+  resetKey: number;
+};
+
+function Slot({ title, v, onChange, free, resetKey }: SlotProps) {
+  return (
+    <View style={s.slot}>
+      {!!title && <Text style={txt.caption}>{title}</Text>}
+      <Segmented opts={MODES} value={v.mode} onChange={mode => onChange({ ...EMPTY, mode })} />
+      {v.mode === 'membre' ? (
         <PlayerPicker
           data={free}
           placeholder="Rechercher un membre du club"
-          onSelect={setPick}
-          resetKey={resetKey}
+          onSelect={j => onChange({ ...v, j })}
+          resetKey={`${resetKey}-${v.mode}`}
           icon="search"
         />
       ) : (
@@ -75,8 +99,8 @@ function OrgaBar({ parts, isLoad, onMember, onGuest }: Omit<Props, 'isOrga'>) {
           <Input
             icon="person-outline"
             placeholder="Nom de l’invité"
-            value={nom}
-            onChangeText={setNom}
+            value={v.nom}
+            onChangeText={nom => onChange({ ...v, nom })}
             autoCapitalize="words"
             wrapStyle={gs.fill}
           />
@@ -84,36 +108,33 @@ function OrgaBar({ parts, isLoad, onMember, onGuest }: Omit<Props, 'isOrga'>) {
             placeholder="500"
             keyboardType="number-pad"
             maxLength={4}
-            value={pts}
-            onChangeText={setPts}
+            value={v.pts}
+            onChangeText={pts => onChange({ ...v, pts })}
             style={txt.num}
             wrapStyle={s.pts}
             right={<Text style={txt.caption}>pts</Text>}
           />
         </View>
       )}
-      <Btn
-        label="Inscrire"
-        icon="person-add"
-        onPress={onSub}
-        isLoad={isLoad}
-        disabled={isMember ? !pick : !nom || !pts}
-      />
-    </Card>
+    </View>
   );
 }
 
-function SelfBar({ parts, isLoad, onMember }: Pick<Props, 'parts' | 'isLoad' | 'onMember'>) {
+function SelfBar({ parts, isDouble, isLoad, onAdd }: Omit<Props, 'isOrga'>) {
   const router = useRouter();
   const { liens } = useSession();
   const players = usePlayers();
   const { list } = players;
+  const [me, setMe] = useState<number | null>(null);
+  const [mate, setMate] = useState<Joueur | null>(null);
+  const [resetKey, setResetKey] = useState(0);
   // The links are the source; the club list only brings the points (an inactive licencié is missing from it).
   const free = useMemo(() => {
     const byId = new Map(list.map(j => [j.id, j]));
     const mine = liens.map(l => byId.get(l.joueur_id) ?? { id: l.joueur_id, prenom: l.prenom, nom: l.nom, points: null });
     return freePlayers(mine, parts);
   }, [liens, list, parts]);
+  const mates = useMemo(() => freePlayers(list, parts).filter(j => j.id !== (me ?? free[0]?.id)), [list, parts, me, free]);
 
   if (!liens.length) {
     return (
@@ -130,13 +151,7 @@ function SelfBar({ parts, isLoad, onMember }: Pick<Props, 'parts' | 'isLoad' | '
     return (
       <Card elevated style={s.card}>
         <Text style={txt.sub}>{players.err}</Text>
-        <Btn
-          label="Réessayer"
-          icon="refresh"
-          variant="secondary"
-          isLoad={players.isLoad}
-          onPress={() => players.reload()}
-        />
+        <Btn label="Réessayer" icon="refresh" variant="secondary" isLoad={players.isLoad} onPress={() => players.reload()} />
       </Card>
     );
   }
@@ -147,6 +162,29 @@ function SelfBar({ parts, isLoad, onMember }: Pick<Props, 'parts' | 'isLoad' | '
         <Text style={txt.sub}>
           {liens.length > 1 ? 'Tes licenciés rattachés sont inscrits.' : 'Tu es inscrit à ce tournoi.'}
         </Text>
+      </Card>
+    );
+  }
+
+  if (isDouble) {
+    const who = me ?? free[0].id;
+    const onPair = async () => {
+      if (!mate || !(await onAdd({ joueur_id: who, partenaire_id: mate.id }))) return;
+      setMate(null);
+      setResetKey(k => k + 1);
+    };
+    return (
+      <Card elevated style={s.card}>
+        <Text style={txt.caption}>S’inscrire en double</Text>
+        {free.length > 1 && (
+          <Chips>
+            {free.map(j => (
+              <Chip key={j.id} label={j.prenom} isOn={j.id === who} onPress={() => setMe(j.id)} />
+            ))}
+          </Chips>
+        )}
+        <PlayerPicker data={mates} placeholder="Partenaire : un membre du club" onSelect={setMate} resetKey={resetKey} />
+        <Btn label="Inscrire la paire" icon="people" onPress={onPair} isLoad={isLoad} disabled={!mate} />
       </Card>
     );
   }
@@ -163,7 +201,7 @@ function SelfBar({ parts, isLoad, onMember }: Pick<Props, 'parts' | 'isLoad' | '
             </Text>
             <Text style={[txt.sub, txt.num]}>{ptsLabel(j.points, true)}</Text>
           </View>
-          <Btn label="Inscrire" icon="person-add" size="sm" isLoad={isLoad} onPress={() => onMember(j)} />
+          <Btn label="Inscrire" icon="person-add" size="sm" isLoad={isLoad} onPress={() => onAdd({ joueur_id: j.id })} />
         </View>
       ))}
     </Card>
@@ -172,6 +210,7 @@ function SelfBar({ parts, isLoad, onMember }: Pick<Props, 'parts' | 'isLoad' | '
 
 const s = StyleSheet.create({
   card: { gap: sp.md },
+  slot: { gap: sp.sm },
   guest: { gap: sp.sm },
   pts: { width: 104 },
   self: { gap: sp.md },

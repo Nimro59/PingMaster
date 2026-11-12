@@ -2,6 +2,40 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.7.0] — Lot 6 : tournoi interne complet — 2026-11-12
+
+**Pas de nouvel APK** : l'application reste en 1.2.0 et reçoit ce lot par `eas update` (aucun module natif ajouté).
+L'API passe en 1.7.0, sans nouvelle dépendance. Décisions et mise en service : `docs/plan/09-plan-lot6.md`.
+
+### Serveur
+- Migration 7 « tournois » : options du tournoi (date, heure, clôture des inscriptions, description, simple ou double,
+  manches gagnantes, tous classés, consolante, détail des manches, handicap, arbitre proposé) ; partenaire et place
+  finale des inscrits ; sous-tableau, table, arbitre, forfait et détail des manches des matchs. Les tableaux existants
+  reçoivent leur sous-tableau ; rien n'est supprimé.
+- Tableaux à places intégraux (« tous classés ») : les perdants continuent dans les tableaux des places du bas
+  (3-4, 5-8…), chaque participant obtient une place distincte ; non-qualifiés dans un second tableau (places Q+1 à N).
+  Consolante seule en option. Exempts gérés en cascade. Tests de 3 à 40 joueurs, avec et sans exempts.
+- Classement des poules aux règles FFTT : points-parties 2-1-0 (forfait), mini-classement entre joueurs à égalité
+  (points-parties, manches, points de jeu) avec reprise.
+- Saisie : 2, 3 ou 4 manches gagnantes, détail des manches validé (11 points, 2 d'écart), forfait ; corrections
+  propagées au vainqueur et au perdant tant qu'aucun match suivant n'est joué.
+- Double (paires, points additionnés), handicap (1 point par 100 points d'écart, 7 au plus, réglable).
+- Inscriptions des membres jusqu'à la clôture, désinscription ; invités par l'organisateur.
+- Appel des matchs : file des matchs prêts (deux joueurs libres), table libre attribuée automatiquement, libérée à la
+  saisie, arbitre proposé ; remise en attente et appel manuel. Notification « Table 3 · Léa M. » aux joueurs appelés et à
+  l'arbitre (nouvelle catégorie « Tournois internes », activée par défaut).
+- Fin : places enregistrées, annonce « Résultats » publiée dans le fil et mise à jour après correction, palmarès,
+  place sur la fiche joueur. Modification et suppression d'un tournoi.
+- Écritures sur un tournoi verrouillées sous PostgreSQL (scores saisis au même instant).
+
+### Application
+- Tournois : liste en cours / terminés avec podium, palmarès du club, création et réglages complets.
+- Tournoi : onglets Inscrits, Poules, Tableau (tableau final, matchs de classement, consolante), Tables (appel des
+  matchs, rafraîchi toutes les 15 s, « À toi de jouer »), Classement final.
+- Feuille de score : manches gagnantes du tournoi, détail des manches, forfait, handicap affiché.
+- Scoreboard : un match en table se diffuse en direct (noms pré-remplis) et son score s'enregistre à la fin.
+- Fiche joueur : place obtenue à chaque tournoi. Notifications : catégorie Tournois internes.
+
 ## [1.6.0] — Lot 5 : championnat par équipes — 2026-11-12
 
 **Pas de nouvel APK** : l'application reste en 1.2.0 et reçoit ce lot par `eas update` (aucun module natif ajouté ;

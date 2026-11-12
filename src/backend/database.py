@@ -675,6 +675,43 @@ def _championnat(cursor):
                                "ON CONFLICT (club_id, code, division) DO NOTHING", (club_id, r.code, r.defaut))
 
 
+def _tournois(cursor):
+    """Lot 6 : tournoi interne complet. Options du tournoi ; partenaire (double) et place finale des inscrits ;
+    sous-tableau (place, taille), table, arbitre, forfait et détail des manches des matchs."""
+    for table, definition in [
+        ("tournois", "jour TEXT"),
+        ("tournois", "heure TEXT"),
+        ("tournois", "cloture TEXT"),  # fin des inscriptions par les membres, heure de Paris « AAAA-MM-JJTHH:MM »
+        ("tournois", "description TEXT"),
+        ("tournois", "double INTEGER DEFAULT 0"),
+        ("tournois", "manches INTEGER DEFAULT 3"),  # manches gagnantes
+        ("tournois", "places INTEGER DEFAULT 0"),
+        ("tournois", "consolante INTEGER DEFAULT 0"),
+        ("tournois", "detail INTEGER DEFAULT 0"),
+        ("tournois", "handicap_pas INTEGER"),
+        ("tournois", "handicap_max INTEGER"),
+        ("tournois", "arbitrage TEXT DEFAULT 'aucun'"),
+        ("participants_tournoi", "joueur2_id INTEGER REFERENCES joueurs(id)"),
+        ("participants_tournoi", "nom_invite2 TEXT"),
+        ("participants_tournoi", "place INTEGER"),
+        ("matchs_tournoi", "place INTEGER"),
+        ("matchs_tournoi", "taille INTEGER"),
+        ("matchs_tournoi", "table_num INTEGER"),
+        ("matchs_tournoi", "appele_le TEXT"),
+        ("matchs_tournoi", "fini_le TEXT"),
+        ("matchs_tournoi", "arbitre_id INTEGER"),
+        ("matchs_tournoi", "forfait INTEGER DEFAULT 0"),
+        ("matchs_tournoi", "manches TEXT"),
+    ]:
+        ajouter_colonne(cursor, table, definition)
+    # Tableaux des versions précédentes : un seul sous-tableau, celui des places 1 à 2 × (matchs du tour)
+    cursor.execute("""UPDATE matchs_tournoi SET place = 1, taille = CASE tour WHEN 'Finale' THEN 2 WHEN '1/2' THEN 4
+        WHEN '1/4' THEN 8 WHEN '1/8' THEN 16 WHEN '1/16' THEN 32 WHEN '1/32' THEN 64 ELSE 128 END
+        WHERE poule = 'Tableau' AND place IS NULL""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_mt_tournoi ON matchs_tournoi(tournoi_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_pt_tournoi ON participants_tournoi(tournoi_id)")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -695,6 +732,7 @@ MIGRATIONS = [
     (4, "notifications", _notifications),
     (5, "entrainements", _entrainements),
     (6, "championnat", _championnat),
+    (7, "tournois", _tournois),
 ]
 
 

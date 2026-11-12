@@ -93,6 +93,7 @@ function RootStack() {
         <Stack.Screen name="groupes" />
         <Stack.Screen name="assiduite" />
         <Stack.Screen name="tournoi" />
+        <Stack.Screen name="tournoi/[id]" />
         <Stack.Screen name="equipe/[id]" />
         <Stack.Screen name="rencontre/[id]" />
         <Stack.Screen name="compo/[id]" />

@@ -3,10 +3,10 @@
 | | |
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (barème des points, catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.6.0 |
+| **Version** | 1.7.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
-| **Dernière mise à jour** | 12 novembre 2026 (lot 5) |
+| **Dernière mise à jour** | 12 novembre 2026 (lot 6) |
 
 ## Sommaire
 
@@ -220,7 +220,7 @@ Classe     = { id, nom, prenom, points: float|null, categorie: str|null, sexe: "
 Classement = { phase: Phase, maj: "AAAA-MM-JJ"|null, joueurs: Classe[] }
 Fiche      = Joueur + { classe, clt, progression, depuis, rang: int|null, phase: Phase,
                phases: [{ saison, numero, points, delta: float|null }], historique: [{ date, points }],
-               assiduite?: Assiduite|null, tournois: [{ id, nom, date, status }], equipes: [] }
+               assiduite?: Assiduite|null, tournois: [{ id, nom, date, status, place }], equipes: [] }
 ```
 
 `?` : clé absente quand le compte ne voit pas la donnée (§1).
@@ -234,7 +234,7 @@ Fiche      = Joueur + { classe, clt, progression, depuis, rang: int|null, phase:
 * **`rang`** (fiche) : 1 + nombre de joueurs classés actifs ayant strictement plus de points (ex æquo au même rang).
 * **`phases`** (fiche) : dernière valeur connue de chaque phase, les 8 plus récentes, avec l'écart à la phase précédente (`delta`, `null` pour la toute première).
 * **`historique`** (fiche) : toutes les valeurs de `points_historique`, par date.
-* **`tournois`** (fiche) : tournois du club où le joueur est inscrit, du plus récent au plus ancien.
+* **`tournois`** (fiche) : tournois du club où le joueur est inscrit (seul ou en paire), du plus récent au plus ancien, avec sa `place` finale (`null` tant qu'il n'est pas classé).
 * **`equipes`** (fiche) : équipes de la saison en cours, de son effectif ou en renfort dans une composition, `[{id, nom, phase, division, titulaire (null : renfort), rencontres}]` (§8).
 * **`assiduite`** : `null` = jamais pointé ; clé absente = masquée (§1).
 
@@ -268,7 +268,7 @@ Exemple de réponse de `GET /joueurs/4`, vue par le même membre (ni `licence` n
               { "saison": 2026, "numero": 1, "points": 718.0, "delta": 18.0 } ],
   "historique": [ { "date": "2026-06-15", "points": 700.0 }, { "date": "2026-11-09", "points": 718.0 } ],
   "assiduite": { "total": 12, "present": 10, "pourcentage": 83 },
-  "tournois": [ { "id": 2, "nom": "Tournoi d'automne", "date": "2026-10-18 14:00:00", "status": "termine" } ],
+  "tournois": [ { "id": 2, "nom": "Tournoi d'automne", "date": "2026-10-18 14:00:00", "status": "termine", "place": 3 } ],
   "equipes": []
 }
 ```
@@ -649,49 +649,53 @@ Types d'événements utilisés par l'application : `entrainement`, `match`, `reu
 
 ## 11. Tournois internes
 
-Cycle de vie d'un tournoi : `inscription` → `poules` → `tableau` → `termine`. Le détail des algorithmes est décrit dans [algorithme_tournoi.md](algorithme_tournoi.md). Un tournoi inexistant ou d'un autre club répond `404` sur toutes les routes.
+Cycle de vie d'un tournoi : `inscription` → `poules` → `tableau` → `termine`. Le détail des algorithmes est décrit dans [algorithme_tournoi.md](algorithme_tournoi.md). Un tournoi inexistant ou d'un autre club répond `404` sur toutes les routes. Organisateur = `entraineur`, `bureau` ou `admin`. Sous PostgreSQL, chaque écriture verrouille la ligne du tournoi le temps de sa transaction (deux scores saisis au même instant ne manquent pas la création du match suivant).
 
 | Méthode | Route | Rôle | Description | Règles |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/tournois` | entraineur | Crée un tournoi. | `{"nom": "Tournoi d'automne", "nb_tables": 4}` — renvoie `{"id": 1, ...}` |
-| `GET` | `/tournois` | membre | Tournois du club (le plus récent d'abord) avec leur statut. | — |
-| `POST` | `/tournois/inscription` | membre (voir règle) | Inscrit un licencié du club **ou** un joueur invité. | `{"tournoi_id": 1, "joueur_id": 3, "points": 620}` ou `{"tournoi_id": 1, "nom_invite": "Léa D.", "points": 900}`. Refus si inscriptions closes (`409`), licencié déjà inscrit (`409`) ou licencié inconnu du club (`404`). |
-| `GET` | `/tournois/{id}/participants` | membre | Inscrits triés par points décroissants : `[{"id", "joueur_id", "nom", "points"}]` (`joueur_id` : `null` pour un invité). | — |
-| `POST` | `/tournois/{id}/generation` | entraineur | Répartit les inscrits en poules de 3 ou 4 (serpentin) et génère toutes les rencontres (round-robin). Statut → `poules`. | Minimum 2 inscrits. Uniquement depuis le statut `inscription`. |
-| `POST` | `/tournois/match` | entraineur | Enregistre le score d'un match (poule ou tableau). En tableau, le vainqueur est qualifié automatiquement pour le tour suivant. | `{"match_id": 12, "score1": 3, "score2": 1}`. Égalité refusée. Correction possible tant que le match suivant n'est pas joué. |
-| `POST` | `/tournois/{id}/cloture-poules` | entraineur | Clôt les poules (2 qualifiés par poule) et génère le tableau final avec exempts. Statut → `tableau`. | Tous les matchs de poule doivent être joués. |
-| `GET` | `/tournois/{id}/poules` | membre | Structure complète : poules (joueurs **classés**, matchs) et tableau final. | Clés `A`, `B`… et `Tableau` |
+| `POST` | `/tournois` | organisateur | Crée un tournoi. Renvoie `{"id", "message"}`. | `{"nom", "nb_tables"?, "jour"?, "heure"?, "cloture"?, "description"?, "double"?, "manches"?, "places"?, "consolante"?, "detail"?, "handicap_pas"?, "handicap_max"?, "arbitrage"?}` (voir **Réglages**) |
+| `PATCH` | `/tournois/{id}` | organisateur | Modifie les réglages (champs envoyés seulement). Plus de tables ou autre usage d'arbitrage : les tables libres appellent aussitôt les matchs prêts. | `409` : `double` dès le premier inscrit ; `double`, `manches`, `detail` après le lancement ; `places`, `consolante` après la génération du tableau ; terminé : seuls `nom`, `jour`, `heure`, `description`. `400` : valeur `null` pour un champ obligatoire. |
+| `DELETE` | `/tournois/{id}` | organisateur ; terminé : `bureau` | Efface le tournoi, ses inscrits, ses matchs et son annonce de résultats. | `403` « Tournoi terminé : suppression réservée au bureau. » |
+| `GET` | `/tournois` | membre | Tournois du club, du plus récent au plus ancien : colonnes de `tournois` et `nb_inscrits`, `ouvert` (inscriptions des membres ouvertes), `inscrit` (un joueur du compte est inscrit), `podium` (`[{"place", "nom"}]`, places 1 à 3 d'un tournoi terminé). | — |
+| `GET` | `/tournois/palmares` | membre | `{"tournois": [{"id", "nom", "jour", "date", "double", "podium"}], "joueurs": [{"joueur_id", "nom", "titres", "finales", "podiums"}]}` : tournois terminés ; par licencié **encore actif** (doubles compris), places 1, 2 et 1 à 3. | — |
+| `GET` | `/tournois/{id}` | membre | Tout le tournoi en un appel (voir **Détail**). Rafraîchie par l'application toutes les 15 s pendant les poules et le tableau. | — |
+| `POST` | `/tournois/inscription` | membre (voir règle) | Inscrit un licencié du club **ou** un invité ; en double, avec un partenaire (`partenaire_id`, ou `nom_invite2` + `points2`). | `{"tournoi_id", "joueur_id"}` ou `{"tournoi_id", "nom_invite", "points"}` (+ partenaire). `409` : inscriptions closes, joueur déjà inscrit (dans une paire comprise) ; `400` : partenaire manquant en double ou présent en simple, même joueur deux fois, points d'invité hors 0-5000 ; `404` : licencié inconnu du club. |
+| `DELETE` | `/tournois/{id}/participants/{pid}` | membre (voir règle) | Retire un inscrit (ou une paire). | `409` après le lancement des poules ; pour un membre, aussi après la clôture. `403` : inscrit d'un autre compte. |
+| `GET` | `/tournois/{id}/participants` | membre | Inscrits triés par points décroissants : `[{"id", "joueur_id", "nom", "points"}]` (`joueur_id` : `null` pour un invité ; paire : « A / B », points additionnés). | — |
+| `POST` | `/tournois/{id}/generation` | organisateur | Répartit les inscrits en poules de 3 ou 4 (serpentin), génère toutes les rencontres (round-robin) et appelle les premiers matchs sur les tables. Statut → `poules`. | Minimum 2 inscrits. Uniquement depuis le statut `inscription`. |
+| `POST` | `/tournois/match` | organisateur | Score d'un match de poule ou de tableau : la table est libérée, les qualifiés (et, en « tous classés », les perdants) passent dans leurs sous-tableaux, les tables libres appellent les matchs prêts. Quand tous les matchs des tableaux sont joués : statut `termine`, places, annonce. | `{"match_id", "score1", "score2"}`, ou `{"match_id", "manches": [[11, 8], [9, 11], …]}` (exigé si `detail`), ou `{"match_id", "forfait": 1 ou 2}` (joueur forfait). `400` : égalité, score sans `manches` manches gagnantes, manche impossible (11 points, 2 d'écart ; 12-10… après 10-10), manche en trop, partie inachevée, match avec exempt. `409` : correction qui change le vainqueur alors qu'un match suivant est joué (même vainqueur, autre score : accepté). |
+| `POST` | `/tournois/matchs/{mid}/table` | organisateur | `{"table": n}` : appel manuel sur une table libre (un joueur à l'arbitrage ailleurs en est déchargé) ; `{"table": null}` : remise en attente, la table prend le match suivant de la file. | `409` : table occupée, joueur en train de jouer, match joué ou hors de la phase en cours ; `400` : table au-delà de `nb_tables`. |
+| `POST` | `/tournois/{id}/cloture-poules` | organisateur | Clôt les poules : 2 qualifiés par poule pour le tableau final (places 1 à Q) ; avec `consolante` ou `places`, les autres jouent la consolante (places Q+1 à N, 3es de poule en têtes de série). Statut → `tableau`. | Tous les matchs de poule doivent être joués. Renvoie `{"qualifies", "taille", "exempts"}`. |
+| `GET` | `/tournois/{id}/poules` | membre | Ancienne structure (applications d'avant le lot 6) : poules (joueurs **classés**, matchs) et tableaux. | Clés `A`, `B`…, `Tableau`, `Consolante` |
 
-**Règle d'inscription** : un `membre` n'inscrit que des licenciés rattachés à son compte avec le statut `valide` (lui-même, ses enfants) et jamais d'invité ; sinon `403` « Tu ne peux inscrire que toi ou tes enfants rattachés. ». À partir d'`entraineur`, toute inscription est possible.
+**Réglages** : `jour` `AAAA-MM-JJ`, `heure` `HH:MM`, `cloture` `AAAA-MM-JJTHH:MM` (heure de Paris), `nb_tables` 1 à 40 (4), `manches` 2 à 4 (3 : au meilleur des 5), `double`, `places` (« tous classés »), `consolante`, `detail` (détail des manches exigé), `handicap_pas` 10 à 1000 et `handicap_max` 1 à 20 (7 si absent ; `null` : sans handicap), `arbitrage` `aucun` (défaut), `perdant` ou `vainqueur`.
 
-**Points de départ** (placement en poule et têtes de série) : pour un licencié, ce sont les points de sa fiche (`joueurs.points`, arrondis à l'entier ; `0` pour un joueur sans points), quel que soit le demandeur ; le champ `points` envoyé n'est utilisé que pour un invité (500 par défaut).
+**Règle d'inscription** : un `membre` n'inscrit que des licenciés rattachés à son compte avec le statut `valide` (lui-même, ses enfants) et jamais d'invité ; en double, la paire doit compter l'un d'eux, le partenaire étant un licencié du club ; sinon `403` « Tu ne peux inscrire que toi ou tes enfants rattachés. ». Il s'inscrit et se retire jusqu'à la clôture (`cloture`), l'organisateur jusqu'au lancement des poules.
 
-Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules) :
+**Points de départ** (placement en poule, têtes de série, handicap) : pour un licencié, ce sont les points de sa fiche (`joueurs.points`, arrondis à l'entier ; `0` pour un joueur sans points), quel que soit le demandeur ; le champ `points` envoyé n'est utilisé que pour un invité (500 par défaut). Une paire a la somme des deux.
 
-```json
-{
-  "A": {
-    "joueurs": [
-      { "id": 1, "nom": "Invité 1", "points": 1200, "rang": 1 },
-      { "id": 4, "nom": "Invité 4", "points": 700, "rang": 2 },
-      { "id": 5, "nom": "Invité 5", "points": 650, "rang": 3 }
-    ],
-    "matchs": [
-      { "id": 1, "j1": "Invité 4", "j2": "Invité 5", "s1": 3, "s2": 1, "termine": true, "tour": "1" }
-    ]
-  },
-  "Tableau": {
-    "joueurs": [],
-    "matchs": [
-      { "id": 7, "j1": "Invité 1", "j2": "Invité 3", "s1": 0, "s2": 0, "termine": false, "tour": "1/2" },
-      { "id": 8, "j1": "Invité 2", "j2": "Invité 4", "s1": 0, "s2": 0, "termine": false, "tour": "1/2" }
-    ]
-  }
-}
+**Détail** (`GET /tournois/{id}`) :
+
+```text
+{ tournoi: { …colonnes de tournois, ouvert, nb_inscrits },
+  inscrits: [{ id, joueur_id, joueur2_id, nom, points, poule, place, moi }],
+  poules: [{ lettre, joueurs: [{ id, nom, points, rang, moi, joues, victoires, pp, mg, mp }], matchs: [Match] }],
+  tableaux: [{ cle: "Tableau"|"Consolante", debut, fin, taille, matchs: [Match] }],
+  tables: [{ num, match: Match|null }],
+  file: [Match],            // prêts (deux joueurs libres), dans l'ordre d'appel
+  attente: 3,               // matchs à jouer dont un joueur est occupé (en jeu ou arbitre)
+  classement: [{ place, id, nom, moi }] }
+
+Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, termine, forfait,
+          manches: [[11, 8], …]|null, table, appele_le, arbitre, handicap: { joueur: 1|2, points }|null, moi }
 ```
 
-* `tour` vaut le numéro de tour (`"1"`, `"2"`…) pour les poules, et `1/16`, `1/8`, `1/4`, `1/2` ou `Finale` pour le tableau.
-* Un adversaire absent (exempt) est affiché avec le libellé `"Exempté"` ; le match est déjà terminé (3-0) et ne peut pas être saisi.
+* `moi` : l'inscrit (ou le match) est le compte ou un de ses enfants rattachés. `pp` : points-parties FFTT (2 par victoire, 1 par défaite, 0 par forfait).
+* `tour` : numéro de tour (`"1"`, `"2"`…) en poule ; `1/16` … `1/2`, `Finale` sur la ligne du vainqueur d'un tableau ; `Places 5-8` dans un sous-tableau de classement.
+* `table`, `appele_le`, `arbitre` : seulement pour un match en cours sur une table. `handicap` : avance à chaque manche du moins bien classé.
+* Un adversaire absent (exempt) est affiché avec le libellé `"Exempté"` ; le match est déjà terminé (n-0) et ne se saisit pas.
+
+**Fin du tournoi** : places écrites sur les inscrits ; annonce « Résultats · {nom} » publiée dans le fil (type `tournoi`, sans notification, clé unique `tournoi:{club}:{id}`), mise à jour après une correction.
 
 ---
 
@@ -729,9 +733,9 @@ Exemple de réponse de `GET /tournois/1/poules` (extrait, 6 joueurs en 2 poules)
 | Fiche joueur | `useFiche` | `GET /joueurs/{id}` |
 | Équipes (onglet), équipe, rencontre, composition du capitaine, mes disponibilités, carte de l'accueil | `useEquipes` | `GET /championnat`, `GET /equipes/{id}`, `GET /rencontres/{id}`, `GET …/candidats`, `POST …/controle`, `PUT …/composition`, `POST …/reponse`, `PUT`/`DELETE …/resultat`, `PUT /equipes/{id}/rang`, `PATCH /rencontres/{id}`, covoiturage, `GET`/`PUT /dispos` |
 | Réglages → Championnat (bureau) : équipes, calendrier, règles, officiels, statuts | `useEquipes`, `usePlayers` | `/equipes…`, `/rencontres`, `POST /championnat/import`, `POST /championnat/copie`, `GET /championnat/comptes`, `/championnat/regles`, `/championnat/joueurs…`, `/officiels…`, `GET /joueurs` |
-| Équipes → Tournois internes | `useTournoi`, `usePlayers` | toutes les routes `/tournois…`, `GET /joueurs` (ajout d'un inscrit) |
+| Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
 | Discussion | `useChat` | `GET /chat`, `POST /chat` |
-| Live & arbitrage | `useLive` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` |
+| Live & arbitrage | `useLive`, `useTournoi` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` ; direct d'un match de tournoi (`tournoi-{id}`) : `POST /tournois/match` à la fin (organisateur) |
 | Indicateur serveur | `useServer` | `GET /` |
 
 Toutes ces routes, sauf `GET /` et `/auth/*`, sont appelées avec l'en-tête `Authorization` ajouté par `useApi.ts` ; l'envoi du fichier d'import passe par `api.send` (`FormData`, sans `Content-Type` imposé : la plateforme ajoute la limite multipart). Depuis le lot 2, l'application n'appelle plus `POST /match` (bouton « Saisir un match » retiré) ni `GET /joueur/{id}/historique` (ancien écran Profil joueur remplacé par la fiche) : ces routes restent jusqu'au lot 7. Elle n'appelle plus non plus `GET /stats/assiduite` (le classement passe par `GET /classement`), qui reste disponible ; `GET /joueur/{nom}` n'est appelée par aucun écran.
@@ -746,9 +750,9 @@ Service d'envoi : `push.py` → API Expo (`exp.host`), lots de 100, en tâche de
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone (10 au plus par compte). Un jeton déjà connu passe au compte connecté. `422` si jeton ou plateforme invalides. | `{"token": "ExponentPushToken[…]", "plateforme": "android"}` |
 | `POST` | `/appareils/retrait` | **sans session** | Retire le téléphone qui détient ce jeton (déconnexion, autorisation retirée). Réponse toujours identique ; 30 par heure et par adresse IP (`429`). | `{"token": "ExponentPushToken[…]"}` |
-| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements` et `championnat` (activées par défaut), `evenements`, `mentions`, `messages` (coupées par défaut). | — |
+| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat` et `tournois` (activées par défaut), `evenements`, `mentions`, `messages` (coupées par défaut). | — |
 | `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue). | `{"active": true}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo). | — |
 | `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
-Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}`, `/chat`, `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo).
+Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}`, `/chat`, `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 · Léa M. », aux joueurs appelés et à l'arbitre).

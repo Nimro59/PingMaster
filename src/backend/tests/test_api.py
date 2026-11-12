@@ -182,7 +182,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == [1, 2, 3, 4, 5, 6], f"schema_version = [1, 2, 3, 4, 5, 6] (passage {passage})")
+        ok(versions() == [1, 2, 3, 4, 5, 6, 7], f"schema_version = [1, 2, 3, 4, 5, 6, 7] (passage {passage})")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -382,7 +382,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.6.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.7.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -1953,7 +1953,8 @@ with TestClient(api.app) as anon:
        "historique des points")
     ok(fa["assiduite"] == {"total": 3, "present": 2, "pourcentage": 67}, "assiduité d'un adulte visible de tous")
     ok(len(fa["tournois"]) == 1 and {k: v for k, v in fa["tournois"][0].items() if k != "date"}
-       == {"id": t_v, "nom": "Open VUE", "status": "inscription"} and isinstance(fa["tournois"][0]["date"], str),
+       == {"id": t_v, "nom": "Open VUE", "status": "inscription", "place": None}
+       and isinstance(fa["tournois"][0]["date"], str),
        f"tournois joués {fa['tournois']}")
     plus_haut = sum(1 for x in cl["joueurs"] if x["classe"] and x["points"] > 980.5)
     fb, fb2 = fiche_v("mem", VB), fiche_v("mem", VB2)
@@ -2270,6 +2271,7 @@ with TestClient(api.app) as anon:
     DEFAUT = [{"categorie": "annonces", "libelle": "Annonces importantes", "active": True},
               {"categorie": "entrainements", "libelle": "Entraînements", "active": True},
               {"categorie": "championnat", "libelle": "Championnat", "active": True},
+              {"categorie": "tournois", "libelle": "Tournois internes", "active": True},
               {"categorie": "evenements", "libelle": "Événements", "active": False},
               {"categorie": "mentions", "libelle": "Mentions", "active": False},
               {"categorie": "messages", "libelle": "Tous les messages", "active": False}]
@@ -2279,7 +2281,7 @@ with TestClient(api.app) as anon:
     r = choisir("wb", "evenements", {"active": True})
     ok(r.status_code == 200 and r.json() == {"categorie": "evenements", "libelle": "Événements", "active": True},
        f"réponse : la catégorie modifiée {r.text}")
-    ok(get("/moi/notifications", tok("wb")).json() == [*DEFAUT[:3], {**DEFAUT[3], "active": True}, *DEFAUT[4:]],
+    ok(get("/moi/notifications", tok("wb")).json() == [*DEFAUT[:4], {**DEFAUT[4], "active": True}, *DEFAUT[5:]],
        "seule cette catégorie change")
     ok(choisir("wb", "evenements", {"active": True}).status_code == 200
        and nb("preferences_notif", "utilisateur_id = ?", (WB,)) == 1, "même valeur deux fois : une seule ligne")
@@ -2381,7 +2383,8 @@ with TestClient(api.app) as anon:
     # --- Catégories : seules les annonces importantes sont actives par défaut ; « general » sans interrupteur
     ok([(c.code, c.libelle, c.defaut, c.priorite, c.ttl) for c in push.CATEGORIES] == [
         ("annonces", "Annonces importantes", True, "high", 259200), ("entrainements", "Entraînements", True, "high", 86400),
-        ("championnat", "Championnat", True, "high", 172800), ("evenements", "Événements", False, "high", 259200),
+        ("championnat", "Championnat", True, "high", 172800), ("tournois", "Tournois internes", True, "high", 3600),
+        ("evenements", "Événements", False, "high", 259200),
         ("mentions", "Mentions", False, "high", 86400), ("messages", "Tous les messages", False, "normal", 86400)],
        "catégories : libellés, défauts, priorité, durée")
     ok((push.GENERAL.code, push.GENERAL.priorite, push.GENERAL.ttl) == ("general", "high", 3600), "notification d'essai")
@@ -4462,6 +4465,427 @@ with TestClient(api.app) as anon:
        "plus de trace des comptes ; dispos et équipes gardées")
 
 entrainements.maintenant = heure_ent5
+push.reinitialiser()
+expo.vider()
+
+# =====================================================================
+# AD. Lot 6 : tournoi interne complet. Joueurs « TOURNOI » et invités inventés ; heure de Paris réglable (clôture des
+#     inscriptions) ; scores aléatoires à graine fixe.
+# =====================================================================
+H6 = [datetime(2026, 12, 5, 14, 0, tzinfo=PARIS)]
+heure_ent6 = entrainements.maintenant
+entrainements.maintenant = lambda: H6[0]
+for table in ("tickets_push", "appareils", "preferences_notif"):
+    sql(f"DELETE FROM {table}")
+push.reinitialiser()
+expo.vider()
+securite.reinitialiser_limite()
+TRN = api.tournois
+
+
+def joueur6(prenom, points, actif=1):
+    conn_ = database.get_db_connection()
+    try:
+        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, nom, prenom, points, categorie, "
+                              "type_licence, actif) VALUES (1, 'TOURNOI', ?, ?, 'S', 'competition', ?)",
+                              (prenom, points, actif))
+        conn_.commit()
+    finally:
+        conn_.close()
+    return jid
+
+
+def tournoi6(**corps):
+    r_ = post("/tournois", tok("ent"), json={"nom": "Open 6", **corps})
+    ok(r_.status_code == 200, f"tournoi créé {r_.text}")
+    return r_.json()["id"]
+
+
+def vue6(tid, qui="ent"):
+    return get(f"/tournois/{tid}", tok(qui)).json()
+
+
+def score6(mid, s1=0, s2=0, qui="ent", **kw):
+    return post("/tournois/match", tok(qui), json={"match_id": mid, "score1": s1, "score2": s2, **kw})
+
+
+def inscrire6(tid, qui="ent", **corps):
+    return post("/tournois/inscription", tok(qui), json={"tournoi_id": tid, **corps})
+
+
+def placer6(mid, table, qui="ent"):
+    return post(f"/tournois/matchs/{mid}/table", tok(qui), json={"table": table})
+
+
+def invites6(tid, n, rnd):
+    for i in range(n):
+        ok(inscrire6(tid, nom_invite=f"Inv{i:02}", points=rnd.randint(500, 2000)).status_code == 200, "invité inscrit")
+
+
+def jouer6(tid, rnd, n=3):
+    """Joue les matchs de la phase en cours (scores aléatoires) jusqu'à ce qu'il n'en reste aucun."""
+    for _ in range(40):
+        d = vue6(tid)
+        if d["tournoi"]["status"] == "poules":
+            todo = [m for p in d["poules"] for m in p["matchs"] if not m["termine"]]
+        else:
+            todo = [m for tb in d["tableaux"] for m in tb["matchs"] if not m["termine"]]
+        if not todo:
+            return d
+        for m in todo:
+            perdant = rnd.randint(0, n - 1)
+            r_ = score6(m["id"], *((n, perdant) if rnd.random() < 0.5 else (perdant, n)))
+            ok(r_.status_code == 200, f"score {r_.text}")
+    raise AssertionError("tournoi sans fin")
+
+
+def lancer6(tid, rnd):
+    ok(post(f"/tournois/{tid}/generation", tok("ent")).status_code == 200, "poules générées")
+    jouer6(tid, rnd)
+    r_ = post(f"/tournois/{tid}/cloture-poules", tok("ent"))
+    ok(r_.status_code == 200, f"tableaux générés {r_.text}")
+    return r_.json()
+
+
+def match6(d, a, b):
+    return next(m for m in [*(x for p in d["poules"] for x in p["matchs"]), *(x for tb in d["tableaux"] for x in tb["matchs"])]
+                if {m["j1"], m["j2"]} == {a, b})
+
+
+def annonce6(tid):
+    r_ = sql("SELECT titre, contenu, type, important FROM posts WHERE cle = ?", (f"tournoi:1:{tid}",))
+    return r_[0] if r_ else None
+
+
+with TestClient(api.app) as anon:
+    for cle6, prenom6 in (("m6a", "Marius"), ("m6p", "Pia"), ("m6b", "Basile")):
+        nouveau_compte(cle6, prenom6, "Six")
+    P = [joueur6(f"Tp{i}", 1600 - 100 * i) for i in range(8)]  # 1600 à 900 points
+    lier("m6a", P[0], "moi")
+    lier("m6p", P[1], "enfant")
+    lier("m6b", P[2], "moi")
+    TOK6 = {appareil(q, f"t6-{q}")[1]: q for q in ("m6a", "m6p", "m6b")}
+    NP = [f"Tp{i} TOURNOI" for i in range(8)]
+
+    def a_qui6():
+        return sorted((TOK6[m["to"]], m["title"], m["body"]) for m in expo.messages())
+
+    # --- AD1. Création et réglages : organisateur (entraîneur et plus) ; valeurs par défaut ; modification, suppression
+    ok(post("/tournois", tok("mem"), json={"nom": "X"}).status_code == 403, "membre : pas de création")
+    for corps in ({"manches": 5}, {"manches": 1}, {"arbitrage": "tirage"}, {"cloture": "2026-12-05 20:00"},
+                  {"jour": "05/12/2026"}, {"heure": "25:00"}, {"nb_tables": 0}, {"handicap_pas": 5}):
+        ok(post("/tournois", tok("ent"), json={"nom": "X", **corps}).status_code == 422, f"réglage invalide {corps}")
+    T1 = tournoi6(jour="2026-12-12", heure="14:00", cloture="2026-12-10T20:00", description=" Lots aux 3 premiers ")
+    d = vue6(T1, "mem")
+    CLES = ("jour", "heure", "cloture", "description", "double", "manches", "places", "consolante", "detail",
+            "handicap_pas", "handicap_max", "arbitrage", "nb_tables", "status", "ouvert", "nb_inscrits")
+    ok({k: d["tournoi"][k] for k in CLES} == {
+        "jour": "2026-12-12", "heure": "14:00", "cloture": "2026-12-10T20:00", "description": "Lots aux 3 premiers",
+        "double": False, "manches": 3, "places": False, "consolante": False, "detail": False, "handicap_pas": None,
+        "handicap_max": None, "arbitrage": "aucun", "nb_tables": 4, "status": "inscription", "ouvert": True,
+        "nb_inscrits": 0}, f"par défaut : 3 manches gagnantes, simple, aucun arbitre proposé {d['tournoi']}")
+    ok((d["inscrits"], d["poules"], d["tableaux"], d["file"], d["attente"], d["classement"]) == ([], [], [], [], 0, [])
+       and [(x["num"], x["match"]) for x in d["tables"]] == [(1, None), (2, None), (3, None), (4, None)],
+       "tournoi vide : 4 tables libres")
+    ok(patch(f"/tournois/{T1}", tok("mem"), json={"nb_tables": 2}).status_code == 403, "membre : pas de réglage")
+    ok(patch(f"/tournois/{T1}", tok("ent"), json={"nom": None}).status_code == 400
+       and patch(f"/tournois/{T1}", tok("ent"), json={"nom": "  "}).status_code == 400, "nom obligatoire")
+    r = patch(f"/tournois/{T1}", tok("ent"), json={"handicap_pas": 100, "cloture": None, "nb_tables": 6})
+    t_ = vue6(T1)["tournoi"]
+    ok(r.status_code == 200 and (t_["handicap_pas"], t_["handicap_max"], t_["cloture"], t_["nb_tables"]) == (100, 7, None, 6),
+       f"handicap : 7 points au plus par défaut ; clôture retirée ; 6 tables {r.text} {t_}")
+    ok(req("DELETE", f"/tournois/{T1}", tok("mem")).status_code == 403, "membre : pas de suppression")
+    ok(req("DELETE", f"/tournois/{T1}", tok("ent")).status_code == 200 and get(f"/tournois/{T1}", tok("ent")).status_code == 404,
+       "tournoi effacé")
+
+    # --- AD2. Inscriptions des membres jusqu'à la clôture (heure de Paris), désinscription ; l'organisateur jusqu'au lancement
+    T2 = tournoi6(cloture="2026-12-06T12:00")
+    ok(inscrire6(T2, "m6a", joueur_id=P[0]).status_code == 200 and inscrire6(T2, "m6p", joueur_id=P[1]).status_code == 200,
+       "membre et parent inscrivent leurs licenciés avant la clôture")
+    ok(inscrire6(T2, "m6a", joueur_id=P[1]).status_code == 403 and inscrire6(T2, "m6p", joueur_id=P[1]).status_code == 409,
+       "licencié d'un autre compte : refusé ; déjà inscrit : 409")
+    r = inscrire6(T2, "m6a", joueur_id=P[3], partenaire_id=P[0])
+    ok(r.status_code == 400 and r.json()["detail"] == "Tournoi en simple : pas de partenaire.", f"simple : sans partenaire {r.text}")
+    l6 = {t["id"]: t for t in get("/tournois", tok("m6a")).json()}[T2]
+    ok((l6["nb_inscrits"], l6["inscrit"], l6["ouvert"], l6["podium"], l6["double"]) == (2, True, True, [], False),
+       f"liste : nombre d'inscrits, inscrit, ouvert {l6}")
+    ok({t["id"]: t for t in get("/tournois", tok("m6b")).json()}[T2]["inscrit"] is False, "liste : pas inscrit")
+    pid = {p["nom"]: p["id"] for p in vue6(T2)["inscrits"]}
+    ok([(p["nom"], p["moi"]) for p in vue6(T2, "m6p")["inscrits"]] == [(NP[0], False), (NP[1], True)],
+       "« moi » : les inscrits du compte")
+    ok(req("DELETE", f"/tournois/{T2}/participants/{pid[NP[1]]}", tok("m6a")).status_code == 403, "un membre ne retire pas un autre")
+    ok(req("DELETE", f"/tournois/{T2}/participants/{pid[NP[0]]}", tok("m6a")).status_code == 200
+       and inscrire6(T2, "m6a", joueur_id=P[0]).status_code == 200, "un membre se retire, puis se réinscrit")
+    pid = {p["nom"]: p["id"] for p in vue6(T2)["inscrits"]}
+    H6[0] = datetime(2026, 12, 6, 12, 0, tzinfo=PARIS)
+    r = inscrire6(T2, "m6b", joueur_id=P[2])
+    ok(r.status_code == 409 and r.json()["detail"] == "Les inscriptions de ce tournoi sont closes.", f"clôture passée {r.text}")
+    r = req("DELETE", f"/tournois/{T2}/participants/{pid[NP[0]]}", tok("m6a"))
+    ok(r.status_code == 409 and r.json()["detail"] == "Inscriptions closes : demande à l'organisateur.", f"désinscription close {r.text}")
+    ok({t["id"]: t for t in get("/tournois", tok("m6a")).json()}[T2]["ouvert"] is False, "liste : inscriptions closes")
+    ok(inscrire6(T2, joueur_id=P[2]).status_code == 200 and inscrire6(T2, nom_invite="Invité", points=1200).status_code == 200,
+       "l'organisateur inscrit encore après la clôture")
+    ok(inscrire6(T2, nom_invite="Trop fort", points=6000).status_code == 400, "points d'un invité : 5000 au plus")
+    ok(req("DELETE", f"/tournois/{T2}/participants/{pid[NP[1]]}", tok("ent")).status_code == 200, "l'organisateur retire un inscrit")
+    ok(post(f"/tournois/{T2}/generation", tok("ent")).status_code == 200, "poules lancées")
+    ok(req("DELETE", f"/tournois/{T2}/participants/{pid[NP[0]]}", tok("ent")).status_code == 409, "poules lancées : plus de retrait")
+    ok(patch(f"/tournois/{T2}", tok("ent"), json={"manches": 2}).status_code == 409
+       and patch(f"/tournois/{T2}", tok("ent"), json={"consolante": True}).status_code == 200, "après le lancement : plus le format, "
+       "mais encore la consolante")
+    H6[0] = datetime(2026, 12, 5, 14, 0, tzinfo=PARIS)
+
+    # --- AD3. Double : paires de deux joueurs (le membre en fait partie), partenaire invité par l'organisateur seul
+    T3 = tournoi6(double=True)
+    for corps, statut, quoi in (({"joueur_id": P[0]}, 400, "partenaire obligatoire"),
+                                ({"joueur_id": P[0], "partenaire_id": P[0]}, 400, "deux joueurs différents"),
+                                ({"joueur_id": P[0], "nom_invite2": "Copain"}, 403, "membre : pas de partenaire invité"),
+                                ({"joueur_id": P[3], "partenaire_id": P[4]}, 403, "membre : la paire doit le compter")):
+        ok(inscrire6(T3, "m6a", **corps).status_code == statut, f"double : {quoi}")
+    ok(inscrire6(T3, "m6a", joueur_id=P[5], partenaire_id=P[0]).status_code == 200, "membre : paire avec un partenaire du club")
+    ok(inscrire6(T3, "m6p", joueur_id=P[1], partenaire_id=P[5]).status_code == 409, "partenaire déjà inscrit dans une paire")
+    ok(inscrire6(T3, nom_invite="Ext A", points=900, nom_invite2="Ext B", points2=700).status_code == 200
+       and inscrire6(T3, joueur_id=P[6], nom_invite2="Ext C", points2=1000).status_code == 200, "organisateur : paires avec invités")
+    pts3 = {p["nom"]: p["points"] for p in get(f"/tournois/{T3}/participants", tok("mem")).json()}
+    ok(pts3 == {f"{NP[5]} / {NP[0]}": 2700, f"{NP[6]} / Ext C": 2000, "Ext A / Ext B": 1600},
+       f"paires : « A / B », points additionnés {pts3}")
+    ok(patch(f"/tournois/{T3}", tok("ent"), json={"double": False}).status_code == 409, "inscrits : simple ou double figé")
+    ok(TRN.handicap({"handicap_pas": 100, "handicap_max": 7, "double": 1}, 2700, 2000) == {"joueur": 2, "points": 3},
+       "handicap en double : écart des moyennes (350 points : 3)")
+    ok([TRN._court({"prenom1": "Léa", "nom1": "Martin", "nom_invite": None, "prenom2": None, "nom2": None,
+                    "nom_invite2": "Jean  de la Tour"}), TRN._court({"prenom1": None, "nom1": None, "nom_invite": "Gus",
+                                                                    "prenom2": None, "nom2": None, "nom_invite2": None})]
+       == ["Léa M. / Jean D.", "Gus"], "notifications : « Prénom N. », invités compris")
+
+    # --- AD4. Saisie : manches gagnantes, détail des manches (11 points, 2 d'écart), forfait ; organisateur seul
+    T5 = tournoi6(manches=2)
+    for j in P[:3]:
+        inscrire6(T5, joueur_id=j)
+    post(f"/tournois/{T5}/generation", tok("ent"))
+    m1, m2, _ = [m for p in vue6(T5)["poules"] for m in p["matchs"]]
+    r = score6(m1["id"], 3, 1)
+    ok(r.status_code == 400 and r.json()["detail"] == "Score impossible : la partie se joue en 2 manches gagnantes."
+       and score6(m1["id"], 1, 1).status_code == 400, f"2 manches gagnantes : 3-1 et 1-1 refusés {r.text}")
+    ok(score6(m1["id"], 2, 1).status_code == 200, "2-1 accepté")
+    ok(score6(m2["id"], 2, 0, qui="mem").status_code == 403, "membre : pas de saisie de score")
+    ok(score6(m2["id"], forfait=1).status_code == 200, "forfait du joueur 1")
+    mm = next(m for p in vue6(T5)["poules"] for m in p["matchs"] if m["id"] == m2["id"])
+    ok((mm["s1"], mm["s2"], mm["forfait"], mm["termine"], mm["manches"]) == (0, 2, 1, True, None), f"forfait : 0-2 {mm}")
+    T6 = tournoi6(detail=True)
+    for j in P[:3]:
+        inscrire6(T6, joueur_id=j)
+    post(f"/tournois/{T6}/generation", tok("ent"))
+    q1, q2, _ = [m for p in vue6(T6)["poules"] for m in p["matchs"]]
+    r = score6(q1["id"], 3, 0)
+    ok(r.status_code == 400 and r.json()["detail"] == "Ce tournoi demande le détail des manches (ex. 11-8).", "détail demandé")
+    for manches, attendu in (([[11, 10], [11, 5], [11, 5]], "Manche 1 impossible : 11-10."),
+                             ([[11, 5], [13, 10], [11, 5]], "Manche 2 impossible : 13-10."),
+                             ([[9, 7], [11, 5], [11, 5]], "Manche 1 impossible : 9-7."),
+                             ([[11, 5]] * 4, "Manche en trop : la partie était déjà gagnée."),
+                             ([[11, 5], [11, 5]], "Partie inachevée : elle se joue en 3 manches gagnantes."),
+                             ([[11, 5, 3]], "Une manche s'écrit avec deux scores (ex. 11-8).")):
+        r = score6(q1["id"], manches=manches)
+        ok(r.status_code == 400 and r.json()["detail"] == attendu, f"détail refusé {manches} {r.text}")
+    ok(score6(q1["id"], manches=[[11, 8], [9, 11], [12, 10], [14, 12]]).status_code == 200, "détail valide (12-10, 14-12)")
+    ok(score6(q2["id"], forfait=2).status_code == 200, "forfait : sans détail")
+    mm = {m["id"]: m for p in vue6(T6)["poules"] for m in p["matchs"]}
+    ok((mm[q1["id"]]["s1"], mm[q1["id"]]["s2"], mm[q1["id"]]["manches"]) == (3, 1, [[11, 8], [9, 11], [12, 10], [14, 12]])
+       and (mm[q2["id"]]["s1"], mm[q2["id"]]["s2"]) == (3, 0), "score en manches tiré du détail ; forfait 3-0")
+
+    # --- AD5. Classement d'une poule (FFTT) : points-parties 2-1-0, égalités départagées entre les seuls joueurs concernés
+    T7 = tournoi6()
+    for j in P[3:6]:
+        inscrire6(T7, joueur_id=j)
+    post(f"/tournois/{T7}/generation", tok("ent"))
+    d = vue6(T7)
+    for a, b in ((NP[3], NP[4]), (NP[4], NP[5])):
+        m = match6(d, a, b)
+        score6(m["id"], *((3, 0) if m["j1"] == a else (0, 3)))
+    m = match6(d, NP[5], NP[3])
+    score6(m["id"], forfait=1 if m["j1"] == NP[3] else 2)
+    ok([(j["nom"], j["pp"], j["victoires"], j["joues"]) for j in vue6(T7)["poules"][0]["joueurs"]]
+       == [(NP[4], 3, 1, 2), (NP[5], 3, 1, 2), (NP[3], 2, 1, 2)],
+       "forfait : 0 point-partie ; les deux suivants départagés par leur partie (sans forfait : 3 ex aequo)")
+    cp = TRN.classer_poule
+    ok(cp([1, 2, 3, 4], {1: 500, 2: 2000, 3: 500, 4: 2000}, [(1, 2, 3, 2), (1, 3, 3, 0), (2, 3, 3, 0), (2, 4, 3, 0),
+                                                            (3, 4, 3, 1), (4, 1, 3, 0)]) == [1, 2, 3, 4],
+       "égalités à deux : la partie qui les a opposés, avant les points de départ")
+    ok(cp([1, 2, 3, 4], {1: 500, 2: 900, 3: 800, 4: 2000}, [(1, 2, 3, 0), (2, 3, 3, 1), (3, 1, 3, 2), (1, 4, 3, 0),
+                                                           (2, 4, 3, 0), (3, 4, 3, 0)]) == [1, 3, 2, 4],
+       "égalité à trois : quotient des manches entre eux (5/3, 4/5, 3/4)")
+    egal = [(1, 2, 3, 1, 0, 44, 30), (2, 3, 3, 1, 0, 40, 38), (3, 1, 3, 1, 0, 45, 41)]
+    ok(cp([1, 2, 3], {1: 500, 2: 900, 3: 800}, egal) == [1, 3, 2], "même quotient de manches : quotient des points de jeu")
+    ok(cp([1, 2, 3], {1: 500, 2: 900, 3: 800}, [m_[:4] for m_ in egal]) == [2, 3, 1], "sans détail des manches : points de départ")
+
+    # --- AD6. « Tous classés » : de 3 à 40 joueurs, avec et sans exempts ; chacun obtient une place, toutes distinctes
+    rnd = random.Random(6)
+    vus = set()
+    for n in range(3, 41):
+        t = tournoi6(nom=f"TC{n}", places=True)
+        invites6(t, n, rnd)
+        info = lancer6(t, rnd)
+        q = info["qualifies"]
+        tbx = {tb["cle"]: tb for tb in vue6(t)["tableaux"]}
+        ok((tbx["Tableau"]["debut"], tbx["Tableau"]["fin"]) == (1, q)
+           and (tbx["Consolante"]["debut"], tbx["Consolante"]["fin"]) == (q + 1, n),
+           f"n={n} : tableau des places 1 à {q}, puis {q + 1} à {n} {[(k, v['debut'], v['fin']) for k, v in tbx.items()]}")
+        vus.add((info["exempts"] > 0, tbx["Consolante"]["taille"] > n - q))
+        d = jouer6(t, rnd)
+        ok(d["tournoi"]["status"] == "termine", f"n={n} : terminé")
+        ok(sorted(c["place"] for c in d["classement"]) == list(range(1, n + 1))
+           and sorted(c["id"] for c in d["classement"]) == sorted(p["id"] for p in d["inscrits"]),
+           f"n={n} : {n} places distinctes {[c['place'] for c in d['classement']]}")
+        ok(sorted(sql("SELECT place FROM participants_tournoi WHERE tournoi_id = ?", (t,))) == [(i,) for i in range(1, n + 1)],
+           f"n={n} : places enregistrées")
+        if n == 14:
+            a6 = annonce6(t)
+            ok(a6[0] == "Résultats · TC14" and a6[1].split("\n") == [f"{c['place']}. {c['nom']}" for c in d["classement"]]
+               and a6[2:] == ("tournoi", 0), f"14 joueurs : 14 places distinctes, annonce du classement complet {a6}")
+    ok(vus == {(True, True), (True, False), (False, True), (False, False)}, f"exempts : tableau et consolante, avec et sans {vus}")
+
+    # --- AD7. Sans « tous classés » : ex aequo (demi-finalistes 3es...) ; consolante pour les non-qualifiés
+    T8 = tournoi6(consolante=True)
+    invites6(T8, 14, rnd)
+    lancer6(T8, rnd)
+    d = jouer6(T8, rnd)
+    ok(d["tournoi"]["status"] == "termine" and sorted(c["place"] for c in d["classement"])
+       == [1, 2, 3, 3, 5, 5, 5, 5, 9, 10, 11, 11, 13, 13], f"places ex aequo {[c['place'] for c in d['classement']]}")
+    a6 = annonce6(T8)
+    ok(a6[0] == "Résultats · Open 6" and a6[1].startswith("1. ") and "\n\nConsolante\n9. " in a6[1]
+       and any(", " in ligne and ligne.startswith("5. ") for ligne in a6[1].split("\n")), f"annonce : tableau, puis consolante {a6}")
+    p8 = get(f"/tournois/{T8}/poules", tok("mem")).json()
+    ok({"Tableau", "Consolante"} <= set(p8) and all(m["termine"] for m in p8["Consolante"]["matchs"]),
+       "ancienne route : clés Tableau et Consolante")
+
+    # --- AD8. Corrections en « tous classés » : vainqueur et perdant remplacés ; refus si un match suivant est joué
+    T9 = tournoi6(places=True)
+    invites6(T9, 6, rnd)
+    lancer6(T9, rnd)
+    demi = [m for m in vue6(T9)["tableaux"][0]["matchs"] if m["taille"] == 4]
+    for m in demi:
+        score6(m["id"], 3, 0)
+    tab = {(m["place"], m["taille"]): m for m in vue6(T9)["tableaux"][0]["matchs"]}
+    ok((tab[(1, 2)]["tour"], tab[(3, 2)]["tour"]) == ("Finale", "Places 3-4")
+       and (tab[(1, 2)]["j1"], tab[(1, 2)]["j2"], tab[(3, 2)]["j1"], tab[(3, 2)]["j2"])
+       == (demi[0]["j1"], demi[1]["j1"], demi[0]["j2"], demi[1]["j2"]), "vainqueurs en finale, perdants pour la 3e place")
+    ok(score6(demi[0]["id"], 1, 3).status_code == 200, "correction d'une demi-finale")
+    tab = {(m["place"], m["taille"]): m for m in vue6(T9)["tableaux"][0]["matchs"]}
+    ok((tab[(1, 2)]["j1"], tab[(3, 2)]["j1"]) == (demi[0]["j2"], demi[0]["j1"]), "finale et 3e place : joueurs échangés")
+    ok(score6(tab[(3, 2)]["id"], 3, 2).status_code == 200, "3e place jouée")
+    r = score6(demi[0]["id"], 3, 1)
+    ok(r.status_code == 409 and r.json()["detail"] == "Le match suivant a déjà été joué : correction impossible.",
+       f"vainqueur changé alors que la 3e place est jouée : refusé {r.text}")
+    ok(score6(demi[0]["id"], 2, 3).status_code == 200, "même vainqueur, autre score : accepté")
+
+    # --- AD9. Tables : file des matchs prêts (deux joueurs libres), appel automatique, arbitre proposé (perdant), notifications
+    T10 = tournoi6(nb_tables=2, arbitrage="perdant")
+    for j in P[:3]:
+        inscrire6(T10, joueur_id=j)
+    for nom6, pts6 in (("Gaston", 1350), ("Gilles", 1250), ("Gina", 1150), ("Gus", 1050)):
+        inscrire6(T10, nom_invite=nom6, points=pts6)
+    expo.appels.clear()
+    post(f"/tournois/{T10}/generation", tok("ent"))
+    d = vue6(T10, "m6p")
+    ok([p["lettre"] for p in d["poules"]] == ["A", "B"]
+       and [j["nom"] for j in d["poules"][0]["joueurs"]] == [NP[0], "Gaston", "Gilles"], "poules A (3) et B (4)")
+    ok([(x["num"], x["match"]["j1"], x["match"]["j2"], x["match"]["arbitre"], x["match"]["moi"]) for x in d["tables"]]
+       == [(1, "Gaston", "Gilles", NP[0], False), (2, NP[1], "Gus", None, True)],
+       f"premier tour : poule A puis poule B ; table neuve : arbitre libre de la poule, sauf s'il a un match prêt ; "
+       f"« moi » pour le parent {d['tables']}")
+    ok([(m["j1"], m["j2"]) for m in d["file"]] == [(NP[2], "Gina")] and d["attente"] == 6,
+       f"file : le seul match aux deux joueurs libres ; 6 en attente d'un joueur {d['file']} {d['attente']}")
+    ok(a_qui6() == [("m6a", "Table 1 · arbitrage", "Gaston contre Gilles (poule A)."),
+                    ("m6p", "Table 2 · Tp1 T.", "Contre Gus (poule B).")], f"appel notifié au parent, à l'arbitre {a_qui6()}")
+    ok(expo.messages()[0]["data"] == {"lien": f"/tournoi/{T10}", "categorie": "tournois"}
+       and expo.messages()[0]["channelId"] == "tournois" and expo.messages()[0]["tag"] == f"tournoi-{T10}",
+       "catégorie Tournois, lien vers le tournoi")
+    expo.appels.clear()
+    avancer(minutes=1)
+    score6(d["tables"][0]["match"]["id"], 3, 1)
+    d = vue6(T10)
+    ok((d["tables"][0]["match"]["j1"], d["tables"][0]["match"]["j2"], d["tables"][0]["match"]["arbitre"])
+       == (NP[2], "Gina", "Gilles"), f"table 1 libérée : match suivant, arbitré par le perdant {d['tables'][0]}")
+    ok(a_qui6() == [("m6b", "Table 1 · Tp2 T.", "Contre Gina (poule B).")], f"appel notifié {a_qui6()}")
+    ok(all(m["j2"] != "Gilles" and m["j1"] != "Gilles" for m in d["file"]), "l'arbitre ne joue pas pendant son arbitrage")
+    r = placer6(d["file"][0]["id"], 1)
+    ok(r.status_code == 409 and r.json()["detail"] == "La table 1 est occupée.", f"table occupée {r.text}")
+    ok(placer6(d["tables"][0]["match"]["id"], 3).status_code == 400, "table au-delà du nombre de tables")
+    ok(placer6(d["tables"][0]["match"]["id"], None, qui="mem").status_code == 403, "membre : pas d'appel")
+    expo.appels.clear()
+    ok(placer6(d["tables"][0]["match"]["id"], None).status_code == 200, "match remis en attente")
+    d = vue6(T10)
+    ok((d["tables"][0]["match"]["j1"], d["tables"][0]["match"]["j2"], d["tables"][0]["match"]["arbitre"])
+       == (NP[0], "Gilles", "Gaston") and (d["file"][0]["j1"], d["file"][0]["j2"]) == (NP[2], "Gina"),
+       f"la table prend le match suivant (arbitre : un joueur libre de la poule) ; le match remis passe en tête {d['tables']}")
+    ok(a_qui6() == [("m6a", "Table 1 · Tp0 T.", "Contre Gilles (poule A).")], f"appel notifié {a_qui6()}")
+    occupe = next(m for p in d["poules"] for m in p["matchs"] if {m["j1"], m["j2"]} == {NP[1], "Gina"})
+    pref("m6b", "tournois", 0)
+    expo.appels.clear()
+    ok(patch(f"/tournois/{T10}", tok("ent"), json={"nb_tables": 3}).status_code == 200, "une table de plus")
+    d = vue6(T10)
+    ok((d["tables"][2]["match"]["j1"], d["tables"][2]["match"]["j2"]) == (NP[2], "Gina") and expo.messages() == [],
+       "table 3 : appel aussitôt ; notification désactivée par le compte")
+    t3 = d["tables"][2]["match"]["id"]
+    ok(placer6(t3, None).status_code == 200 and vue6(T10)["tables"][2]["match"] is None,
+       "remis en attente : aucun autre match prêt, la table 3 reste libre")
+    r = placer6(occupe["id"], 3)
+    ok(r.status_code == 409 and r.json()["detail"] == "Un des joueurs est en train de jouer sur une autre table.",
+       f"appel manuel : un joueur déjà en jeu {r.text}")
+    ok(placer6(t3, 3).status_code == 200 and vue6(T10)["tables"][2]["match"]["id"] == t3, "appel manuel sur une table libre")
+
+    # --- AD10. Handicap : 1 point d'avance par 100 points d'écart, 7 au plus, au moins bien classé
+    T11 = tournoi6(handicap_pas=100)
+    inscrire6(T11, joueur_id=P[0])
+    inscrire6(T11, nom_invite="Faible", points=1180)
+    inscrire6(T11, nom_invite="Débutant", points=500)
+    post(f"/tournois/{T11}/generation", tok("ent"))
+    d = vue6(T11)
+    hs = {}
+    for m in d["poules"][0]["matchs"]:
+        h = m["handicap"]
+        hs[frozenset((m["j1"], m["j2"]))] = (m["j1"] if h["joueur"] == 1 else m["j2"], h["points"])
+    ok(hs == {frozenset((NP[0], "Faible")): ("Faible", 4), frozenset((NP[0], "Débutant")): ("Débutant", 7),
+              frozenset(("Faible", "Débutant")): ("Débutant", 6)}, f"handicaps (420, 1100 plafonné, 680) {hs}")
+
+    # --- AD11. Fin : places, annonce, palmarès (licenciés encore au club), fiche joueur ; correction ; suppression
+    T12 = tournoi6(nom="Coupe 6")
+    for j in P[:4]:
+        inscrire6(T12, joueur_id=j)
+    post(f"/tournois/{T12}/generation", tok("ent"))
+    d = vue6(T12)
+    for m in d["poules"][0]["matchs"]:
+        score6(m["id"], *((3, 1) if NP.index(m["j1"]) < NP.index(m["j2"]) else (1, 3)))
+    post(f"/tournois/{T12}/cloture-poules", tok("ent"))
+    finale = vue6(T12)["tableaux"][0]["matchs"][0]
+    ok((finale["j1"], finale["j2"], finale["tour"]) == (NP[0], NP[1], "Finale"), "poule unique : finale des deux premiers")
+    score6(finale["id"], 3, 2)
+    d = vue6(T12, "m6a")
+    ok(d["tournoi"]["status"] == "termine" and [(c["place"], c["nom"], c["moi"]) for c in d["classement"]]
+       == [(1, NP[0], True), (2, NP[1], False)], f"classement : finalistes seulement (ni consolante ni places) {d['classement']}")
+    ok(annonce6(T12)[:2] == ("Résultats · Coupe 6", f"1. {NP[0]}\n2. {NP[1]}"), "annonce publiée")
+    l6 = {t["id"]: t for t in get("/tournois", tok("mem")).json()}[T12]
+    ok(l6["podium"] == [{"place": 1, "nom": NP[0]}, {"place": 2, "nom": NP[1]}], f"podium dans la liste {l6['podium']}")
+    pal = get("/tournois/palmares", tok("mem")).json()
+    ok(pal["tournois"][0]["id"] == T12 and pal["tournois"][0]["podium"] == l6["podium"]
+       and {j["nom"]: (j["titres"], j["finales"], j["podiums"]) for j in pal["joueurs"]} == {NP[0]: (1, 0, 1), NP[1]: (0, 1, 1)},
+       f"palmarès : titres, finales, podiums des licenciés {pal['joueurs']}")
+    ok([(x["id"], x["place"]) for x in get(f"/joueurs/{P[0]}", tok("mem")).json()["tournois"] if x["id"] in (T12, T3)]
+       == [(T12, 1), (T3, None)], "fiche joueur : place et tournois en double")
+    ok(score6(finale["id"], 2, 3).status_code == 200, "finale corrigée après la fin")
+    ok(annonce6(T12)[1] == f"1. {NP[1]}\n2. {NP[0]}" and [(c["place"], c["nom"]) for c in vue6(T12)["classement"]]
+       == [(1, NP[1]), (2, NP[0])], "places et annonce mises à jour")
+    sql("UPDATE joueurs SET actif = 0 WHERE id = ?", (P[1],))
+    pal = get("/tournois/palmares", tok("mem")).json()
+    ok(NP[1] not in {j["nom"] for j in pal["joueurs"]} and pal["tournois"][0]["podium"][0]["nom"] == NP[1],
+       "licencié parti : hors du palmarès des joueurs, son nom reste dans le podium")
+    sql("UPDATE joueurs SET actif = 1 WHERE id = ?", (P[1],))
+    r = req("DELETE", f"/tournois/{T12}", tok("ent"))
+    ok(r.status_code == 403 and r.json()["detail"] == "Tournoi terminé : suppression réservée au bureau.", "terminé : bureau")
+    ok(req("DELETE", f"/tournois/{T12}", tok("bur")).status_code == 200 and annonce6(T12) is None
+       and sql("SELECT COUNT(*) FROM matchs_tournoi WHERE tournoi_id = ?", (T12,)) == [(0,)], "bureau : tournoi et annonce effacés")
+    ok(patch(f"/tournois/{T8}", tok("ent"), json={"nb_tables": 2}).status_code == 409
+       and patch(f"/tournois/{T8}", tok("ent"), json={"nom": "Open 6 bis"}).status_code == 200, "terminé : seul le nom change")
+
+entrainements.maintenant = heure_ent6
 push.reinitialiser()
 expo.vider()
 

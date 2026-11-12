@@ -145,11 +145,11 @@ def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
         cursor.execute("SELECT points, type_licence, actif FROM joueurs WHERE club_id = ? AND actif = 1", (club_id,))
         classes = [arrondi(r["points"]) for r in rows(cursor) if est_classe(r)]
         cursor.execute("""
-            SELECT DISTINCT t.id, t.nom, t.date, t.status
+            SELECT t.id, t.nom, t.date, t.status, pt.place
             FROM participants_tournoi pt JOIN tournois t ON t.id = pt.tournoi_id
-            WHERE pt.joueur_id = ? AND t.club_id = ?
+            WHERE (pt.joueur_id = ? OR pt.joueur2_id = ?) AND t.club_id = ?
             ORDER BY t.date DESC, t.id DESC
-        """, (joueur_id, club_id))
+        """, (joueur_id, joueur_id, club_id))
         tournois = [{**t, "date": horodatage(t["date"])} for t in rows(cursor)]
         assiduite = ent.assiduites(cursor, club_id, joueur_id).get(joueur_id)
         equipes = _equipes(cursor, club_id, joueur_id)

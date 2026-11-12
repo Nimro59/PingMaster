@@ -9,11 +9,14 @@ import { hap } from '@/utils/hap';
 
 type Lives = { club: Live[]; wtt: LiveWtt[] };
 type Side = 1 | 2;
-type Board = { s1: number; s2: number; st1: number; st2: number; srv: number };
+export type Board = { s1: number; s2: number; st1: number; st2: number; srv: number };
+export type SetPts = [number, number];
+type Init = { j1?: string; j2?: string; tm?: string; onEnd?: (b: Board, sets: SetPts[]) => Promise<void> | void };
 
 const ZERO: Board = { s1: 0, s2: 0, st1: 0, st2: 0, srv: 1 };
 
-export function useLive() {
+// tm: tournament match broadcast from its table (live id « tournoi-<id> », score saved at the end).
+export function useLive(init: Init = {}) {
   const nav = useNavigation();
   const [lives, setLives] = useState<Live[]>([]);
   const [wtt, setWtt] = useState<LiveWtt[]>([]);
@@ -21,10 +24,11 @@ export function useLive() {
   const [isRefresh, setRefresh] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [isArb, setArb] = useState(false);
-  const [j1, setJ1] = useState('');
-  const [j2, setJ2] = useState('');
+  const [j1, setJ1] = useState(init.j1 ?? '');
+  const [j2, setJ2] = useState(init.j2 ?? '');
   const [matchId, setMatchId] = useState('');
   const [board, setBoard] = useState(ZERO);
+  const [hist, setHist] = useState<SetPts[]>([]);
 
   const fetchLives = useCallback(async () => {
     try {
@@ -78,9 +82,10 @@ export function useLive() {
 
   const start = () => {
     if (!canStart) return false;
-    const id = Date.now().toString();
+    const id = init.tm ? `tournoi-${init.tm}` : Date.now().toString();
     setMatchId(id);
     setBoard(ZERO);
+    setHist([]);
     setArb(true);
     push(id, ZERO);
     hap.ok();
@@ -99,15 +104,20 @@ export function useLive() {
 
   const addSet = (p: Side) => {
     hap.ok();
+    setHist(h => [...h, [board.s1, board.s2]]);
     apply({ ...board, s1: 0, s2: 0, st1: board.st1 + (p === 1 ? 1 : 0), st2: board.st2 + (p === 2 ? 1 : 0) });
   };
 
   const end = async (then?: () => void) => {
+    const last = board;
+    const sets = hist;
     try {
       await api.del(`/lives/${matchId}`);
       hap.ok();
       setArb(false);
       setBoard(ZERO);
+      setHist([]);
+      await init.onEnd?.(last, sets);
       then?.();
     } catch (e) {
       hap.err();

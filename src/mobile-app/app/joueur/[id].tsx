@@ -17,7 +17,7 @@ import { C, gs, rad, sp, tone, txt, type Tone } from '@/constants/theme';
 import { useFiche } from '@/hooks/useFiche';
 import { assidTone, progTone } from '@/hooks/useStats';
 import type { Assid, Fiche, IconName } from '@/types';
-import { catLabel, cltLabel, dateLabel, deltaLabel, plural, ptsLabel, SEXE_LABEL, sinceLabel, TYPE_LABEL } from '@/utils/fmt';
+import { catLabel, cltLabel, dateLabel, deltaLabel, placeLabel, plural, ptsLabel, SEXE_LABEL, sinceLabel, TYPE_LABEL } from '@/utils/fmt';
 
 type Stat = { label: string; value: string; icon: IconName; t: Tone; sub: string };
 
@@ -162,7 +162,7 @@ function Body({ f }: { f: Fiche }) {
               t="accent"
               label={t.nom}
               sub={dateLabel(t.date)}
-              right={<StatusBadge status={t.status} />}
+              right={t.place ? <Badge label={placeLabel(t.place)} tone={t.place <= 3 ? 'live' : 'muted'} /> : <StatusBadge status={t.status} />}
             />
           ))}
         </Group>

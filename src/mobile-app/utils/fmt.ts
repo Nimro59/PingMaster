@@ -144,3 +144,10 @@ export const catGroup = (c?: string | null) => {
   const m = catOf(c);
   return m ? CAT[m[1]].group : null;
 };
+
+export const placeLabel = (p: number) => (p === 1 ? '1er' : `${p}e`);
+
+export function whenLabel(jour?: string | null, heure?: string | null) {
+  const d = parseDay(jour);
+  return d ? [dayLabel(d), heure].filter(Boolean).join(' · ') : null;
+}
