@@ -3,6 +3,16 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot7-photos',
+    date: '13/11/2026',
+    titre: 'Photos et salle ouverte',
+    items: [
+      'Photos dans les annonces (4 au plus) et sur la page d’une rencontre : les photos de l’équipe.',
+      'Avant chaque photo, un rappel du droit à l’image, avec les joueurs qui n’ont pas donné leur accord.',
+      'Salle aujourd’hui : les porteurs de clé indiquent sur l’accueil si la salle est ouverte, ou s’il n’y a pas d’entraînement.',
+    ],
+  },
+  {
     cle: 'lot7-fin',
     date: '12/11/2026',
     titre: 'Tenues, sondages et matériel',

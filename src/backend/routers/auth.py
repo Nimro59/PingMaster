@@ -287,7 +287,8 @@ def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_coura
         for table, colonne in (("creneaux", "entraineur_id"), ("presences", "pointe_par"), ("fermetures", "cree_par"),
                                ("equipes", "capitaine_id"), ("disponibilites", "maj_par"), ("passagers", "inscrit_par"),
                                ("messages", "epingle_par"), ("droit_image", "par"), ("dossiers", "maj_par"),
-                               ("sondages", "auteur_id"), ("signalements", "auteur_id"), ("signalements", "traite_par")):
+                               ("sondages", "auteur_id"), ("signalements", "auteur_id"), ("signalements", "traite_par"),
+                               ("photos", "auteur_id"), ("salle_etats", "par")):
             cursor.execute(f"UPDATE {table} SET {colonne} = NULL WHERE {colonne} = ?", (u["id"],))
         cursor.execute("DELETE FROM utilisateur_joueurs WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("UPDATE utilisateur_joueurs SET valide_par = NULL WHERE valide_par = ?", (u["id"],))

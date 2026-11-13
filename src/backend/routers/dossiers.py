@@ -203,6 +203,21 @@ def modifier_dossier(joueur_id: int, data: DossierModel, u: dict = Depends(exige
         conn.close()
 
 
+@router.get("/droit-image/sans-accord")
+def sans_accord(u: dict = Depends(exiger("entraineur"))):
+    """Pour qui publie des photos : licenciés actifs sans autorisation (refus ou pas de réponse), par nom."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""SELECT j.id AS joueur_id, j.prenom, j.nom, j.categorie, d.autorise FROM joueurs j
+            LEFT JOIN droit_image d ON d.joueur_id = j.id
+            WHERE j.club_id = ? AND j.actif = 1 AND (d.autorise IS NULL OR d.autorise = 0)
+            ORDER BY LOWER(j.nom), LOWER(j.prenom), j.id""", (u["club_id"],))
+        return [{**{k: v for k, v in x.items() if k != "autorise"}, "refus": x["autorise"] == 0} for x in rows(cursor)]
+    finally:
+        conn.close()
+
+
 @router.put("/admin/droit-image/{joueur_id}")
 def image_papier(joueur_id: int, data: PapierModel, u: dict = Depends(exiger("bureau"))):
     """Réponse donnée sur papier (formulaire d'inscription), enregistrée par le bureau."""

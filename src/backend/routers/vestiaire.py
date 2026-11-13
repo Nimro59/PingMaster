@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 import push
 from database import get_db_connection, insert, one, rows
+from routers import photos
 from securite import a_le_role, exiger, utilisateur_courant
 
 router = APIRouter(dependencies=[Depends(utilisateur_courant)])
@@ -83,6 +84,7 @@ def lire_vestiaire(u: dict = Depends(utilisateur_courant)):
         cursor.execute("SELECT * FROM posts WHERE club_id = ? ORDER BY epingle_le IS NULL, epingle_le DESC, date DESC, id DESC",
                        (u["club_id"],))
         posts = rows(cursor)
+        images = photos.photos_de(cursor, u, "post", [p["id"] for p in posts])
     finally:
         conn.close()
     lues, cree = u.get("annonces_lues"), u["cree_le"]
@@ -92,6 +94,7 @@ def lire_vestiaire(u: dict = Depends(utilisateur_courant)):
         autre = p["auteur_id"] is None or p["auteur_id"] != u["id"]
         p["nouveau"] = autre and (p["id"] > lues if lues is not None else str(p["date"]) >= str(cree))
         p.pop("cle", None)
+        p["photos"] = images.get(p["id"], [])
     return posts
 
 
@@ -125,11 +128,12 @@ def epingler(post_id: int, data: EpingleModel, u: dict = Depends(exiger("entrain
 
 @router.delete("/vestiaire/{post_id}")
 def supprimer_post(post_id: int, u: dict = Depends(exiger("entraineur"))):
-    """Son auteur (entraîneur et plus), le bureau, l'admin. Personne n'est prévenu."""
+    """Son auteur (entraîneur et plus), le bureau, l'admin, avec ses photos. Personne n'est prévenu."""
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
         p = _auteur_ou_bureau(cursor, post_id, u)
+        photos.effacer(cursor, "post", [p["id"]])
         cursor.execute("DELETE FROM posts WHERE id = ?", (p["id"],))
         conn.commit()
     finally:

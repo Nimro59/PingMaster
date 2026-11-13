@@ -97,7 +97,7 @@ export default function SettingsScreen() {
             icon="construct-outline"
             t="live"
             label="Matériel et salle"
-            sub="Signaler une table, un filet, des balles"
+            sub="Signaler un problème ; porteurs de clé"
             onPress={() => router.push('/signalements')}
           />
           <Row

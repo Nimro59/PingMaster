@@ -1,4 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { PhotoGrid } from '@/components/club/PhotoGrid';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge, Dot } from '@/components/ui/Badge';
 import { IconBtn } from '@/components/ui/Btn';
@@ -8,9 +9,9 @@ import { postCat, postTypeOf } from '@/hooks/useFeed';
 import type { Post } from '@/types';
 import { ago } from '@/utils/fmt';
 
-type Props = { post: Post; isHot?: boolean; onMenu?: () => void };
+type Props = { post: Post; isHot?: boolean; onMenu?: () => void; onChanged?: () => void };
 
-export function PostCard({ post, isHot, onMenu }: Props) {
+export function PostCard({ post, isHot, onMenu, onChanged }: Props) {
   const { auteur, date, titre, contenu, important, epingle, nouveau } = post;
   const cat = postTypeOf(post.type);
   const isTagged = !!epingle || !!important || postCat(post.type) !== 'info';
@@ -40,6 +41,7 @@ export function PostCard({ post, isHot, onMenu }: Props) {
         <Text style={txt.h2}>{titre}</Text>
         <Text style={s.body}>{contenu}</Text>
       </View>
+      {!!post.photos?.length && <PhotoGrid photos={post.photos} onRemoved={onChanged} />}
     </Card>
   );
 }

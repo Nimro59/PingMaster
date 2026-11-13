@@ -77,3 +77,26 @@ Livré : API 1.9.0, migration 9 (tables neuves seulement), sans nouvel APK.
   réponse. Accueil de l'encadrement : « N signalements de matériel ».
 - Au premier lancement après la mise à jour : fenêtre « Quoi de neuf ? » ; Réglages → Nouveautés.
 
+## 6. Photos et salle ouverte (13/11/2026)
+
+| Sujet | Décision de Gabriel |
+| :--- | :--- |
+| Stockage des photos | **Cloudinary** (offre gratuite) : photos en accès « authenticated », servies par des liens signés que seule l'API fabrique (non devinables, mais permanents) ; prestataire américain, mentionné dans Confidentialité. |
+| Photos d'équipe | **Joueurs de la rencontre** (comptes des joueurs de la composition, leurs parents), capitaine, bureau. Retrait : son auteur, le bureau. |
+| Photos d'annonce | L'auteur de l'annonce (encadrement), 4 au plus. |
+| Droit à l'image | Avant chaque envoi : rappel, joueurs de la rencontre sans accord, liste du club pour l'encadrement ; confirmation obligatoire (vérifiée par le serveur). |
+| Salle ouverte | Porteurs de clé désignés par le bureau ; état du jour sur l'accueil (ouverte / pas d'entraînement, un mot), **sans notification**. |
+
+**Mise en service (Gabriel)** : créer un compte gratuit sur cloudinary.com ; dans le tableau de bord, copier la variable
+« API environment variable » (`CLOUDINARY_URL=cloudinary://…`) ; sur Render (service `pingmaster-api` → Environment),
+ajouter `CLOUDINARY_URL` avec cette valeur (sans le préfixe `CLOUDINARY_URL=`). Le service redémarre ; les photos
+fonctionnent aussitôt. Désigner les porteurs de clé : Réglages → Matériel et salle (bureau).
+
+**Essais sur le téléphone**
+
+- Nouvelle annonce : « Ajouter des photos », case du droit à l'image, Publier (envoi photo par photo) ; fil : grille,
+  toucher → plein écran, glisser, corbeille (auteur, bureau).
+- Rencontre : section Photos → « Ajouter les photos de l'équipe » → joueurs sans accord affichés, confirmer, Envoyer.
+- Accueil d'un porteur de clé : « J'ouvre la salle » / « Pas d'entraînement » ; toucher la carte pour ajouter un mot ou
+  revenir à « comme d'habitude » ; un autre compte voit l'état ; le lendemain, il a disparu.
+

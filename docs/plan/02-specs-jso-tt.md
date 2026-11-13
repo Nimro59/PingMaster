@@ -283,7 +283,7 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 | P3 | Sondages rapides | Date d'un repas, choix d'un créneau |
 | P3 | Nouveautés de l'app | Écran « Quoi de neuf » après chaque mise à jour |
 
-Réalisé le 12/11/2026 : P1, P2 sans photos et P3 (tenues en modélisation seulement, sondages, signalements du matériel ; ni boutique, ni prêt, ni créneaux de salle) ; décisions de Gabriel et mise en service : `docs/plan/10-plan-lot7.md`.
+Réalisé les 12 et 13/11/2026 : P1, P2 (photos chez Cloudinary comprises) et P3 (tenues en modélisation seulement, sondages, signalements du matériel, salle ouverte des porteurs de clé ; ni boutique, ni prêt, ni créneaux de salle) ; décisions de Gabriel et mise en service : `docs/plan/10-plan-lot7.md`.
 
 ---
 

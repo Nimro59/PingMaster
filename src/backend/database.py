@@ -872,6 +872,38 @@ def _tenues_sondages(cursor):
     )""")
 
 
+def _photos_salle(cursor):
+    """Fin du lot 7 (P2 photos, salle ouverte) : photos des annonces et des rencontres (stockées chez Cloudinary, ici
+    leur référence seulement), état de la salle du jour annoncé par un porteur de clé, porteurs de clé."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    # cible : « post » (annonce) ou « rencontre » ; auteur_id sans clé étrangère (compte supprimable)
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS photos (
+        id {pk},
+        club_id INTEGER NOT NULL DEFAULT 1,
+        cible TEXT NOT NULL,
+        cible_id INTEGER NOT NULL,
+        auteur_id INTEGER,
+        public_id TEXT NOT NULL,
+        version INTEGER,
+        largeur INTEGER,
+        hauteur INTEGER,
+        octets INTEGER,
+        cree_le TEXT NOT NULL
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_photos_cible ON photos(cible, cible_id)")
+    # jour : date de Paris ; un état ne vaut que pour sa journée
+    cursor.execute("""CREATE TABLE IF NOT EXISTS salle_etats (
+        club_id INTEGER NOT NULL,
+        jour TEXT NOT NULL,
+        statut TEXT NOT NULL,
+        message TEXT,
+        par INTEGER,
+        le TEXT NOT NULL,
+        PRIMARY KEY (club_id, jour)
+    )""")
+    ajouter_colonne(cursor, "utilisateurs", "porte_cle INTEGER DEFAULT 0")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -895,6 +927,7 @@ MIGRATIONS = [
     (7, "tournois", _tournois),
     (8, "vie_du_club", _vie_du_club),
     (9, "tenues_sondages", _tenues_sondages),
+    (10, "photos_salle", _photos_salle),
 ]
 
 

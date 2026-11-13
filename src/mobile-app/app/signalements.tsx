@@ -7,17 +7,21 @@ import { Card } from '@/components/ui/Card';
 import { Chip, Chips } from '@/components/ui/Chip';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
+import { Group, Row } from '@/components/ui/Group';
+import { SearchInput } from '@/components/ui/SearchInput';
 import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
+import { useApi } from '@/hooks/useApi';
+import { useSalle } from '@/hooks/usePhotos';
 import { useSession } from '@/hooks/useSession';
 import { useRefresh } from '@/hooks/useStats';
 import { SIGNAL, STATUT_SIGNAL, useSignalements, type SignalForm } from '@/hooks/useVie';
-import type { SignalCategorie, SignalStatut, Signalement } from '@/types';
-import { ago } from '@/utils/fmt';
+import type { Membre, SignalCategorie, SignalStatut, Signalement } from '@/types';
+import { ago, search } from '@/utils/fmt';
 
 const Gap = () => <View style={s.gap} />;
 const CATS = Object.keys(SIGNAL) as SignalCategorie[];
@@ -42,10 +46,13 @@ export default function SignalementsScreen() {
         contentContainerStyle={s.list}
         refreshControl={pull(isRefresh, refresh)}
         ListHeaderComponent={
-          <Text style={[txt.sub, txt.para, s.intro]}>
-            Une table abîmée, un filet cassé, plus de balles, un néon qui clignote ? Signale-le : l’encadrement le voit et
-            indique quand c’est réglé.
-          </Text>
+          <View style={s.head}>
+            <Porteurs />
+            <Text style={[txt.sub, txt.para, s.intro]}>
+              Une table abîmée, un filet cassé, plus de balles, un néon qui clignote ? Signale-le : l’encadrement le voit et
+              indique quand c’est réglé.
+            </Text>
+          </View>
         }
         ListEmptyComponent={
           !isReady ? (
@@ -94,6 +101,55 @@ function SignalRow({ x, onPress }: { x: Signalement; onPress?: () => void }) {
         </Text>
       </View>
     </Card>
+  );
+}
+
+// Bureau: the key holders, who tell on the home screen whether the hall is open today.
+function Porteurs() {
+  const { salle, porteur } = useSalle();
+  const [isAdd, setAdd] = useState(false);
+  const [q, setQ] = useState('');
+  const membres = useApi<Membre[]>('/chat/membres', []);
+  const { run } = membres;
+  useEffect(() => {
+    if (isAdd) run(true);
+  }, [isAdd, run]);
+  if (!salle?.gerer) return null;
+  const ids = new Set((salle.porteurs ?? []).map(p => p.id));
+  const choix = search(membres.data.filter(m => !ids.has(m.id)), q, m => `${m.prenom} ${m.nom}`).slice(0, 30);
+
+  return (
+    <>
+      <Group title="Porteurs de clé (bureau)">
+        {(salle.porteurs ?? []).map(p => (
+          <Row
+            key={p.id}
+            icon="key-outline"
+            t="live"
+            label={`${p.prenom} ${p.nom}`}
+            sub="Annonce l’état de la salle sur l’accueil"
+            right={<Btn label="Retirer" size="sm" variant="ghost" onPress={() => porteur(p.id, false)} />}
+          />
+        ))}
+        <Row icon="add" t="primary" label="Ajouter un porteur de clé" onPress={() => setAdd(true)} />
+      </Group>
+      <Sheet visible={isAdd} onClose={() => setAdd(false)} title="Porteur de clé" sub="Il pourra dire si la salle est ouverte" full>
+        <View style={s.form}>
+          <SearchInput value={q} onChangeText={setQ} placeholder="Prénom, nom" />
+          {choix.map(m => (
+            <Row
+              key={m.id}
+              icon="person-outline"
+              t="muted"
+              label={`${m.prenom} ${m.nom}`}
+              onPress={async () => {
+                if (await porteur(m.id, true)) setAdd(false);
+              }}
+            />
+          ))}
+        </View>
+      </Sheet>
+    </>
   );
 }
 
@@ -160,7 +216,8 @@ function FollowSheet({ x, onClose, onSave, onDelete }: FollowProps) {
 
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl * 3 },
-  intro: { marginHorizontal: sp.xs, marginBottom: sp.lg },
+  head: { gap: sp.lg, marginBottom: sp.lg },
+  intro: { marginHorizontal: sp.xs },
   gap: { height: sp.sm },
   row: { gap: sp.md, alignItems: 'flex-start' },
   done: { opacity: 0.6 },

@@ -31,6 +31,7 @@ const parts = (ofClub: string): Part[] => [
       'Pour le suivi administratif, le bureau note des statuts : licence, cotisation, attestation de santé, autorisation parentale. Aucun document ni détail médical n’est enregistré.',
       'Les scores des matchs diffusés en direct, effacés à l’arrêt du direct (ou après 6 h sans mise à jour).',
       'Tes votes aux sondages, et les signalements de matériel que tu fais (avec ton prénom et l’initiale de ton nom).',
+      'Les photos publiées dans les annonces et sur les rencontres, et qui les a publiées ; l’état de la salle annoncé par un porteur de clé (qui, quand).',
       'Les scores, places et résultats des tournois internes, et le nom des invités saisi par l’organisateur.',
       'La liste des licenciés du club, importée par le bureau depuis le tableur du club : nom, prénom, n° de licence, sexe, catégorie, points et type de licence. Le fichier est lu au moment de l’import puis oublié : le serveur ne le conserve pas et ne garde qu’un journal des imports (date, auteur, nombre de lignes).',
       'L’historique des points de chaque licencié, relevé à chaque import, pour suivre sa progression.',
@@ -85,6 +86,7 @@ const parts = (ofClub: string): Part[] => [
       'Les données sont stockées chez les hébergeurs techniques de l’API et de la base de données de l’application.',
       'Elles ne sont ni vendues, ni louées, ni utilisées pour de la publicité.',
       'Les notifications passent par Expo (650 Industries) et Google (Firebase Cloud Messaging), aux États-Unis : c’est un transfert hors de l’Union européenne. Seuls le titre et le court texte de la notification y transitent ; le texte des messages de la discussion n’apparaît jamais dans une notification.',
+      'Les photos sont stockées chez Cloudinary (États-Unis : transfert hors de l’Union européenne), réduites à l’envoi. Elles ne sont servies que par des liens signés fournis par l’application aux membres connectés : impossibles à deviner ou à lister. Une photo retirée, ou dont l’annonce ou la rencontre est supprimée, est effacée chez Cloudinary.',
       'Sur ton téléphone, l’application garde ton jeton de connexion (stockage sécurisé), et, si tu les as activées, l’identifiant de notification et ton choix « Plus tard ».',
       'Pour le bureau, pendant un import : l’application travaille sur une copie temporaire du fichier choisi, effacée du téléphone dès que l’import est appliqué ou abandonné.',
       'Sur Android, « Ajouter à mon agenda » ouvre Google Agenda avec le titre, la date et le lieu de l’événement : ils ne sont transmis à Google que si tu le demandes.',
@@ -110,7 +112,7 @@ const parts = (ofClub: string): Part[] => [
     items: [
       'Les comptes des jeunes licenciés sont gérés par un parent, rattaché à l’enfant après validation du bureau.',
       'L’assiduité d’un mineur (ou d’un joueur dont la catégorie n’est pas connue) n’est visible que par l’encadrement, l’intéressé et ses parents rattachés.',
-      'Le droit à l’image d’un mineur est donné par un parent rattaché (ou sur papier, enregistré par le bureau). Sans réponse, aucune photo n’est publiée.',
+      'Le droit à l’image d’un mineur est donné par un parent rattaché (ou sur papier, enregistré par le bureau). Sans réponse, aucune photo n’est publiée : avant chaque envoi, l’application rappelle qui n’a pas donné son accord et demande de le confirmer. Une photo peut être retirée à tout moment par son auteur ou le bureau.',
     ],
   },
   {

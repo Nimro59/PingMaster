@@ -22,6 +22,7 @@ from comptes import joueurs_rattaches
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one, rows
 from fftt import arrondi, cle
 from import_licencies import MAX_OCTETS, FichierInvalide
+from routers import photos
 from routers.groupes import Heure, Lieu, _lieu, noms_comptes
 from securite import a_le_role, exiger, utilisateur_courant
 
@@ -280,6 +281,7 @@ def _effacer_rencontres(cursor, ids: List[int]):
                    tuple(ids))
     cursor.execute(f"DELETE FROM covoiturages WHERE rencontre_id IN ({m})", tuple(ids))
     cursor.execute(f"DELETE FROM compositions WHERE rencontre_id IN ({m})", tuple(ids))
+    photos.effacer(cursor, "rencontre", ids)
     cursor.execute(f"DELETE FROM rencontres WHERE id IN ({m})", tuple(ids))
 
 
@@ -318,6 +320,7 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
         for p in rows(cursor):
             passagers[p["covoiturage_id"]].append({"joueur_id": p["joueur_id"], "nom": push.nom_court(p["prenom"], p["nom"]),
                                                    "mien": p["joueur_id"] in proches})
+    ajout = photos.ajout_rencontre(cursor, u, r, e)
     ja = None
     if r["juge_arbitre_id"]:
         cursor.execute("SELECT prenom, nom FROM joueurs WHERE id = ?", (r["juge_arbitre_id"],))
@@ -331,6 +334,9 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
                   for c in compo] if publiee or gere else [],
         "mes": [{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "statut": c["statut"]}
                 for c in compo if c["joueur_id"] in proches] if publiee else [],
+        "photos": photos.photos_de(cursor, u, "rencontre", [r["id"]])[r["id"]],
+        "photos_ajout": ajout,
+        **({"sans_accord": photos.sans_accord(cursor, [c["joueur_id"] for c in compo])} if ajout else {}),
         "covoiturage": voit_covoit,
         "covoiturages": [{"id": c["id"], "conducteur": noms.get(c["conducteur_id"], ""), "moi": c["conducteur_id"] == u["id"],
                           "telephone": tels.get(c["conducteur_id"]),

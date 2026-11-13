@@ -117,8 +117,14 @@ export function usePublish() {
     }
   };
 
-  const addPost = (titre: string, contenu: string, important: boolean, type: PostType = 'info') =>
-    send(() => api.post('/vestiaire', { titre, contenu, type, important }), 'Impossible de publier');
+  // The new post id, to attach its photos; null on failure.
+  const addPost = async (titre: string, contenu: string, important: boolean, type: PostType = 'info') => {
+    let id: number | null = null;
+    await send(async () => {
+      id = (await api.post<{ id: number }>('/vestiaire', { titre, contenu, type, important })).id;
+    }, 'Impossible de publier');
+    return id;
+  };
 
   const delPost = (id: number) => send(() => api.del(`/vestiaire/${id}`), 'Suppression impossible');
 

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 import canaux
 import push
 from database import get_db_connection
-from routers import championnat, dossiers, signalements, sondages, vestiaire
+from routers import championnat, dossiers, salle, signalements, sondages, vestiaire
 from securite import a_le_role, utilisateur_courant
 
 router = APIRouter()
@@ -32,6 +32,7 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         annonces = vestiaire.nouveaux(cursor, u)
         a_voter = sondages.a_repondre(cursor, u)
         signales = signalements.ouverts(cursor, u["club_id"]) if a_le_role(u, "entraineur") else 0
+        etat_salle = salle.etat_du_jour(cursor, u["club_id"])
     finally:
         conn.close()
     return {
@@ -42,4 +43,5 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         "convocation": champ["convocation"],
         "rencontre": champ["rencontre"],
         "non_lus": {"annonces": annonces, "messages": messages},
+        "salle": {"etat": etat_salle, "annoncer": salle.annonceur(u)},
     }

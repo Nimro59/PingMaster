@@ -88,6 +88,7 @@ La fonction `initialiser_db()` est appelée au **démarrage de l'API** (gestionn
 | 7 | `tournois` | Lot 6 : options sur `tournois` (`jour`, `heure`, `cloture`, `description`, `double`, `manches`, `places`, `consolante`, `detail`, `handicap_pas`, `handicap_max`, `arbitrage`) ; partenaire (`joueur2_id`, `nom_invite2`) et `place` finale sur `participants_tournoi` ; sous-tableau (`place`, `taille`), table, arbitre, forfait et détail des manches sur `matchs_tournoi` ; index `idx_mt_tournoi`, `idx_pt_tournoi`. Les matchs de tableau existants reçoivent `place = 1` et la taille de leur tour (`Finale` = 2, `1/2` = 4…) ; les tournois existants : 3 manches gagnantes, simple, sans arbitre proposé. Ajouts seulement. |
 | 8 | `vie_du_club` | Lot 7 : tables `canaux` (créée avec les 4 canaux fixes de chaque club), `canal_etats`, `reponses_evenement`, `droit_image`, `documents`, `dossiers`, `lives` ; colonnes `messages.canal_id`, `epingle_le`, `epingle_par` (index `idx_messages_canal`), `posts.epingle_le`, `utilisateurs.annonces_lues`, `telephone`, `annuaire`, `evenements.reponse`, `joueurs.inactif_depuis`, `anonymise_le`. Les anciens messages passent dans le canal Général ; les comptes existants ont tout lu (Général et annonces) ; un compte qui avait activé « Tous les messages » suit Général ; un joueur déjà inactif reçoit comme date d'inactivité celle de sa dernière modification (`maj_le`), sinon le jour de la migration. Ajouts seulement. |
 | 9 | `tenues_sondages` | Fin du lot 7 (P3) : tables `tenues`, `sondages`, `sondage_options`, `sondage_votes` (index `idx_votes_sondage`), `signalements`. Tables neuves seulement. |
+| 10 | `photos_salle` | Fin du lot 7 (photos, salle ouverte) : tables `photos` (index `idx_photos_cible`) et `salle_etats` ; colonne `utilisateurs.porte_cle` (défaut `0`). Ajouts seulement. |
 
 La base de production, déjà en lot 1 (`[1, 2]`), ne reçoit que la migration 3 au premier démarrage de l'API 1.3.0. Une base plus ancienne (sans `schema_version`) passe par les migrations 1, 2 et 3. Dans les deux cas, `schema_version` contient ensuite `[1, 2, 3]`. Pour le lot 1, une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). Pour le lot 2, une nouvelle copie de cette base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 3 : `[1, 2, 3]`, mêmes comptages de lignes dans les 9 tables d'origine, licences conservées, `points_historique.points` en double précision. `tests/test_api.py` vérifie ces passages sur chaque moteur lorsqu'il démarre sur une base vide : base « socle » avec des données anciennes → migrations 1 et 2 (`[1, 2]`), puis joueurs écrits avec l'ancien vocabulaire → migration 3, lancée deux fois de suite (`[1, 2, 3]`, lignes conservées, licences vides à `NULL`, nouveau vocabulaire, rattachement au club 1 des messages d'autres `club_id` et sans `club_id`).
 
@@ -97,7 +98,7 @@ Pour le lot 5, une copie PostgreSQL de la base de référence a été migrée (m
 
 Pour le lot 6, une copie PostgreSQL de la base de référence a été migrée deux fois (migrations 1 à 7 : `[1, 2, 3, 4, 5, 6, 7]`, nouvelles colonnes présentes, second passage sans effet). La base de production (`[1 … 6]`) ne reçoit que la migration 7.
 
-Pour le lot 7, une copie PostgreSQL de la base de référence a été migrée deux fois (migrations 1 à 8 : `[1 … 8]`, 4 canaux fixes, les 60 anciens messages dans Général). `tests/test_api.py` vérifie les colonnes exactes des nouvelles tables, le rejeu sans effet, et la migration 8 sur une base qui a déjà des comptes (Général suivi si « Tous les messages » était activé, tout lu, date d'inactivité). La base de production (`[1 … 7]`) ne reçoit que la migration 8. Pour la fin du lot 7, la même copie passe à `[1 … 9]` (deux passages) ; la production (`[1 … 8]`) ne reçoit que la migration 9.
+Pour le lot 7, une copie PostgreSQL de la base de référence a été migrée deux fois (migrations 1 à 8 : `[1 … 8]`, 4 canaux fixes, les 60 anciens messages dans Général). `tests/test_api.py` vérifie les colonnes exactes des nouvelles tables, le rejeu sans effet, et la migration 8 sur une base qui a déjà des comptes (Général suivi si « Tous les messages » était activé, tout lu, date d'inactivité). La base de production (`[1 … 7]`) ne reçoit que la migration 8. Pour la fin du lot 7, la même copie passe à `[1 … 9]` (deux passages) ; la production (`[1 … 8]`) ne reçoit que la migration 9. Même essai pour la migration 10 (`[1 … 10]`).
 
 Pour une nouvelle migration : ajouter `(N, "nom", fonction)` en fin de liste, sans jamais modifier une migration déjà livrée. Outils disponibles : `colonnes(cursor, table)` (noms des colonnes existantes) et `ajouter_colonne(cursor, table, "nom TYPE DEFAULT ...")` (sans effet si la colonne existe). Ne jamais écrire de « ? » littéral dans le texte SQL (converti en paramètre sous PostgreSQL).
 
@@ -571,6 +572,14 @@ Clé primaire (`joueur_id`, `saison`) ; `club_id` ; `licence`, `cotisation`, `sa
 
 `id`, `club_id`, `auteur_id` (sans clé étrangère), `categorie` (`table`, `filet`, `separations`, `balles`, `eclairage`, `sol`, `vestiaires`, `autre`), `objet` (« Table 4 », facultatif), `detail`, `statut` (`ouvert`, `en_cours`, `resolu`), `reponse` (mot de l'encadrement), `traite_par`, `cree_le`, `maj_le`. Un signalement résolu reste affiché un mois.
 
+### `photos` — photos des annonces et des rencontres (migration 10)
+
+`id`, `club_id`, `cible` (`post` ou `rencontre`), `cible_id`, `auteur_id` (sans clé étrangère), `public_id` et `version` (référence chez Cloudinary), `largeur`, `hauteur`, `octets`, `cree_le`. **L'image n'est pas dans la base** : elle est chez Cloudinary (décision de Gabriel du 13/11/2026), en accès « authenticated » (liens signés fabriqués par l'API). Effacées avec leur annonce ou leur rencontre (fichier compris).
+
+### `salle_etats` — salle du jour (migration 10)
+
+Clé primaire (`club_id`, `jour` : date de Paris) ; `statut` (`ouverte`, `fermee` : pas d'entraînement), `message`, `par` (porteur de clé), `le`. Un état ne vaut que pour sa journée ; sans ligne, la salle est ouverte comme d'habitude les jours du club. `utilisateurs.porte_cle` désigne les porteurs de clé (bureau).
+
 ### `lives` — scores en direct (migration 8)
 
 Clé primaire (`club_id`, `cle`) ; `compte_id` (qui tient le direct), `donnees` (JSON du score), `rencontre_id` (facultatif), `ordre` (rang de démarrage : 20 directs par club au plus, les plus anciens retirés), `maj_le`. Un direct sans mise à jour depuis 6 h est retiré à la lecture.
@@ -647,6 +656,8 @@ Variables d'environnement (Render) :
 | Score des matchs diffusés | `lives` | Scoreboard du club (effacé à l'arrêt ou après 6 h) |
 | Votes aux sondages | `sondage_votes` | Décisions du club (date d'un repas…) ; anonymes si le créateur l'a choisi |
 | Signalements de matériel (auteur) | `signalements` | Entretien de la salle |
+| Photos (chez Cloudinary) et leur auteur | `photos` | Vie du club (annonces, équipes) ; droit à l'image confirmé à chaque envoi |
+| Porteur de clé, état de la salle annoncé | `utilisateurs`, `salle_etats` | Savoir si la salle est ouverte |
 
 Principes appliqués :
 
@@ -673,6 +684,6 @@ Principes appliqués :
 | Championnat | Classement de poule saisi à la main (rang), points-rencontre calculés sur nos seuls résultats ; journées supposées correspondre d'une division à l'autre (le bureau saisit le numéro du tableau de correspondance). | Données FFTT (poules, résultats, feuilles) si l'API est accordée. |
 | Limitation des tentatives | Compteurs en mémoire (remis à zéro au redémarrage, propres à chaque processus). L'adresse vient de `True-Client-IP` / `CF-Connecting-IP`, posés par Cloudflare devant Render mais non documentés par Render : à revérifier en cas de changement d'hébergeur (sans eux, le repli `X-Forwarded-For` peut être falsifié par le client). Une adresse IPv6 est comptée seule (pas de regroupement par préfixe /64). Le compteur par compte permet à un tiers de bloquer la connexion d'un compte pendant 15 minutes. | Stocker les échecs en base ; regrouper les adresses IPv6 par /64. |
 | Temps réel | Rafraîchissement périodique (2 s pour un canal ouvert, 10 s pour la liste des canaux, 3 s pour les directs). | WebSocket ou notifications push. |
-| Photos | Aucune photo dans l'application ; le droit à l'image est déjà recueilli. | Photos des annonces et des équipes (stockage externe à choisir). |
+| Photos | Chez Cloudinary (offre gratuite), liens signés mais permanents (une adresse copiée reste valable jusqu'au retrait de la photo) ; pas de prise de vue directe (sélecteur de fichiers de l'APK 1.2.0). | Liens expirants (offre payante) ; appareil photo au prochain APK. |
 | CORS | Toutes les origines autorisées. | Restreindre aux domaines de la version web (lot 8). |
 | Hébergement | Sur une offre gratuite, le service Render se met en veille après une période d'inactivité : le premier appel peut prendre plusieurs dizaines de secondes. | Offre payante ou hébergeur sans mise en veille si l'usage le justifie. |

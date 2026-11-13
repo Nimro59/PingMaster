@@ -2,6 +2,27 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.10.0] — Fin du lot 7 : photos et salle ouverte — 2026-11-13
+
+**Pas de nouvel APK** : `eas update`. L'API passe en 1.10.0 ; nouvelle dépendance Python `cloudinary` (pure Python).
+À configurer : variable Render `CLOUDINARY_URL` (sans elle, l'envoi de photos répond 503). Décisions :
+`docs/plan/10-plan-lot7.md`, §6.
+
+### Serveur
+- Migration 10 « photos_salle » : tables `photos` (référence Cloudinary) et `salle_etats`, colonne `utilisateurs.porte_cle`.
+- Photos des annonces (4, par leur auteur) et des rencontres (30, par les joueurs de la composition, le capitaine, le
+  bureau) chez Cloudinary en accès « authenticated », réduites à 1600 px ; liens signés ; format, poids et accord sur le
+  droit à l'image vérifiés ; effacées avec leur annonce ou rencontre. L'image reste en mémoire pendant l'envoi.
+- `GET /droit-image/sans-accord` pour l'encadrement ; la rencontre liste ses joueurs sans accord pour qui ajoute.
+- Salle aujourd'hui : porteurs de clé désignés par le bureau ; « salle ouverte » ou « pas d'entraînement » pour la
+  journée, sans notification ; affiché sur l'accueil.
+
+### Application
+- Photos : choix dans la galerie du téléphone (4 par annonce), envoi une à une, grille, visionneuse plein écran,
+  retrait ; section Photos sur la page d'une rencontre ; rappel du droit à l'image avant chaque envoi.
+- Accueil : carte « Salle aujourd'hui » ; boutons « J'ouvre la salle » / « Pas d'entraînement » pour les porteurs.
+- Matériel et salle : liste des porteurs de clé (bureau). « Quoi de neuf » et Confidentialité mis à jour.
+
 ## [1.9.0] — Fin du lot 7 (P3) : tenues, sondages, signalements — 2026-11-12
 
 **Pas de nouvel APK** (`react-native-svg`, déjà dans l'APK 1.2.0, dessine les tenues) : `eas update`. L'API passe en 1.9.0.

@@ -8,6 +8,7 @@ import { NewsSheet } from '@/components/club/NewsSheet';
 import { NextEvent } from '@/components/club/NextEvent';
 import { NotifCard } from '@/components/club/NotifCard';
 import { PostCard } from '@/components/club/PostCard';
+import { SalleCard } from '@/components/club/SalleCard';
 import { SeanceCard } from '@/components/club/SeanceCard';
 import { ServerStatus } from '@/components/club/ServerStatus';
 import { HomeChamp } from '@/components/equipes/HomeChamp';
@@ -178,6 +179,7 @@ export default function Home() {
               post={item.post}
               isHot={hot === item.key}
               onMenu={isMine(item.post.auteur_id) ? () => setMenu(item.post) : undefined}
+              onChanged={() => reload(true)}
             />
           ) : (
             <EventRow evt={item.evt} isHot={hot === item.key} onPress={() => setEvtId(item.evt.id)} />
@@ -195,6 +197,7 @@ export default function Home() {
                 ))}
               </Group>
             )}
+            {!!acc && <SalleCard etat={acc.salle.etat} annoncer={acc.salle.annoncer} onChanged={() => reloadAcc(true)} />}
             <SeanceCard
               liens={liens}
               isPending={isPending}

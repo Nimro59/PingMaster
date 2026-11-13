@@ -247,7 +247,11 @@ export type Post = {
   important?: boolean;
   epingle?: boolean;
   nouveau?: boolean;
+  photos?: Photo[];
 };
+
+// Signed links (Cloudinary): a square thumbnail and the large image.
+export type Photo = { id: number; mini: string; url: string; largeur: number | null; hauteur: number | null; retirer: boolean };
 
 export type Rsvp = 'oui' | 'non';
 
@@ -679,6 +683,9 @@ export type RencontreDetail = Rencontre & {
   mes: MaConvoc[];
   covoiturage: boolean;
   covoiturages: Covoit[];
+  photos: Photo[];
+  photos_ajout: boolean;
+  sans_accord?: string[];
   alertes?: Alerte[];
 };
 
@@ -763,7 +770,14 @@ export type Accueil = {
   convocation: Convocation | null;
   rencontre: MaRencontre | null;
   non_lus: { annonces: number; messages: number };
+  salle: { etat: SalleEtat | null; annoncer: boolean };
 };
+
+export type SalleEtat = { statut: 'ouverte' | 'fermee'; message: string | null; le: string; par: string };
+
+export type Salle = { etat: SalleEtat | null; annoncer: boolean; gerer: boolean; porteurs?: Membre[] };
+
+export type SansAccord = { joueur_id: number; prenom: string; nom: string; categorie: string | null; refus: boolean };
 
 // Statuses only: no document and no medical detail is ever stored.
 export type DossierEtat = {

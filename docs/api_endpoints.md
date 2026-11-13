@@ -711,6 +711,27 @@ Sondage = { id, question, multiple, anonyme, cloture: "AAAA-MM-JJTHH:MM"|null, o
 | `POST` | `/sondages/{id}/cloture` | auteur, bureau, admin | Clôt à la main (`409` si déjà clos). | — |
 | `DELETE` | `/sondages/{id}` | auteur, bureau, admin | Supprime le sondage, ses choix et ses votes. | — |
 
+### Photos des annonces et des rencontres
+
+Stockées chez Cloudinary (`nuage.py`, variable Render `CLOUDINARY_URL`), en accès « authenticated » : l'API ne renvoie que des liens signés. `Photo = { id, mini (carrée 480 px), url (1600 px au plus), largeur, hauteur, retirer }`. Les annonces de `GET /vestiaire` ont `photos: Photo[]` ; `GET /rencontres/{id}` a `photos`, `photos_ajout` (puis-je en ajouter) et, si oui, `sans_accord` (« Prénom NOM » des joueurs de la composition sans droit à l'image).
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/photos` | annonce : son auteur, bureau ; rencontre : joueurs de la composition (leurs comptes), capitaine, bureau | Formulaire multipart. JPEG, PNG, WebP ou HEIC (`415` sinon), 10 Mo au plus (`413`), 4 par annonce et 30 par rencontre (`409`). `accord` doit valoir vrai : l'auteur confirme le droit à l'image des personnes reconnaissables (`400` sinon). Stockage non configuré : `503` ; Cloudinary injoignable : `502`, rien d'enregistré. L'image reste en mémoire, jamais écrite sur le disque du serveur. | `fichier`, `cible` (`post`/`rencontre`), `cible_id`, `accord` |
+| `DELETE` | `/photos/{id}` | auteur, bureau, admin | Retire la photo (référence et fichier). | — |
+| `GET` | `/droit-image/sans-accord` | entraineur | Licenciés actifs sans autorisation : `[{"joueur_id", "prenom", "nom", "categorie", "refus"}]` (`refus` : non explicite ; sinon pas de réponse). | — |
+
+### Salle aujourd'hui
+
+Un porteur de clé (désigné par le bureau) indique que la salle est ouverte, ou qu'il n'y a pas d'entraînement ; l'état vaut pour la journée (heure de Paris). Sans état : ouverte comme d'habitude. **Aucune notification** (décision de Gabriel du 13/11/2026) : l'état s'affiche sur l'accueil (`GET /accueil` : `salle: {"etat", "annoncer"}`).
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/salle` | membre | `{"etat": {"statut", "message", "le", "par"}|null, "annoncer", "gerer"}` ; pour le bureau, `porteurs: [{"id", "prenom", "nom"}]`. | — |
+| `POST` | `/salle` | porteur de clé, bureau | Remplace l'état du jour (`403` sinon). | `{"statut": "ouverte"|"fermee", "message"?: "Jusqu'à 22 h"}` |
+| `DELETE` | `/salle` | porteur de clé, bureau | Retour à « comme d'habitude ». | — |
+| `PUT` | `/salle/porteurs/{id}` | bureau | Donne ou retire la clé à un compte actif (`404` sinon). | `{"porte_cle": true}` |
+
 ### Signalements du matériel et de la salle
 
 Tout membre signale ; l'encadrement suit le traitement. Ni prêt de matériel ni créneaux de salle (décision de Gabriel du 12/11/2026 : la salle est ouverte à tous).
@@ -841,6 +862,7 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
 | Discussion (liste des canaux, canal) | `useCanaux` | `GET /canaux`, `GET`/`POST /canaux/{id}/messages`, `GET /canaux/{id}/membres`, `PUT /canaux/{id}/suivi`, `POST /messages/{id}/epingle`, `DELETE /messages/{id}` |
 | Réglages → Annuaire, Documents du club | `useDocs` | `GET /annuaire`, `GET/POST/PATCH/DELETE /documents…` |
+| Photos (composition d'une annonce, page d'une rencontre, visionneuse), carte « Salle aujourd'hui », porteurs de clé | `usePhotos` | `POST /photos`, `DELETE /photos/{id}`, `GET /droit-image/sans-accord`, `GET/POST/DELETE /salle`, `PUT /salle/porteurs/{id}`, `GET /chat/membres` |
 | Réglages → Tenues du club (galerie, studio : face, dos, flocage d'aperçu, dessin), Sondages, Matériel et salle | `useVie` | `GET/POST/PATCH/DELETE /tenues…`, `GET/POST /sondages`, `PUT /sondages/{id}/vote`, `POST …/cloture`, `DELETE /sondages/{id}`, `GET/POST /signalements`, `PATCH`/`DELETE /signalements/{id}` |
 | Réglages → Suivi administratif (bureau) | `useSuivi` | `GET /admin/dossiers`, `PUT /admin/dossiers/{id}`, `PUT /admin/droit-image/{id}`, `POST /admin/dossiers/relance` |
 | Live & arbitrage | `useLive`, `useTournoi` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` ; direct d'un match de tournoi (`tournoi-{id}`) : `POST /tournois/match` à la fin (organisateur) ; direct d'une rencontre : `rencontre_id` |

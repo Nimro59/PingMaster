@@ -2,6 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccordBox } from '@/components/club/AccordBox';
+import { AddPhotosBtn, PhotoGrid } from '@/components/club/PhotoGrid';
 import { CovoitSheet } from '@/components/equipes/CovoitSheet';
 import { RencontreSheet } from '@/components/equipes/RencontreSheet';
 import { ResultatSheet } from '@/components/equipes/ResultatSheet';
@@ -14,6 +16,7 @@ import { Group, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Notice } from '@/components/ui/Notice';
 import { Screen } from '@/components/ui/Screen';
+import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
 import {
   champApi,
@@ -27,9 +30,11 @@ import {
   useOfficiels,
   useRencontre,
 } from '@/hooks/useEquipes';
+import { pickPhotos, sendPhotos } from '@/hooks/usePhotos';
 import { useSession } from '@/hooks/useSession';
 import type { Covoit, IconName, MaConvoc } from '@/types';
 import { ask, tell } from '@/utils/ask';
+import { dropFile, type Fichier } from '@/utils/fichier';
 import { dayLabel, plural, ptsLabel } from '@/utils/fmt';
 
 export default function RencontreScreen() {
@@ -43,6 +48,9 @@ export default function RencontreScreen() {
   const [isRes, setRes] = useState(false);
   const [isEdit, setEdit] = useState(false);
   const [isCar, setCar] = useState(false);
+  const [choix, setChoix] = useState<Fichier[]>([]);
+  const [accord, setAccord] = useState(false);
+  const [envoi, setEnvoi] = useState(0);
 
   if (!r) {
     return (
@@ -81,6 +89,26 @@ export default function RencontreScreen() {
   const onDelete = async () => {
     if (!(await ask('Supprimer la rencontre ?', 'Sa composition et son covoiturage sont effacés.', 'Supprimer', true))) return;
     if (await champApi.delMatch(rid)) router.back();
+  };
+
+  const addPhotos = async () => {
+    const list = await pickPhotos(30 - r.photos.length);
+    if (!list.length) return;
+    setAccord(false);
+    setChoix(list);
+  };
+
+  const closePhotos = () => {
+    choix.forEach(dropFile);
+    setChoix([]);
+  };
+
+  const onSend = async () => {
+    const list = choix;
+    await sendPhotos(list, 'rencontre', rid, setEnvoi);
+    setEnvoi(0);
+    setChoix([]);
+    reload(true);
   };
 
   const onDropCar = async (c: Covoit) => {
@@ -223,6 +251,15 @@ export default function RencontreScreen() {
           </Section>
         )}
 
+        {(r.photos.length > 0 || r.photos_ajout) && (
+          <Section title={`Photos${r.photos.length ? ` · ${r.photos.length}` : ''}`}>
+            <PhotoGrid photos={r.photos} onRemoved={() => reload(true)} />
+            {r.photos_ajout && r.photos.length < 30 && (
+              <AddPhotosBtn label={r.photos.length ? 'Ajouter des photos' : 'Ajouter les photos de l’équipe'} onPress={addPhotos} />
+            )}
+          </Section>
+        )}
+
         {r.gere && (
           <View style={s.manage}>
             {!isExempt && r.statut !== 'reportee' && (
@@ -263,6 +300,23 @@ export default function RencontreScreen() {
         onDelete={r.bureau && !isPlayed ? onDelete : undefined}
         onClose={() => setEdit(false)}
       />
+      <Sheet
+        visible={choix.length > 0}
+        onClose={envoi ? () => {} : closePhotos}
+        title={choix.length > 1 ? `${choix.length} photos à envoyer` : '1 photo à envoyer'}
+        sub={`${r.equipe.nom} · J${r.journee} contre ${r.adversaire}`}
+      >
+        <View style={s.send}>
+          <AccordBox value={accord} onChange={setAccord} sansAccord={r.sans_accord ?? []} />
+          <Btn
+            label={envoi ? `Envoi de la photo ${envoi}/${choix.length}…` : 'Envoyer'}
+            icon="cloud-upload-outline"
+            isLoad={envoi > 0}
+            disabled={!accord}
+            onPress={onSend}
+          />
+        </View>
+      </Sheet>
       <CovoitSheet
         visible={isCar}
         onSave={async f => {
@@ -304,6 +358,7 @@ function Info({ icon, text }: { icon: IconName; text: string }) {
 }
 
 const s = StyleSheet.create({
+  send: { gap: sp.md },
   body: { padding: sp.lg, gap: sp.xl, paddingBottom: sp.xxl * 2 },
   head: { gap: sp.md },
   info: { gap: sp.sm },

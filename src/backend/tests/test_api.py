@@ -182,7 +182,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 10)), f"schema_version = [1 … 9] (passage {passage})")
+        ok(versions() == list(range(1, 11)), f"schema_version = [1 … 10] (passage {passage})")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -267,12 +267,17 @@ if vierge:
            and cols("sondage_votes") == {"sondage_id", "option_id", "utilisateur_id", "vote_le"}
            and cols("signalements") == {"id", "club_id", "auteur_id", "categorie", "objet", "detail", "statut", "reponse",
                                         "traite_par", "cree_le", "maj_le"}, "migration 9 : tables (colonnes exactes)")
+        ok(cols("photos") == {"id", "club_id", "cible", "cible_id", "auteur_id", "public_id", "version", "largeur", "hauteur",
+                              "octets", "cree_le"}
+           and cols("salle_etats") == {"club_id", "jour", "statut", "message", "par", "le"} and "porte_cle" in cols("utilisateurs"),
+           "migration 10 : photos (référence seulement), état de la salle, porteurs de clé")
     conn = database.get_db_connection()
     database._notifications(conn.cursor())
     database._entrainements(conn.cursor())
     database._championnat(conn.cursor())
     database._vie_du_club(conn.cursor())
     database._tenues_sondages(conn.cursor())
+    database._photos_salle(conn.cursor())
     conn.commit()
     conn.close()
     ok(sql("SELECT COUNT(*) FROM regles") == [(14,)], "migration 6 rejouée : sans effet")
@@ -411,7 +416,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.9.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.10.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -685,6 +690,7 @@ with TestClient(api.app) as anon:
         ("POST", "/vestiaire/1/epingle", {"epingle": True}),
         ("POST", "/sondages", {"question": "Q", "options": ["a", "b"]}),
         ("PATCH", "/signalements/1", {"statut": "resolu"}),
+        ("GET", "/droit-image/sans-accord", None),
         ("POST", "/evenements", {"titre": "E", "date": "2026-12-01"}),
         ("POST", "/tournois", {"nom": "Interdit"}),
         ("POST", f"/tournois/{t2}/generation", None),
@@ -709,7 +715,8 @@ with TestClient(api.app) as anon:
               ("DELETE", "/documents/1", None),
               ("POST", "/tenues", {"nom": "T"}),
               ("PATCH", "/tenues/1", {"nom": "Pirate"}),
-              ("DELETE", "/tenues/1", None)]
+              ("DELETE", "/tenues/1", None),
+              ("PUT", "/salle/porteurs/1", {"porte_cle": True})]
     RATTACHEMENTS = [("GET", "/admin/rattachements", None), ("POST", "/admin/rattachements/1/valider", {"accepte": True})]
     ADMIN_SEUL = [
         ("GET", "/admin/utilisateurs", None),
@@ -737,7 +744,8 @@ with TestClient(api.app) as anon:
     ok(get("/moi", tok("mem")).json()["role"] == "membre", "rôle inchangé")
     for path in ("/joueurs", "/vestiaire", "/evenements", "/tournois", "/stats/assiduite", "/club", "/lives", "/chat",
                  f"/tournois/{t2}/participants", f"/tournois/{t2}/poules", "/moi", "/chat/membres", "/moi/notifications",
-                 "/accueil", "/canaux", "/documents", "/annuaire", "/moi/suivi", "/tenues", "/sondages", "/signalements"):
+                 "/accueil", "/canaux", "/documents", "/annuaire", "/moi/suivi", "/tenues", "/sondages", "/signalements",
+                 "/salle"):
         ok(get(path, tok("mem")).status_code == 200, f"lecture membre {path}")
     r = get("/club", tok("mem"))
     ok(set(r.json()) == CHAMPS_CLUB and "code_defini" not in r.json(), "GET /club pour un membre")
@@ -5311,7 +5319,7 @@ with TestClient(api.app) as anon:
 
     # --- AE12. Accueil : à faire, prochaine rencontre et ma dispo, convocation
     acc = accueil7("a7")
-    ok(set(acc) == {"a_faire", "convocation", "rencontre", "non_lus"}
+    ok(set(acc) == {"a_faire", "convocation", "rencontre", "non_lus", "salle"}
        and set(acc["a_faire"]) == {"dispos", "convocations", "agenda", "image", "dossier", "sondages", "signalements"},
        f"forme de l'accueil {acc}")
     ok(acc["a_faire"]["dispos"] == 1 and acc["convocation"] is None
@@ -5585,6 +5593,158 @@ with TestClient(api.app) as anon:
 
 entrainements.maintenant, push.maintenant = heure_ent8, heure_push8
 push.reinitialiser()
+expo.vider()
+
+# =====================================================================
+# AG. Fin du lot 7 : photos (annonces, rencontres) chez un faux Cloudinary (aucun appel réseau), salle ouverte.
+#     Heure de Paris réglable (samedi 20/11/2027) ; images inventées (quelques octets).
+# =====================================================================
+import nuage  # noqa: E402
+
+H9 = [datetime(2027, 11, 20, 18, 30, tzinfo=PARIS)]
+heure_ent9, heure_push9 = entrainements.maintenant, push.maintenant
+entrainements.maintenant = lambda: H9[0]
+push.maintenant = lambda: H9[0].astimezone(timezone.utc)
+expo.vider()
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 200
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
+
+
+class FauxNuage:
+    def __init__(self):
+        self.envois, self.retraits, self.panne = [], [], False
+
+    def envoyer(self, contenu, club_id):
+        if self.panne:
+            raise ConnectionError("hors ligne")
+        self.envois.append((len(contenu), club_id))
+        n = len(self.envois)
+        return {"public_id": f"pingmaster/club{club_id}/photo{n}", "version": 1700000000 + n, "width": 1600, "height": 1200,
+                "bytes": 54321}
+
+    def supprimer(self, public_id):
+        self.retraits.append(public_id)
+
+
+faux = FauxNuage()
+envoyer_reel, supprimer_reel = nuage.envoyer, nuage.supprimer
+nuage.envoyer, nuage.supprimer = faux.envoyer, faux.supprimer
+
+
+def photo(qui, cible, cible_id, contenu=JPEG, accord="true", nom="photo.jpg"):
+    return post("/photos", tok(qui), data={"cible": cible, "cible_id": str(cible_id), "accord": accord},
+                files={"fichier": (nom, contenu, "image/jpeg")})
+
+
+with TestClient(api.app) as anon:
+    nouveau_compte("ph", "Pierre", "Photo", "entraineur")
+
+    # --- AG1. Sans CLOUDINARY_URL : 503, rien n'est envoyé
+    os.environ.pop("CLOUDINARY_URL", None)
+    PP = post("/vestiaire", tok("ph"), json={"titre": "Stage de Toussaint", "contenu": "Merci à tous !"}).json()["id"]
+    r = photo("ph", "post", PP)
+    ok(r.status_code == 503 and r.json()["detail"].startswith("Photos indisponibles") and faux.envois == [],
+       "stockage non configuré : 503")
+    os.environ["CLOUDINARY_URL"] = "cloudinary://123456789:secret-de-test@demo"
+
+    # --- AG2. Annonce : son auteur (4 photos au plus) ; accord, format, poids vérifiés
+    r = photo("ph", "post", PP, accord="false")
+    ok(r.status_code == 400 and "droit à l'image" in r.json()["detail"] and faux.envois == [], "accord obligatoire")
+    ok(photo("ph", "post", PP, contenu=b"GIF89a" + b"\x00" * 50, nom="x.gif").status_code == 415, "GIF refusé : 415")
+    ok(photo("ph", "post", PP, contenu=JPEG + b"\x00" * (10 * 1024 * 1024)).status_code == 413, "plus de 10 Mo : 413")
+    ok(photo("e7", "post", PP).status_code == 403 and photo("s1", "post", PP).status_code == 403,
+       "autre entraîneur, membre : 403")
+    ok(photo("ph", "post", 999999).status_code == 404, "annonce inconnue : 404")
+    r = photo("ph", "post", PP)
+    v = r.json()
+    ok(r.status_code == 200 and set(v) == {"id", "mini", "url", "largeur", "hauteur", "retirer"}
+       and (v["largeur"], v["hauteur"], v["retirer"]) == (1600, 1200, True) and faux.envois == [(len(JPEG), 1)],
+       f"photo envoyée {r.text}")
+    ok(v["mini"].startswith("https://res.cloudinary.com/demo/image/authenticated/s--") and "c_fill" in v["mini"]
+       and "/v1700000001/pingmaster/club1/photo1.jpg" in v["url"] and "c_limit" in v["url"],
+       f"liens signés (miniature, grande) {v['url']}")
+    ok(sql("SELECT cible, cible_id, public_id, octets FROM photos WHERE id = ?", (v["id"],))
+       == [("post", PP, "pingmaster/club1/photo1", 54321)], "référence enregistrée, pas l'image")
+    for _ in range(3):
+        photo("ph", "post", PP, contenu=PNG, nom="p.png")
+    r = photo("ph", "post", PP)
+    ok(r.status_code == 409 and r.json()["detail"] == "4 photos au plus.", "5e photo d'une annonce : 409")
+    fil = {p_["id"]: p_ for p_ in get("/vestiaire", tok("s1")).json()}
+    ok(len(fil[PP]["photos"]) == 4 and not any(x["retirer"] for x in fil[PP]["photos"])
+       and all(p_["photos"] == [] for i_, p_ in fil.items() if i_ != PP), "photos dans le fil ; un membre ne les retire pas")
+    faux.panne = True
+    n_ = nb("photos")
+    PQ = post("/vestiaire", tok("ph"), json={"titre": "Panne", "contenu": "x"}).json()["id"]
+    r = photo("ph", "post", PQ)
+    ok(r.status_code == 502 and nb("photos") == n_, "Cloudinary injoignable : 502, rien d'enregistré")
+    faux.panne = False
+
+    # --- AG3. Rencontre : joueurs de la composition (leurs comptes), capitaine, bureau ; joueurs sans accord signalés
+    ok(photo("n7", "rencontre", R7).status_code == 403, "membre hors de la rencontre : 403")
+    ok(photo("p7", "rencontre", R7).status_code == 200, "parent d'un joueur de la composition")
+    r = photo("c7", "rencontre", R7)
+    ok(r.status_code == 200, f"capitaine {r.text}")
+    PH_C7 = r.json()["id"]
+    d = get(f"/rencontres/{R7}", tok("c7")).json()
+    ok(len(d["photos"]) == 2 and d["photos_ajout"] is True and d["sans_accord"] == ["Carl SEPT", "Mia SEPT"],
+       f"page de la rencontre : photos ; joueurs sans accord pour qui ajoute {d.get('sans_accord')}")
+    d = get(f"/rencontres/{R7}", tok("n7")).json()
+    ok(len(d["photos"]) == 2 and d["photos_ajout"] is False and "sans_accord" not in d, "vue d'un membre")
+    ok(photo("b7", "rencontre", 999999).status_code == 404, "rencontre inconnue : 404")
+
+    # --- AG4. Retrait : son auteur, le bureau ; fichiers retirés chez Cloudinary avec l'annonce ou la rencontre
+    r = req("DELETE", f"/photos/{PH_C7}", tok("p7"))
+    ok(r.status_code == 403 and r.json()["detail"] == "Action réservée : auteur de la photo, bureau ou admin.", "pas la sienne")
+    ok(req("DELETE", f"/photos/{PH_C7}", tok("c7")).status_code == 200 and faux.retraits == ["pingmaster/club1/photo6"]
+       and nb("photos", "id = ?", (PH_C7,)) == 0, "l'auteur retire sa photo (fichier compris)")
+    ok(req("DELETE", f"/photos/{PH_C7}", tok("c7")).status_code == 404, "déjà retirée : 404")
+    faux.retraits.clear()
+    ok(req("DELETE", f"/vestiaire/{PP}", tok("ph")).status_code == 200 and nb("photos", "cible = 'post' AND cible_id = ?", (PP,)) == 0
+       and len(faux.retraits) == 4, "annonce supprimée : ses 4 photos aussi")
+    R8 = post("/rencontres", tok("bur"), json={"equipe_id": EQ7, "journee": 2, "date": "2027-10-09", "adversaire": "Mâcon 3"}).json()["id"]
+    photo("b7", "rencontre", R8)
+    faux.retraits.clear()
+    ok(req("DELETE", f"/rencontres/{R8}", tok("bur")).status_code == 200 and nb("photos", "cible = 'rencontre' AND cible_id = ?", (R8,)) == 0
+       and len(faux.retraits) == 1, "rencontre supprimée : ses photos aussi")
+
+    # --- AG5. Qui n'a pas donné son accord (pour qui publie)
+    lst = {f"{x['prenom']} {x['nom']}": x for x in get("/droit-image/sans-accord", tok("ph")).json()}
+    ok(lst["Mia SEPT"]["refus"] is True and lst["Carl SEPT"]["refus"] is False and "Adam SEPT" not in lst
+       and set(lst["Mia SEPT"]) == {"joueur_id", "prenom", "nom", "categorie", "refus"},
+       "liste des licenciés sans accord : refus ou pas de réponse")
+
+    # --- AG6. Salle ouverte : porteurs de clé désignés par le bureau ; état du jour ; aucune notification
+    ok(get("/salle", tok("n7")).json() == {"etat": None, "annoncer": False, "gerer": False}, "sans annonce : comme d'habitude")
+    r = post("/salle", tok("n7"), json={"statut": "ouverte"})
+    ok(r.status_code == 403 and r.json()["detail"] == "Action réservée : porteurs de clé et bureau.", "pas porteur : 403")
+    ok(req("PUT", f"/salle/porteurs/{U['n7']['id']}", tok("s1"), json={"porte_cle": True}).status_code == 403
+       and req("PUT", f"/salle/porteurs/{U['n7']['id']}", tok("sb"), json={"porte_cle": "oui"}).status_code == 422
+       and req("PUT", "/salle/porteurs/999999", tok("sb"), json={"porte_cle": True}).status_code == 404, "porteurs : bureau")
+    r = req("PUT", f"/salle/porteurs/{U['n7']['id']}", tok("sb"), json={"porte_cle": True})
+    ok(r.status_code == 200 and {"id": U["n7"]["id"], "prenom": "Nina", "nom": "Sept"} in r.json()["porteurs"],
+       "Nina porte une clé")
+    expo.appels.clear()
+    r = post("/salle", tok("n7"), json={"statut": "ouverte", "message": " Jusqu'à 22 h "})
+    ok(r.status_code == 200 and r.json()["etat"] == {"statut": "ouverte", "message": "Jusqu'à 22 h", "le": push.horodatage(),
+                                                     "par": "Nina S."} and r.json()["annoncer"] is True,
+       f"salle ouverte {r.text}")
+    ok(expo.appels == [], "aucune notification")
+    acc = get("/accueil", tok("s1")).json()["salle"]
+    ok(acc == {"etat": {"statut": "ouverte", "message": "Jusqu'à 22 h", "le": push.horodatage(), "par": "Nina S."},
+               "annoncer": False}, "accueil : état du jour")
+    ok(post("/salle", tok("n7"), json={"statut": "fermee"}).json()["etat"]["statut"] == "fermee"
+       and post("/salle", tok("n7"), json={"statut": "peut-etre"}).status_code == 422, "« pas d'entraînement » remplace l'état")
+    H9[0] += timedelta(days=1)
+    ok(get("/salle", tok("s1")).json()["etat"] is None, "le lendemain : de nouveau comme d'habitude")
+    post("/salle", tok("sb"), json={"statut": "ouverte"})
+    ok(req("DELETE", "/salle", tok("n7")).json()["etat"] is None and req("DELETE", "/salle", tok("s1")).status_code == 403,
+       "un porteur efface l'état ; un membre : 403")
+    req("PUT", f"/salle/porteurs/{U['n7']['id']}", tok("sb"), json={"porte_cle": False})
+    ok(post("/salle", tok("n7"), json={"statut": "ouverte"}).status_code == 403, "clé retirée : 403")
+
+os.environ.pop("CLOUDINARY_URL", None)
+nuage.envoyer, nuage.supprimer = envoyer_reel, supprimer_reel
+entrainements.maintenant, push.maintenant = heure_ent9, heure_push9
 expo.vider()
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

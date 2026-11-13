@@ -16,9 +16,12 @@ from securite import exiger
 router = APIRouter()
 
 CHEMIN_IMPORT = "/admin/licencies/import"
-CHEMINS_ENVOI = (CHEMIN_IMPORT, "/championnat/import")  # imports de fichier : licenciés, calendrier
 # Au-delà de 1 Mio, Starlette écrirait le fichier reçu dans un fichier temporaire sur disque
 MAX_ENVOI = 1024 * 1024
+# Envois de fichier : imports (licenciés, calendrier) ; photos (10 Mo, gardées en mémoire : routers/photos.py)
+LIMITES = {CHEMIN_IMPORT: (MAX_ENVOI, TROP_GROS), "/championnat/import": (MAX_ENVOI, TROP_GROS),
+           "/photos": (11 * 1024 * 1024, "Photo trop lourde (10 Mo au maximum).")}
+CHEMINS_ENVOI = tuple(LIMITES)
 INCONNUE = "Taille du fichier inconnue (en-tête Content-Length manquant)."
 PERIME = "Les licenciés ont changé depuis l'aperçu : relance l'aperçu."
 CONFLIT = "Import annulé : un numéro de licence est déjà utilisé ou la liste a changé. Relance l'aperçu."
@@ -78,17 +81,18 @@ class LimiteEnvoi:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if not (scope["type"] == "http" and scope["method"] == "POST" and scope["path"] in CHEMINS_ENVOI):
+        if not (scope["type"] == "http" and scope["method"] == "POST" and scope["path"] in LIMITES):
             await self.app(scope, receive, send)
             return
+        maximum, trop_gros = LIMITES[scope["path"]]
         entetes = dict(scope["headers"])
         taille = entetes.get(b"content-length", b"")
         # Avec Transfer-Encoding, le serveur ignore Content-Length : la taille réelle est inconnue
         if b"transfer-encoding" in entetes or not taille.isdigit():
             await _refus(411, INCONNUE, scope, receive, send)
             return
-        if int(taille) > MAX_ENVOI:
-            await _refus(413, TROP_GROS, scope, receive, send)
+        if int(taille) > maximum:
+            await _refus(413, trop_gros, scope, receive, send)
             return
         recu, trop, repondu = 0, False, False
 
@@ -96,7 +100,7 @@ class LimiteEnvoi:
             nonlocal recu, trop
             message = await receive()
             recu += len(message.get("body", b""))
-            if recu > MAX_ENVOI:
+            if recu > maximum:
                 trop = True
                 raise _TropRecu
             return message
@@ -108,13 +112,13 @@ class LimiteEnvoi:
                 await send(message)
             elif not repondu:
                 repondu = True
-                await _refus(413, TROP_GROS, scope, receive, send)
+                await _refus(413, trop_gros, scope, receive, send)
 
         try:
             await self.app(scope, recevoir, envoyer)
         except _TropRecu:
             if not repondu:
-                await _refus(413, TROP_GROS, scope, receive, send)
+                await _refus(413, trop_gros, scope, receive, send)
 
 
 def fiche(j: dict) -> dict:

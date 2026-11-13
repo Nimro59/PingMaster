@@ -1,6 +1,8 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccordBox } from '@/components/club/AccordBox';
+import { AddPhotosBtn } from '@/components/club/PhotoGrid';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Chip, Chips } from '@/components/ui/Chip';
 import { Group, Row } from '@/components/ui/Group';
@@ -12,9 +14,11 @@ import { Toggle } from '@/components/ui/Toggle';
 import { C, gs, sp, tone, txt } from '@/constants/theme';
 import { api } from '@/hooks/useApi';
 import { EVT, POST_TYPES, usePublish, type EvtKey } from '@/hooks/useFeed';
+import { pickPhotos, sendPhotos } from '@/hooks/usePhotos';
 import { useSession } from '@/hooks/useSession';
 import type { Evenement, PostType } from '@/types';
 import { ask } from '@/utils/ask';
+import { dropFile, type Fichier } from '@/utils/fichier';
 import { dmy, todayFr } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
@@ -38,6 +42,9 @@ export default function Composer() {
   const [contenu, setContenu] = useState('');
   const [isImportant, setImportant] = useState(false);
   const [cat, setCat] = useState<PostType>('info');
+  const [photos, setPhotos] = useState<Fichier[]>([]);
+  const [accord, setAccord] = useState(false);
+  const [envoi, setEnvoi] = useState(0);
   const [date, setDate] = useState(todayFr);
   const [heure, setHeure] = useState('18:00');
   const [type, setType] = useState<EvtKey>('entrainement');
@@ -70,14 +77,30 @@ export default function Composer() {
   }, [evtId]);
 
   const isPost = tab === 'post';
-  const isValid = !!titre.trim() && (isPost ? !!contenu.trim() : !!date);
+  const isValid = !!titre.trim() && (isPost ? !!contenu.trim() && (!photos.length || accord) : !!date);
   const evt = { titre, date, heure, type, lieu, description, prevenir, reponse };
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+  const addPhotos = async () => {
+    const more = await pickPhotos(4 - photos.length);
+    setPhotos(p => [...p, ...more]);
+  };
+
+  const dropPhoto = (a: Fichier) => {
+    dropFile(a);
+    setPhotos(p => p.filter(x => x !== a));
+  };
   const done = (isOk: boolean) => isOk && close();
 
   const onSub = async () => {
-    if (isPost) return done(await pub.addPost(titre, contenu, isImportant, cat));
+    if (isPost) {
+      const id = await pub.addPost(titre, contenu, isImportant, cat);
+      if (id === null) return;
+      if (photos.length) await sendPhotos(photos, 'post', id, setEnvoi);
+      setPhotos([]);
+      return close();
+    }
     done(await (evtId ? pub.editEvent(evtId, evt) : pub.addEvent(evt)));
   };
 
@@ -144,6 +167,20 @@ export default function Composer() {
                     />
                   ))}
                 </Chips>
+              </View>
+              <View style={s.photos}>
+                {photos.length > 0 && (
+                  <View style={[gs.row, s.thumbs]}>
+                    {photos.map(a => (
+                      <View key={a.uri}>
+                        <Image source={{ uri: a.uri }} style={s.thumb} />
+                        <IconBtn icon="close" size={26} iconSize={14} label="Retirer cette photo" style={s.drop} onPress={() => dropPhoto(a)} />
+                      </View>
+                    ))}
+                  </View>
+                )}
+                {photos.length < 4 && <AddPhotosBtn label={photos.length ? 'Ajouter une photo' : 'Ajouter des photos (4 au plus)'} onPress={addPhotos} />}
+                {photos.length > 0 && <AccordBox value={accord} onChange={setAccord} />}
               </View>
               {can('bureau') && (
                 <Group title="Diffusion">
@@ -254,10 +291,10 @@ export default function Composer() {
         </ScrollView>
         <View style={s.foot}>
           <Btn
-            label={isPost ? 'Publier' : evtId ? 'Enregistrer' : 'Ajouter au calendrier'}
+            label={isPost ? (envoi ? `Envoi de la photo ${envoi}/${photos.length}…` : 'Publier') : evtId ? 'Enregistrer' : 'Ajouter au calendrier'}
             icon={isPost ? 'paper-plane' : 'calendar'}
             size="lg"
-            isLoad={pub.isLoad}
+            isLoad={pub.isLoad || envoi > 0}
             disabled={!isValid}
             onPress={onSub}
           />
@@ -272,6 +309,10 @@ const s = StyleSheet.create({
   pair: { gap: sp.md, alignItems: 'flex-start' },
   label: { marginBottom: sp.sm },
   danger: { gap: sp.sm, paddingTop: sp.md, borderTopWidth: 1, borderTopColor: C.divider },
+  photos: { gap: sp.sm },
+  thumbs: { gap: sp.sm, flexWrap: 'wrap' },
+  thumb: { width: 72, height: 72, borderRadius: sp.sm, backgroundColor: C.bgElevated },
+  drop: { position: 'absolute', top: -6, right: -6 },
   foot: {
     paddingHorizontal: sp.lg,
     paddingTop: sp.md,
