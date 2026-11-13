@@ -7,6 +7,6 @@ export const WEB_URL = 'https://pingmaster-web.onrender.com';
 export const INSTALL_URL = `${WEB_URL}/installer`;
 
 // Android APK shared from Google Drive: the EAS link expires after 14 days. Empty: the install page sends to the bureau.
-export const APK_URL = '';
+export const APK_URL = 'https://drive.google.com/file/d/1ElX3tyUrn8iFpTKr5H3WRBV5ab3Q6GKr/view?usp=sharing';
 
 export const POLL = { chat: 2000, canaux: 10000, live: 3000, tournoi: 15000 } as const;

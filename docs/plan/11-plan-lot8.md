@@ -39,7 +39,8 @@ abonné chez Google, API locale (signature VAPID, chiffrement), notification aff
 
 ## 3. Mise en service
 
-À faire par Gabriel (Claude n'a pas accès à ces comptes) :
+Faite le 13/11/2026 : APK sur Drive, `VAPID_PRIVE` sur Render, site `https://pingmaster-web.onrender.com` créé par le
+Blueprint, `APK_URL` renseignée, affiche régénérée, `eas update`. Étapes, pour mémoire :
 
 1. **APK sur Google Drive** : déposer `C:\Users\morin\Downloads\PingMaster.apk` (98 Mo, téléchargé par Claude depuis
    EAS) → clic droit → Partager → Accès général : « Tous les utilisateurs disposant du lien » (Lecteur) → Copier le
@@ -101,5 +102,9 @@ reconstruit), `eas update --channel preview --platform android`, contrôles : `G
   quelques minutes d'écart (l'API reste compatible avec les deux).
 - Notification touchée alors que le site est ouvert : l'app y va sans recharger la page ; essai fait sur le
   serveur et dans Chrome pour l'envoi, pas encore sur un iPhone réel.
+- Une variable Render enregistrée avec « Save only » ne vaut qu'au déploiement suivant de l'API ; un push qui ne
+  touche que `src/mobile-app` ne la redéploie pas (dossier racine `src/backend`) : Manual Deploy dans ce cas.
+- Render applique `Cache-Control: no-cache` au bundle aussi (la règle `/*` l'emporte) : il est revalidé à chaque
+  ouverture (réponse 304 rapide) au lieu d'être gardé un an. Sans gravité.
 - Render gratuit : 100 Go de trafic par mois pour le site (largement assez), minutes de construction partagées avec
   l'API (environ 4 minutes par construction du site).
