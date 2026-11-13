@@ -2,4 +2,11 @@
 // terminal where it is still set never ships a local address.
 export const API_URL = (__DEV__ && process.env.EXPO_PUBLIC_API_URL) || 'https://pingmaster-api.onrender.com';
 
+// Web version (iPhone, computer). The printed poster's QR code points to its install page.
+export const WEB_URL = 'https://pingmaster-web.onrender.com';
+export const INSTALL_URL = `${WEB_URL}/installer`;
+
+// Android APK shared from Google Drive: the EAS link expires after 14 days. Empty: the install page sends to the bureau.
+export const APK_URL = '';
+
 export const POLL = { chat: 2000, canaux: 10000, live: 3000, tournoi: 15000 } as const;

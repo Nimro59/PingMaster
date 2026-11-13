@@ -5,6 +5,7 @@ import { AppState } from 'react-native';
 import { useSession } from '@/hooks/useSession';
 import {
   flushPending,
+  isAndroidPush,
   isPushOk,
   isSafeLink,
   readPerm,
@@ -13,8 +14,10 @@ import {
   setupChannels,
   type Perm,
 } from '@/utils/push';
+import { isWeb } from '@/utils/web';
+import { onWebLink } from '@/utils/webpush';
 
-// Mounted once, under the session: registers this phone and opens the screen of a tapped notification.
+// Mounted once, under the session: registers this device and opens the screen of a tapped notification.
 export function usePush() {
   const router = useRouter();
   const path = usePathname();
@@ -53,7 +56,14 @@ export function usePush() {
   }, [uid, isMdp]);
 
   useEffect(() => {
-    if (!isPushOk) return;
+    if (!isWeb || !isPushOk) return;
+    return onWebLink(target => {
+      if (isSafeLink(target)) setLien(target);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isAndroidPush) return;
     const open = (r: Notifications.NotificationResponse | null) => {
       if (!r || r.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
       const id = r.notification.request.identifier;

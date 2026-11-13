@@ -29,6 +29,7 @@ docs/               documentation technique (alignée sur le code)
 | API | `uvicorn api:app --reload --host 0.0.0.0 --port 8000` dans `src/backend` | Render, Web Service `pingmaster-api`, déployé à chaque push sur `main` |
 | Base | SQLite `pingpong.db` (si `DATABASE_URL` absente) | PostgreSQL Neon (`DATABASE_URL`) |
 | App | `npx expo start` dans `src/mobile-app` | APK via `eas build -p android --profile preview` ; code JS via `eas update` |
+| Web (iPhone, ordinateur) | `npx expo start --web` dans `src/mobile-app` | Render, site statique `pingmaster-web` (`render.yaml`), reconstruit à chaque push sur `main` qui touche `src/mobile-app` |
 
 `database.py` gère les deux moteurs : requêtes écrites avec `?` (traduits en `%s` pour PostgreSQL),
 `insert()` pour récupérer l'id créé, `IS_PG` pour les cas particuliers. Toute nouvelle table doit fonctionner sur **les deux**.

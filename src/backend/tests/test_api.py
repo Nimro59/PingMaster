@@ -182,7 +182,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 11)), f"schema_version = [1 … 10] (passage {passage})")
+        ok(versions() == list(range(1, 12)), f"schema_version = [1 … 11] (passage {passage})")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -204,8 +204,8 @@ if vierge:
         ok("auteur_id" in cols("posts") and "auteur_id" in cols("messages"), "colonnes auteur_id")
         ok(sql("SELECT auteur_id, club_id FROM messages") == [(None, 1)] * 4,
            "anciens messages (clubs de démonstration compris) rattachés au club 1, sans auteur_id")
-        ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le"},
-           "migration 4 : table appareils (colonnes exactes)")
+        ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le",
+                                 "cles"}, "migrations 4 et 11 : table appareils (colonnes exactes)")
         ok(cols("preferences_notif") == {"utilisateur_id", "categorie", "active"}, "table preferences_notif (colonnes exactes)")
         ok(cols("tickets_push") == {"id", "appareil_id", "cree_le"}, "table tickets_push : aucune donnée personnelle")
         ok("important" in cols("posts") and "mentions" in cols("messages")
@@ -278,13 +278,15 @@ if vierge:
     database._vie_du_club(conn.cursor())
     database._tenues_sondages(conn.cursor())
     database._photos_salle(conn.cursor())
+    database._web_push(conn.cursor())
     conn.commit()
     conn.close()
     ok(sql("SELECT COUNT(*) FROM regles") == [(14,)], "migration 6 rejouée : sans effet")
     ok(sql("SELECT COUNT(*) FROM canaux") == [(4,)], "migration 8 rejouée : sans effet")
     ok(sql("SELECT COUNT(*) FROM seances") == [(1,)] and sql("SELECT COUNT(*) FROM presences WHERE seance_id IS NULL") == [(2,)],
        "migration 5 rejouée : sans effet")
-    ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le"}
+    ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le",
+                             "cles"}
        and sql("SELECT statut FROM evenements") == [("prevu",)], "migration 4 rejouée : sans effet")
     # Envois groupés : marqueurs « ? », « % » littéral, points en double précision, index unique (joueur, jour, source)
     a_id = sql("SELECT id FROM joueurs WHERE licence = ?", ("OLD-1",))[0][0]
@@ -416,7 +418,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.10.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.11.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -2273,7 +2275,7 @@ with TestClient(api.app) as anon:
        and nb("tickets_push", "id = ?", ("ticket-ret",)) == 0 and nb("appareils") == avant[0] - 1,
        "jeton connu, sans session : l'appareil et ses tickets effacés, rien d'autre")
     ok(retirer(J_RET).json() == {"status": "retiré"}, "déjà retiré : même réponse")
-    for corps in ({}, {"jeton": J_WA}, {"token": None}, {"token": "x" * 256}, {"token": J_WA + "x" * 240}):
+    for corps in ({}, {"jeton": J_WA}, {"token": None}, {"token": "x" * 1025}, {"token": J_WA + "x" * 1000}):
         r = post("/appareils/retrait", json=corps)
         reponses.append(r)
         ok(r.status_code == 422, f"retrait : corps refusé {[(k, len(str(v))) for k, v in corps.items()]} -> {r.status_code}")
@@ -5745,6 +5747,218 @@ with TestClient(api.app) as anon:
 os.environ.pop("CLOUDINARY_URL", None)
 nuage.envoyer, nuage.supprimer = envoyer_reel, supprimer_reel
 entrainements.maintenant, push.maintenant = heure_ent9, heure_push9
+expo.vider()
+
+# =====================================================================
+# AH. Lot 8 : notifications web (Web Push signé VAPID) pour la version web, iPhone compris.
+#     Faux service Web Push (aucun appel réseau) ; clés VAPID et clés de navigateur générées pour le test.
+# =====================================================================
+import http_ece  # noqa: E402
+import requests  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat  # noqa: E402
+
+
+def b64u(octets):
+    return base64.urlsafe_b64encode(octets).rstrip(b"=").decode()
+
+
+def point(cle):
+    return cle.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+
+
+class FauxWeb:
+    """Remplace push.poster_web : enregistre chaque envoi ; statut 201, ou celui de `statuts` (adresse -> statut ou
+    exception)."""
+
+    def __init__(self):
+        self.appels, self.statuts = [], {}
+
+    def __call__(self, abonnement, donnees, entetes, ttl, session=None):
+        self.appels.append({"abonnement": abonnement, "donnees": json.loads(donnees), "entetes": dict(entetes), "ttl": ttl})
+        r = self.statuts.get(abonnement["endpoint"], 201)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    def vers(self):
+        return [a["abonnement"]["endpoint"] for a in self.appels]
+
+
+class FauxSession:
+    def __init__(self):
+        self.appels = []
+
+    def post(self, url, timeout=None, data=None, headers=None, **kw):
+        self.appels.append((url, timeout, data, {k.lower(): v for k, v in headers.items()}))
+        return type("Reponse", (), {"status_code": 201, "text": "", "headers": {}})()
+
+
+web = FauxWeb()
+poster_web_reel, push.poster_web = push.poster_web, web
+VAPID_K = ec.generate_private_key(ec.SECP256R1())
+VAPID = b64u(VAPID_K.private_numbers().private_value.to_bytes(32, "big"))
+VAPID_PUB = b64u(point(VAPID_K))
+NAV = ec.generate_private_key(ec.SECP256R1())
+CLES = {"p256dh": b64u(point(NAV)), "auth": b64u(os.urandom(16))}
+E1 = "https://fcm.googleapis.com/fcm/send/test-wp1:APA91b-inventee_0123"
+E2 = "https://web.push.apple.com/QTestInventee-wp2"
+E3 = "https://updates.push.services.mozilla.com/wpush/v2/gAAAAA-test-wp3"
+E4 = "https://wns2-par02p.notify.windows.com/w/?token=BQYAAA-test%2Bwp4"
+nouvelle_section()
+os.environ.pop("VAPID_PRIVE", None)
+
+
+def abonner(qui, endpoint, cles=None, plateforme="web"):
+    return post("/moi/appareils", tok(qui), json={"token": endpoint, "plateforme": plateforme,
+                                                  "cles": CLES if cles is None else cles})
+
+
+def appareil_web(endpoint):
+    r_ = sql("SELECT id, utilisateur_id, plateforme, cles, actif FROM appareils WHERE expo_token = ?", (endpoint,))
+    return r_[0] if r_ else None
+
+
+with TestClient(api.app) as anon:
+    nouveau_compte("wp1", "Web", "Un")
+    nouveau_compte("wp2", "Web", "Deux")
+    reponses_web = []
+
+    # --- AH1. Clé publique : 401 sans session ; 503 sans VAPID_PRIVE (ou illisible) ; sinon celle de la clé privée
+    ok(get("/moi/notifications/web").status_code == 401, "clé web : session obligatoire")
+    r = get("/moi/notifications/web", tok("wp1"))
+    ok(r.status_code == 503 and r.json()["detail"] == "Notifications web pas encore activées sur le serveur.",
+       "sans VAPID_PRIVE : 503")
+    for illisible in ("abc", "!!!!", b64u(b"x" * 31), b64u(b"\x00" * 32), b64u(b"\xff" * 32)):
+        os.environ["VAPID_PRIVE"] = illisible
+        ok(push.cle_vapid() is None and get("/moi/notifications/web", tok("wp1")).status_code == 503,
+           f"VAPID_PRIVE illisible {illisible[:8]!r} : 503")
+    os.environ["VAPID_PRIVE"] = f"  {VAPID}=\n"
+    r = get("/moi/notifications/web", tok("wp1"))
+    ok(r.status_code == 200 and r.json() == {"cle": VAPID_PUB} and len(push.b64(VAPID_PUB)) == 65,
+       "clé publique tirée de la clé privée (point non compressé, 65 octets)")
+
+    # --- AH2. Abonnement : services Web Push connus seulement ; clés d'un vrai navigateur ; rien de recopié
+    T_AH = push.horodatage()
+    for e_ in (E1, E2, E3, E4):
+        r = abonner("wp1", e_)
+        reponses_web.append(r)
+        ok(r.status_code == 200 and r.json() == {"status": "enregistré"}, f"abonnement accepté {e_[:40]} {r.text}")
+    ok(appareil_web(E1)[1:] == (U["wp1"]["id"], "web", json.dumps(CLES), 1), f"ligne web {appareil_web(E1)}")
+    for e_ in ("http://fcm.googleapis.com/fcm/send/x", "https://fcm.googleapis.com.evil.test/x",
+               "https://evil.test/fcm.googleapis.com/x", "https://fcm.googleapis.com", "https://fcm.googleapis.com/",
+               "https://user@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x", "https://fcm.googleapis.com/a\\b",
+               "https://fcm.googleapis.com/a b", "https://x.notify.windows.com.evil.test/x", "https://NOTIFY.windows.com/x",
+               "https://web.push.apple.com/" + "x" * 901, " " + E1, E1 + "\n", jeton_w("wp1-web"), "", "x" * 1025):
+        r = abonner("wp1", e_)
+        reponses_web.append(r)
+        ok(r.status_code == 422 and r.json() == {"detail": "Jeton de notification invalide."},
+           f"adresse refusée {e_[:45]!r} -> {r.status_code}")
+    r = abonner("wp1", E1, plateforme="android")
+    ok(r.status_code == 422 and r.json()["detail"] == "Jeton de notification invalide.", "adresse web déclarée android : 422")
+    r = abonner("wp1", jeton_w("wp1-ios"), plateforme="ios")
+    ok(r.status_code == 422 and r.json()["detail"] == "Plateforme non prise en charge : android ou web.", "ios : 422")
+    compresse = NAV.public_key().public_bytes(Encoding.X962, PublicFormat.CompressedPoint)
+    for cles in ("x", [], {}, {"p256dh": CLES["p256dh"]}, {**CLES, "autre": 1}, {"p256dh": 12, "auth": CLES["auth"]},
+                 {"p256dh": b64u(b"\x04" + b"\x01" * 64), "auth": CLES["auth"]}, {"p256dh": b64u(compresse), "auth": CLES["auth"]},
+                 {"p256dh": CLES["p256dh"], "auth": b64u(b"x" * 15)}, {"p256dh": CLES["p256dh"], "auth": b64u(b"x" * 17)},
+                 {"p256dh": "!!" + CLES["p256dh"], "auth": CLES["auth"]}, {"p256dh": CLES["p256dh"], "auth": "a" * 200}):
+        r = post("/moi/appareils", tok("wp2"), json={"token": E1.replace("wp1", "wp2"), "plateforme": "web", "cles": cles})
+        reponses_web.append(r)
+        ok(r.status_code == 422 and r.json() == {"detail": "Clés de notification invalides."},
+           f"clés refusées {str(cles)[:40]} -> {r.status_code}")
+    r = post("/moi/appareils", tok("wp2"), json={"token": E1.replace("wp1", "wp2"), "plateforme": "web"})
+    ok(r.status_code == 422 and r.json() == {"detail": "Clés de notification invalides."}, "clés absentes : 422")
+    ok(appareil_web(E1.replace("wp1", "wp2")) is None, "rien d'enregistré pour un abonnement refusé")
+    ok(not any(x in r_.text for r_ in reponses_web for x in ("fcm.googleapis", "apple.com", CLES["auth"])),
+       "aucune réponse ne recopie l'adresse ni les clés")
+    autres = {"p256dh": b64u(point(ec.generate_private_key(ec.SECP256R1()))), "auth": b64u(os.urandom(16))}
+    ok(abonner("wp2", E2, autres).status_code == 200 and appareil_web(E2)[1:4] == (U["wp2"]["id"], "web", json.dumps(autres)),
+       "même navigateur, autre compte : l'abonnement passe au compte connecté, nouvelles clés")
+
+    # --- AH3. Envoi : Android chez Expo, navigateurs un par un ; message chiffré pour lui, signé VAPID, sans personne
+    _, J_WP1 = appareil("wp1", "wp1-android")
+    expo.vider()
+    r = post("/moi/notifications/essai", tok("wp1"))
+    ok(r.status_code == 200 and r.json() == {"appareils": 4, "acceptes": 4, "ecartes": 0, "erreurs": {}},
+       f"essai : 1 téléphone + 3 navigateurs {r.text}")
+    ok([m["to"] for m in expo.messages()] == [J_WP1] and sorted(web.vers()) == sorted([E1, E3, E4]),
+       "Expo ne reçoit que le jeton Android ; chaque navigateur reçoit le sien")
+    a = next(x for x in web.appels if x["abonnement"]["endpoint"] == E1)
+    ok(a["abonnement"] == {"endpoint": E1, "keys": CLES} and a["ttl"] == push.GENERAL.ttl
+       and a["donnees"] == {"title": "PingMaster", "body": "Notification d'essai : tout fonctionne.", "lien": "/notifications",
+                            "categorie": "general"}, f"message web {a['donnees']}")
+    m = re.fullmatch(r"vapid t=([^,]+),k=([A-Za-z0-9_-]+)", a["entetes"]["Authorization"])
+    ok(m is not None and m.group(2) == VAPID_PUB and a["entetes"]["Urgency"] == "high", "en-têtes VAPID et urgence")
+    cle_pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), push.b64(m.group(2)))
+    claims = jwt.decode(m.group(1), cle_pub, algorithms=["ES256"], audience="https://fcm.googleapis.com",
+                        options={"verify_exp": False})
+    ok(claims == {"sub": push.SUJET, "aud": "https://fcm.googleapis.com", "exp": int(push.maintenant().timestamp()) + 12 * 3600},
+       f"jeton VAPID signé, propre au service {claims}")
+    aud_wns = next(x for x in web.appels if x["abonnement"]["endpoint"] == E4)["entetes"]["Authorization"]
+    ok(jwt.decode(re.match(r"vapid t=([^,]+),", aud_wns).group(1), cle_pub, algorithms=["ES256"],
+                  audience="https://wns2-par02p.notify.windows.com", options={"verify_exp": False})["aud"]
+       == "https://wns2-par02p.notify.windows.com", "aud = origine de chaque service")
+
+    # --- AH4. Catégories, PUSH_POUR et urgence comme sur Android
+    web.appels.clear()
+    pref("wp2", "annonces", 0)
+    push.diffuser(1, "annonces", "Annonce", "Texte", "/", comptes=(U["wp1"]["id"], U["wp2"]["id"]))
+    ok(E2 not in web.vers() and E1 in web.vers(), "catégorie coupée : ce navigateur n'est pas visé")
+    web.appels.clear()
+    push.diffuser(1, "messages", "Général", "Nouveau message", "/canal/1", comptes=(U["wp1"]["id"],), tag="canal-1")
+    ok({x["entetes"]["Urgency"] for x in web.appels} == {"normal"} and web.appels[0]["donnees"]["tag"] == "canal-1"
+       and web.appels[0]["ttl"] == push.PAR_CODE["messages"].ttl, "messages : urgence normale, tag transmis")
+    web.appels.clear()
+    os.environ["PUSH_POUR"] = str(U["wp2"]["id"])
+    push.diffuser(1, "sondages", "Sondage", "Vote", "/sondages", comptes=(U["wp1"]["id"], U["wp2"]["id"]))
+    os.environ.pop("PUSH_POUR")
+    ok(web.vers() == [E2], "PUSH_POUR s'applique aussi au web")
+
+    # --- AH5. Réponses du service : 404/410 = abonnement fini (désactivé) ; erreurs comptées ; sans VAPID : rien
+    web.appels.clear()
+    web.statuts = {E1: 410, E3: 500, E4: requests.ConnectionError("hors ligne")}
+    _, sortie = journal_de(push.diffuser, 1, "annonces", "A", "B", "/", (U["wp1"]["id"],))
+    ok(appareil_web(E1)[4] == 0 and appareil_web(E3)[4] == 1 and appareil_web(E4)[4] == 1,
+       "410 : abonnement désactivé ; 500 et réseau : gardé")
+    ok("erreurs {DeviceNotRegistered: 1, web HTTP 500: 1, web réseau: 1}" in sortie and "fcm" not in sortie,
+       f"journal : des compteurs, jamais l'adresse {sortie}")
+    web.statuts = {}
+    abonner("wp1", E1)
+    ok(appareil_web(E1)[4] == 1, "navigateur réabonné : de nouveau actif")
+    sql("UPDATE appareils SET cles = ? WHERE expo_token = ?", ("pas du json", E3))
+    _, sortie = journal_de(push.diffuser, 1, "annonces", "A", "B", "/", (U["wp1"]["id"],))
+    ok("web JSONDecodeError: 1" in sortie and appareil_web(E3)[4] == 1, "clés illisibles en base : erreur comptée, rien d'autre")
+    abonner("wp1", E3)
+    web.appels.clear()
+    os.environ.pop("VAPID_PRIVE")
+    _, sortie = journal_de(push.diffuser, 1, "annonces", "A", "B", "/", (U["wp1"]["id"],))
+    ok(web.appels == [] and "VAPID absente: 3" in sortie and "clé VAPID à vérifier" in sortie
+       and len(expo.messages()) > 0, "sans VAPID_PRIVE : aucun envoi web, alerte dans le journal ; Android continue")
+    os.environ["VAPID_PRIVE"] = VAPID
+
+    # --- AH6. Retrait sans session (déconnexion) avec l'adresse du navigateur
+    ok(post("/appareils/retrait", json={"token": E3}).json() == {"status": "retiré"} and appareil_web(E3) is None,
+       "retrait : abonnement effacé")
+    ok(post("/appareils/retrait", json={"token": "https://evil.test/x"}).json() == {"status": "retiré"}, "adresse inconnue")
+
+    # --- AH7. Vrai poster_web, sans réseau : chiffré aes128gcm pour ce navigateur, que lui seul déchiffre
+    session_w = FauxSession()
+    statut_w = poster_web_reel({"endpoint": E1, "keys": CLES}, '{"title": "Été 🏓"}', {"Urgency": "high"}, 3600,
+                               session=session_w)
+    url_w, delai_w, corps_w, h_w = session_w.appels[0]
+    clair = http_ece.decrypt(corps_w, private_key=NAV, auth_secret=push.b64(CLES["auth"]), version="aes128gcm")
+    ok(statut_w == 201 and url_w == E1 and delai_w == push.DELAI_COURT and h_w["ttl"] == "3600"
+       and h_w["content-encoding"] == "aes128gcm" and h_w["urgency"] == "high" and json.loads(clair) == {"title": "Été 🏓"},
+       "chiffrement : le navigateur retrouve le message")
+    ok(b"\xc3\x89t\xc3\xa9" not in corps_w, "rien en clair dans le corps envoyé")
+
+    # --- AH8. Suppression du compte : ses navigateurs aussi
+    ok(req("DELETE", "/moi", tok("wp2"), json={"mdp": MDP}).status_code == 200 and appareil_web(E2) is None,
+       "compte supprimé : abonnement effacé")
+
+push.poster_web = poster_web_reel
+os.environ.pop("VAPID_PRIVE", None)
 expo.vider()
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

@@ -295,6 +295,8 @@ Réalisé les 12 et 13/11/2026 : P1, P2 (photos chez Cloudinary comprises) et P3
 - **Lancement au club** : comptes du bureau et des entraîneurs créés en premier ; import des licenciés ; présentation en début de séance.
 - Le Play Store attendra l'ouverture aux autres clubs.
 
+Réalisé le 13/11/2026 : version web sur Render (site statique, `render.yaml`), notifications web (iPhone compris, iOS 16.4+), page publique `/installer`, APK partagé depuis Google Drive (le lien EAS expire après 14 jours), affiche A4 avec QR code ; décisions, mise en service et plan de lancement : `docs/plan/11-plan-lot8.md`.
+
 ---
 
 ## 4. Qualité et exploitation (au fil des lots)
@@ -328,5 +330,5 @@ Réalisé les 12 et 13/11/2026 : P1, P2 (photos chez Cloudinary comprises) et P3
 - [x] Règles de brûlage, mutés et étrangers applicables aux divisions des équipes du club en 2026-2027 → validées par Gabriel (JA1) le 12/11/2026 : `docs/plan/08-plan-lot5.md`, §1.
 - [ ] Groupes et créneaux d'entraînement réels du club.
 - [x] Photos dans l'app dès le lot 7 ou plus tard ? → Plus tard, dans un lot à part (12/11/2026) ; le droit à l'image est recueilli dès le lot 7.
-- [ ] Hébergeur de la version web.
+- [x] Hébergeur de la version web. → Render, site statique (13/11/2026) : `render.yaml`.
 - [ ] Données FFTT (si l'API est accordée) : les CGU excluent les « espaces réservés » ; décider si ces écrans restent visibles sans compte, ou faire valider le fonctionnement par la FFTT.

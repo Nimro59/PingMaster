@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { ScrollView, StyleSheet, Text } from 'react-native';
 import { Btn } from '@/components/ui/Btn';
 import { Group, Row } from '@/components/ui/Group';
@@ -8,6 +9,7 @@ import { Toggle } from '@/components/ui/Toggle';
 import { C, sp, type Tone } from '@/constants/theme';
 import { PERM_LABEL, useNotifs } from '@/hooks/useNotifs';
 import type { IconName } from '@/types';
+import { isWeb } from '@/utils/web';
 
 const ICON: Record<string, [IconName, Tone]> = {
   annonces: ['megaphone-outline', 'live'],
@@ -22,13 +24,14 @@ const ICON: Record<string, [IconName, Tone]> = {
 };
 
 export default function NotificationsScreen() {
+  const router = useRouter();
   const { prefs, perm, isTest, toggle, essai, enable, openSettings } = useNotifs();
 
   return (
     <Screen edges={['top', 'bottom']}>
       <Header back caption="Réglages" title="Notifications" />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
-        <Group title="Ce téléphone">
+        <Group title={isWeb ? 'Cet appareil' : 'Ce téléphone'}>
           <Row
             icon={perm === 'ok' ? 'notifications' : 'notifications-off-outline'}
             t={perm === 'ok' ? 'success' : 'muted'}
@@ -37,7 +40,9 @@ export default function NotificationsScreen() {
               perm === 'ask' ? (
                 <Btn label="Activer" size="sm" onPress={enable} />
               ) : perm === 'blocked' ? (
-                <Btn label="Réglages" size="sm" variant="secondary" onPress={openSettings} />
+                <Btn label={isWeb ? 'Comment faire' : 'Réglages'} size="sm" variant="secondary" onPress={openSettings} />
+              ) : perm === 'home' ? (
+                <Btn label="Comment faire" size="sm" variant="secondary" onPress={() => router.push('/installer')} />
               ) : undefined
             }
           />
@@ -59,7 +64,7 @@ export default function NotificationsScreen() {
         </Group>
         {!!prefs.err && <Notice text={prefs.err} />}
         <Text style={s.hint}>
-          Tes choix suivent ton compte, sur tous tes téléphones. Chaque canal de la discussion se suit ou se coupe avec sa
+          Tes choix suivent ton compte, sur tous tes appareils. Chaque canal de la discussion se suit ou se coupe avec sa
           cloche (Général est coupé au départ). Le texte des messages n’apparaît jamais dans une notification.
         </Text>
 

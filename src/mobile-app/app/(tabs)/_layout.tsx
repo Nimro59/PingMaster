@@ -4,6 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HapticTab } from '@/components/haptic-tab';
 import { C } from '@/constants/theme';
 import type { IconName } from '@/types';
+import { isWeb } from '@/utils/web';
+
+// The web clips a tab label to its box, where Android lets it overflow: a little more room there.
+const EXTRA = isWeb ? 6 : 0;
 
 const TABS: { name: string; title: string; icon: IconName; on: IconName }[] = [
   { name: 'index', title: 'Accueil', icon: 'home-outline', on: 'home' },
@@ -29,7 +33,7 @@ export default function TabLayout() {
           borderTopColor: C.divider,
           borderTopWidth: 1,
           elevation: 0,
-          height: 60 + bottom,
+          height: 60 + EXTRA + bottom,
           paddingTop: 6,
           paddingBottom: bottom + 6,
         },

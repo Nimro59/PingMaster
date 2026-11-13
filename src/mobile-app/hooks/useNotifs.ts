@@ -7,13 +7,30 @@ import type { Essai, Pref } from '@/types';
 import { tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
 import { askPerm, readPerm, registerPush, type Perm } from '@/utils/push';
+import { isIos, isWeb } from '@/utils/web';
 
-export const PERM_LABEL: Record<Perm, string> = {
-  ok: 'Activées sur ce téléphone',
-  ask: 'Pas encore activées sur ce téléphone',
-  blocked: 'Bloquées dans les réglages du téléphone',
-  off: 'Indisponibles ici (application Android uniquement)',
-};
+export const PERM_LABEL: Record<Perm, string> = isWeb
+  ? {
+      ok: 'Activées sur cet appareil',
+      ask: 'Pas encore activées sur cet appareil',
+      blocked: 'Bloquées dans les réglages du navigateur',
+      home: 'Ajoute PingMaster à l’écran d’accueil pour les activer',
+      off: 'Indisponibles dans ce navigateur',
+    }
+  : {
+      ok: 'Activées sur ce téléphone',
+      ask: 'Pas encore activées sur ce téléphone',
+      blocked: 'Bloquées dans les réglages du téléphone',
+      home: 'Indisponibles ici (application Android uniquement)',
+      off: 'Indisponibles ici (application Android uniquement)',
+    };
+
+// A web page cannot open the system settings: the steps are given instead.
+const BLOQUE = isIos
+  ? 'Réglages de l’iPhone → Notifications → PingMaster → Autoriser les notifications.'
+  : 'Touche le cadenas à gauche de l’adresse → Notifications → Autoriser, puis recharge la page.';
+
+const openSettings = () => (isWeb ? tell('Notifications bloquées', BLOQUE) : Linking.openSettings());
 
 export function usePerm() {
   const [perm, setPerm] = useState<Perm>('off');
@@ -43,9 +60,10 @@ export function useActiver() {
 const essaiMsg = (r: Essai) => {
   const errs = Object.keys(r.erreurs);
   if (errs.includes('InvalidCredentials')) return 'Clé Firebase absente ou mal déposée chez Expo (InvalidCredentials).';
+  if (errs.includes('VAPID absente')) return 'Notifications web pas encore activées sur le serveur (clé VAPID).';
   if (errs.length) return `Erreur d'envoi : ${errs.join(', ')}.`;
   if (r.ecartes && !r.acceptes) return 'Envois suspendus sur le serveur (mode d’essai).';
-  if (!r.appareils) return 'Aucun appareil enregistré : active les notifications sur ce téléphone.';
+  if (!r.appareils) return 'Aucun appareil enregistré : active les notifications sur cet appareil.';
   return `Envoyée à ${r.acceptes} appareil${r.acceptes > 1 ? 's' : ''}.`;
 };
 
@@ -86,5 +104,5 @@ export function useNotifs() {
 
   const enable = async () => setPerm(await activer());
 
-  return { prefs, perm, isTest, toggle, essai, enable, openSettings: () => Linking.openSettings() };
+  return { prefs, perm, isTest, toggle, essai, enable, openSettings };
 }

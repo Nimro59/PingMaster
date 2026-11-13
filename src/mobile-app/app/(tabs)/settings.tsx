@@ -14,12 +14,15 @@ import { C, gs, sp, txt } from '@/constants/theme';
 import { PERM_LABEL, usePerm } from '@/hooks/useNotifs';
 import { useSession } from '@/hooks/useSession';
 import { stamp } from '@/utils/fmt';
+import { isWeb } from '@/utils/web';
 
 const VERSION = Constants.expoConfig?.version ?? '';
 
 // Only an update downloaded with `eas update` is dated: the bundle shipped in the APK has an id too.
-const MAJ =
-  !Updates.isEmbeddedLaunch && Updates.updateId && Updates.createdAt
+// The web version is rebuilt at each push: Render gives the commit (EXPO_PUBLIC_WEB_BUILD in render.yaml).
+const MAJ = isWeb
+  ? `version web${process.env.EXPO_PUBLIC_WEB_BUILD ? ` · ${process.env.EXPO_PUBLIC_WEB_BUILD.slice(0, 8)}` : ''}`
+  : !Updates.isEmbeddedLaunch && Updates.updateId && Updates.createdAt
     ? `${stamp(Updates.createdAt)} · ${Updates.updateId.slice(0, 8)}`
     : 'version intégrée';
 
@@ -185,6 +188,13 @@ export default function SettingsScreen() {
             label="Nouveautés"
             sub="Ce qui a changé à chaque mise à jour"
             onPress={() => router.push('/nouveautes')}
+          />
+          <Row
+            icon="phone-portrait-outline"
+            t="primary"
+            label="Installer sur un autre appareil"
+            sub="Android, iPhone ou ordinateur ; le lien à partager"
+            onPress={() => router.push('/installer')}
           />
         </Group>
 

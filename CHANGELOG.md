@@ -2,6 +2,30 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.11.0] — Lot 8 : accès iPhone (version web) et diffusion au club — 2026-11-13
+
+**Pas de nouvel APK** : `eas update` pour Android ; la version web est un site statique Render (`render.yaml`).
+L'API passe en 1.11.0 ; nouvelle dépendance Python `pywebpush` (avec `cryptography`, `py-vapid`, `http_ece`,
+`aiohttp`). À configurer : variable Render `VAPID_PRIVE` (sans elle, pas de notification web : `503` sur la clé).
+Décisions, mise en service et plan de lancement : `docs/plan/11-plan-lot8.md`.
+
+### Serveur
+- Migration 11 « web_push » : colonne `appareils.cles` (clés de chiffrement d'un navigateur).
+- Notifications web (Web Push signé VAPID, chiffrement aes128gcm) envoyées avec les mêmes catégories, préférences,
+  limites et `PUSH_POUR` qu'Android ; abonnement expiré (`404`/`410`) désactivé ; aucune adresse ni clé dans le
+  journal.
+- `GET /moi/notifications/web` (clé publique) ; `POST /moi/appareils` accepte `plateforme: "web"` et ses clés,
+  seulement vers les services Web Push connus ; `/appareils/retrait` accepte l'adresse d'un navigateur.
+
+### Application
+- Version web installable (PWA) : manifeste, icônes, plein écran sur iPhone, pas de zoom sur les champs, colonne
+  centrée sur ordinateur, barre d'onglets corrigée ; service worker pour les notifications.
+- Notifications dans le navigateur (iPhone depuis l'écran d'accueil, iOS 16.4+) : Réglages → Notifications, aide
+  quand elles sont bloquées ou quand l'app n'est pas encore sur l'écran d'accueil.
+- Page publique `/installer` (Android, iPhone, ordinateur ; lien de l'APK ; partage) ; carte d'installation sur la
+  connexion et l'accueil d'un navigateur de téléphone ; Réglages → « Installer sur un autre appareil ».
+- Affiche A4 avec QR code : `docs/diffusion/affiche.js`. Confidentialité et « Quoi de neuf » mis à jour.
+
 ## [1.10.0] — Fin du lot 7 : photos et salle ouverte — 2026-11-13
 
 **Pas de nouvel APK** : `eas update`. L'API passe en 1.10.0 ; nouvelle dépendance Python `cloudinary` (pure Python).

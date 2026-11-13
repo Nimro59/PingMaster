@@ -3,6 +3,16 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot8',
+    date: '13/11/2026',
+    titre: 'PingMaster sur iPhone et sur ordinateur',
+    items: [
+      'Version web : les membres sur iPhone l’ajoutent à l’écran d’accueil depuis Safari, et l’app fonctionne aussi dans le navigateur d’un ordinateur.',
+      'Notifications sur iPhone (iOS 16.4 ou plus récent) et dans les navigateurs, avec les mêmes réglages que sur Android.',
+      'Installer sur un autre appareil (Réglages) : les étapes pour Android, iPhone et ordinateur, et le lien à partager aux membres.',
+    ],
+  },
+  {
     cle: 'lot7-photos',
     date: '13/11/2026',
     titre: 'Photos et salle ouverte',

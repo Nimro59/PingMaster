@@ -10,6 +10,7 @@ import { Notice } from '@/components/ui/Notice';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { Toggle } from '@/components/ui/Toggle';
+import { InstallCard } from '@/components/club/InstallCard';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { MIN_MDP } from '@/hooks/useMdp';
 import { useSession } from '@/hooks/useSession';
@@ -76,6 +77,8 @@ export default function Bienvenue() {
               Entraînements, compétitions et vie du club, réunis dans une seule application.
             </Text>
           </View>
+
+          <InstallCard />
 
           <Segmented opts={MODES} value={mode} onChange={onMode} />
 

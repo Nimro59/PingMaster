@@ -21,7 +21,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="PingMaster API", version="1.10.0", lifespan=lifespan)
+app = FastAPI(title="PingMaster API", version="1.11.0", lifespan=lifespan)
 
 # Ajouté avant CORS, donc à l'intérieur : ses refus (413, 411) portent aussi les en-têtes CORS
 app.add_middleware(licencies.LimiteEnvoi)

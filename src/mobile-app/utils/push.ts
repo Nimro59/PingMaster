@@ -4,19 +4,24 @@ import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { api } from '@/hooks/useApi';
+import { isIos, isWeb } from '@/utils/web';
+import { webForget, webSubscribe, type Abonnement } from '@/utils/webpush';
 
-// Remote push only works in the Android APK on a real phone (web throws, Expo Go dropped it in SDK 53).
-export const isPushOk =
+// Remote push: the Android APK on a real phone (Expo Go dropped it in SDK 53), or a browser with Web Push.
+// An iPhone only gets Web Push once PingMaster is added to its home screen (iOS 16.4 or later).
+export const isAndroidPush =
   Platform.OS === 'android' && Device.isDevice && Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
+const isWebPush =
+  isWeb && typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+export const isPushOk = isAndroidPush || isWebPush;
 
-export type Perm = 'ok' | 'ask' | 'blocked' | 'off';
+// home: iPhone in a Safari tab, where notifications only exist after « Sur l'écran d'accueil ».
+export type Perm = 'ok' | 'ask' | 'blocked' | 'home' | 'off';
 
 type Cache = { token: string; uid: number; day: string };
 
 const CACHE = 'pm_push';
 const PENDING = 'pm_push_retrait';
-const LATER = 'pm_push_plus_tard';
-const LATER_DAYS = 14;
 
 const { HIGH, DEFAULT } = Notifications.AndroidImportance;
 
@@ -38,12 +43,14 @@ const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|sea
 
 export const isSafeLink = (lien: unknown): lien is string => typeof lien === 'string' && LINK.test(lien);
 
+const WEB_PERM: Record<NotificationPermission, Perm> = { granted: 'ok', default: 'ask', denied: 'blocked' };
+
 let screen = '';
 export const setScreen = (path: string) => {
   screen = path;
 };
 
-if (isPushOk) {
+if (isAndroidPush) {
   try {
     Notifications.setNotificationHandler({
       handleNotification: async n => {
@@ -74,14 +81,15 @@ async function write(key: string, v: unknown) {
 }
 
 export async function setupChannels() {
-  if (!isPushOk) return;
+  if (!isAndroidPush) return;
   try {
     await Promise.all(CHANNELS.map(([id, name, importance]) => Notifications.setNotificationChannelAsync(id, { name, importance })));
   } catch {}
 }
 
 export async function readPerm(): Promise<Perm> {
-  if (!isPushOk) return 'off';
+  if (isWebPush) return WEB_PERM[Notification.permission] ?? 'off';
+  if (!isAndroidPush) return isWeb && isIos ? 'home' : 'off';
   try {
     const p = await Notifications.getPermissionsAsync();
     return p.granted ? 'ok' : p.canAskAgain ? 'ask' : 'blocked';
@@ -91,7 +99,15 @@ export async function readPerm(): Promise<Perm> {
 }
 
 export async function askPerm(): Promise<Perm> {
-  if (!isPushOk) return 'off';
+  // A browser only shows its prompt during the tap itself: nothing may be awaited before it.
+  if (isWebPush) {
+    try {
+      return WEB_PERM[await Notification.requestPermission()] ?? 'off';
+    } catch {
+      return 'off';
+    }
+  }
+  if (!isAndroidPush) return readPerm();
   try {
     await setupChannels();
     const p = await Notifications.requestPermissionsAsync();
@@ -101,10 +117,11 @@ export async function askPerm(): Promise<Perm> {
   }
 }
 
-async function fetchToken(): Promise<string | null> {
+async function fetchToken(): Promise<Abonnement | null> {
+  if (isWebPush) return webSubscribe();
   try {
     const projectId = Constants.easConfig?.projectId;
-    return (await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)).data;
+    return { token: (await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)).data };
   } catch {
     return null;
   }
@@ -126,7 +143,7 @@ async function retire(token: string) {
   } catch {}
 }
 
-// Without permission, never ask Expo for a token: that call sends phone identifiers to the United States.
+// Without permission, never ask Expo or the browser for a token: that call sends device identifiers to the United States.
 export const registerPush = (uid: number, force: boolean, isCurrent: () => boolean) =>
   enqueue(async () => {
     const cache = await read<Cache>(CACHE);
@@ -135,22 +152,23 @@ export const registerPush = (uid: number, force: boolean, isCurrent: () => boole
       return;
     }
     if (!force && cache?.uid === uid && cache.day === today()) return;
-    const token = await fetchToken();
-    if (!token || !isCurrent()) return;
+    const ab = await fetchToken();
+    if (!ab || !isCurrent()) return;
     try {
-      await api.post('/moi/appareils', { token, plateforme: 'android' });
-      await write(CACHE, { token, uid, day: today() });
-      if ((await read<string>(PENDING)) === token) await write(PENDING, null);
+      await api.post('/moi/appareils', { token: ab.token, plateforme: isWeb ? 'web' : 'android', cles: ab.cles });
+      await write(CACHE, { token: ab.token, uid, day: today() });
+      if ((await read<string>(PENDING)) === ab.token) await write(PENDING, null);
     } catch {}
   });
 
 const dismiss = async () => {
+  if (isWebPush) return webForget();
   try {
     await Notifications.dismissAllNotificationsAsync();
   } catch {}
 };
 
-// Voluntary logout: the phone stops receiving this account's notifications, even offline (retried at next launch).
+// Voluntary logout: the device stops receiving this account's notifications, even offline (retried at next launch).
 export const pushOut = () =>
   enqueue(async () => {
     if (!isPushOk) return;
@@ -176,10 +194,3 @@ export const flushPending = () =>
       await write(PENDING, null);
     } catch {}
   });
-
-export async function isLater() {
-  const until = await read<number>(LATER);
-  return !!until && until > Date.now();
-}
-
-export const setLater = () => write(LATER, Date.now() + LATER_DAYS * 86400000);

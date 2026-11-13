@@ -3,13 +3,14 @@ import * as NavigationBar from 'expo-navigation-bar';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import 'react-native-reanimated';
 import { Btn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { C } from '@/constants/theme';
 import { usePush } from '@/hooks/usePush';
 import { SessionProvider, useSession } from '@/hooks/useSession';
+import { isWeb } from '@/utils/web';
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -36,10 +37,18 @@ export default function RootLayout() {
     NavigationBar.setBackgroundColorAsync('#ffffff00');
   }, []);
 
+  // On a computer, the phone layout stays a centred column instead of stretching across the screen.
+  const { width } = useWindowDimensions();
+  const isWide = isWeb && width > 720;
+
   return (
     <SessionProvider>
       <ThemeProvider value={navTheme}>
-        <RootStack />
+        <View style={s.shell}>
+          <View style={[s.shell, isWide && s.wide]}>
+            <RootStack />
+          </View>
+        </View>
         <StatusBar style="light" />
       </ThemeProvider>
     </SessionProvider>
@@ -115,10 +124,13 @@ function RootStack() {
         <Stack.Screen name="bienvenue" />
       </Stack.Protected>
       <Stack.Screen name="confidentialite" />
+      <Stack.Screen name="installer" />
     </Stack>
   );
 }
 
 const s = StyleSheet.create({
   boot: { flex: 1, justifyContent: 'center', backgroundColor: C.bgMain },
+  shell: { flex: 1, backgroundColor: C.bgMain },
+  wide: { width: '100%', maxWidth: 520, alignSelf: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: C.divider },
 });

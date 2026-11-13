@@ -904,6 +904,12 @@ def _photos_salle(cursor):
     ajouter_colonne(cursor, "utilisateurs", "porte_cle INTEGER DEFAULT 0")
 
 
+def _web_push(cursor):
+    """Lot 8 : navigateurs abonnés (plateforme « web ») ; expo_token porte alors l'adresse d'envoi du navigateur,
+    cles ses clés de chiffrement (JSON p256dh et auth). NULL pour Android."""
+    ajouter_colonne(cursor, "appareils", "cles TEXT")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -928,6 +934,7 @@ MIGRATIONS = [
     (8, "vie_du_club", _vie_du_club),
     (9, "tenues_sondages", _tenues_sondages),
     (10, "photos_salle", _photos_salle),
+    (11, "web_push", _web_push),
 ]
 
 

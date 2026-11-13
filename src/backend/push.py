@@ -1,13 +1,16 @@
-"""Notifications push : envoi par l'API Expo, en tâche de fond, sans donnée personnelle dans le journal.
+"""Notifications push, en tâche de fond, sans donnée personnelle dans le journal : téléphones Android par l'API Expo,
+navigateurs (version web, iPhone compris) par le protocole Web Push signé VAPID.
 
 Variables d'environnement, relues à chaque envoi :
 - PUSH_POUR         : absente ou vide = tout le monde ; « aucun » = aucun envoi ; « 12,57 » = seulement ces comptes ;
                       toute autre valeur = aucun envoi (mode d'essai et arrêt d'urgence) ;
-- EXPO_ACCESS_TOKEN : si elle existe, en-tête « Authorization: Bearer » (sécurité renforcée d'Expo).
+- EXPO_ACCESS_TOKEN : si elle existe, en-tête « Authorization: Bearer » (sécurité renforcée d'Expo) ;
+- VAPID_PRIVE       : clé privée P-256 brute en base64url (32 octets) ; sans elle, aucune notification web.
 
-poster(), attendre() et maintenant() sont remplacées dans les tests (aucun réseau, horloge réglable) :
+poster(), poster_web(), attendre() et maintenant() sont remplacées dans les tests (aucun réseau, horloge réglable) :
 le module les appelle toujours par leur nom, le remplacement est donc vu partout.
 """
+import base64
 import json
 import os
 import re
@@ -19,7 +22,11 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import requests
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import BackgroundTasks
+from py_vapid import Vapid02
+from pywebpush import WebPusher
 
 from database import get_db_connection, rows
 
@@ -40,6 +47,9 @@ APPAREIL_GARDE = timedelta(days=180)
 JOUR = 24 * 3600
 FCM = {"InvalidCredentials", "MismatchSenderId"}
 DESINSCRIT = "UPDATE appareils SET actif = 0 WHERE id = ? AND maj_le <= ?"
+# Contact exigé par les services Web Push (Apple refuse un « sub » absent) : l'adresse publique de l'API
+SUJET = "https://pingmaster-api.onrender.com"
+FINS_WEB = {404, 410}  # abonnement expiré ou retiré par le navigateur
 
 
 class Categorie(NamedTuple):
@@ -81,6 +91,12 @@ def poster(url: str, corps: Any, entetes: Dict[str, str], delai: Tuple[int, int]
         return r.status_code, r.json()
     except ValueError:
         return r.status_code, None
+
+
+def poster_web(abonnement: dict, donnees: str, entetes: Dict[str, str], ttl: int, session: Any = None) -> int:
+    """Seul appel réseau du web : chiffre le message pour ce navigateur (aes128gcm) et renvoie le statut HTTP."""
+    pousseur = WebPusher(abonnement, requests_session=session)
+    return pousseur.send(donnees, entetes, ttl=ttl, content_encoding="aes128gcm", timeout=DELAI_COURT).status_code
 
 
 def attendre(secondes: float):
@@ -179,6 +195,8 @@ def _dico(c: Dict[str, int]) -> str:
 def _alerte_fcm(erreurs: Dict[str, int]):
     if erreurs.keys() & FCM:
         print("[notif] configuration FCM à vérifier (clé FCM v1 chez Expo)")
+    if erreurs.keys() & {"VAPID absente", "web HTTP 401", "web HTTP 403"}:
+        print("[notif] clé VAPID à vérifier (variable VAPID_PRIVE sur Render)")
 
 
 @dataclass
@@ -224,7 +242,8 @@ def _marques(n: int) -> str:
 def _appareils(cursor, club_id: int, cat: Categorie, comptes: Optional[Sequence[int]], sauf: Sequence[int]) -> List[dict]:
     """Compte du club et actif ; appareil actif dont la session n'a pas été coupée (même contrôle que securite.py) ;
     catégorie active, ou son défaut sans choix enregistré (general : toujours)."""
-    query = ("SELECT a.id, a.utilisateur_id, a.expo_token FROM appareils a JOIN utilisateurs u ON u.id = a.utilisateur_id "
+    query = ("SELECT a.id, a.utilisateur_id, a.expo_token, a.plateforme, a.cles FROM appareils a "
+             "JOIN utilisateurs u ON u.id = a.utilisateur_id "
              "WHERE u.club_id = ? AND u.actif = 1 AND a.actif = 1 AND a.version = u.jeton_version")
     params: List[Any] = [club_id]
     if cat.code != GENERAL.code:
@@ -364,12 +383,15 @@ def _tickets(cursor, lot: List[dict], rep: Any, bilan: Bilan) -> List[str]:
 
 def _envoyer(conn, cat: Categorie, appareils: List[dict], titre: str, corps: str, lien: str, tag: Optional[str],
              bilan: Bilan) -> List[str]:
-    """Par lots de 100. Renvoie les tickets acceptés."""
-    # Jamais de transaction ouverte pendant un appel à Expo (jusqu'à 51 s avec les essais) : sous PostgreSQL, même la
+    """Android par lots de 100 chez Expo, puis les navigateurs un par un. Renvoie les tickets Expo acceptés."""
+    # Jamais de transaction ouverte pendant un appel réseau (jusqu'à 51 s avec les essais) : sous PostgreSQL, même la
     # lecture des destinataires en ouvre une, et ses verrous feraient attendre une migration, puis toutes les routes
     conn.commit()
     cursor = conn.cursor()
     bilan.appareils += len(appareils)
+    web = [a for a in appareils if a.get("plateforme") == "web"]
+    appareils = [a for a in appareils if a.get("plateforme") != "web"]
+    _envoyer_web(conn, cat, web, titre, corps, lien, tag, bilan)
     tickets: List[str] = []
     for i in range(0, len(appareils), PAR_ENVOI):
         lot = appareils[i:i + PAR_ENVOI]
@@ -392,6 +414,75 @@ def _envoyer(conn, cat: Categorie, appareils: List[dict], titre: str, corps: str
             bilan.erreurs[_echec(statut, rep)] += len(lot)
         conn.commit()
     return tickets
+
+
+# ---------------------------------------------------------------------------
+# Web Push (version web, iPhone compris) : un envoi par navigateur, chiffré pour lui ; pas de reçu à relire
+# ---------------------------------------------------------------------------
+def b64(texte: str) -> bytes:
+    """base64url, avec ou sans « = » final ; ValueError si le texte est illisible."""
+    return base64.urlsafe_b64decode(texte + "=" * (-len(texte) % 4))
+
+
+def cle_vapid() -> Optional[Tuple[Vapid02, str]]:
+    """(clé de signature, clé publique en base64url pour le navigateur) ; None si VAPID_PRIVE est absente ou illisible."""
+    try:
+        octets = b64((os.getenv("VAPID_PRIVE") or "").strip())
+        if len(octets) != 32:
+            return None
+        prive = ec.derive_private_key(int.from_bytes(octets, "big"), ec.SECP256R1())
+    except (ValueError, TypeError):
+        return None
+    publique = prive.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    return Vapid02(private_key=prive), base64.urlsafe_b64encode(publique).rstrip(b"=").decode()
+
+
+def message_web(cat: Categorie, titre: str, corps: str, lien: str, tag: Optional[str] = None) -> str:
+    """Lu par public/sw.js de l'app ; mêmes règles que message_expo() (aucune donnée de personne), bien sous 4 Ko."""
+    m = {"title": _court(titre, MAX_TITRE), "body": _court(corps, MAX_CORPS), "lien": lien, "categorie": cat.code}
+    if tag:
+        m["tag"] = tag
+    return json.dumps(m, ensure_ascii=False)
+
+
+def _origine(url: str) -> str:
+    return "/".join(url.split("/", 3)[:3])
+
+
+def _envoyer_web(conn, cat: Categorie, appareils: List[dict], titre: str, corps: str, lien: str, tag: Optional[str],
+                 bilan: Bilan):
+    if not appareils:
+        return
+    vapid = cle_vapid()
+    if vapid is None:
+        bilan.erreurs["VAPID absente"] += len(appareils)
+        return
+    donnees, t = message_web(cat, titre, corps, lien, tag), horodatage()
+    expire = int(maintenant().timestamp()) + 12 * 3600
+    desinscrits = []
+    for a in appareils:
+        try:
+            # Jeton VAPID propre à chaque service (aud = son origine) ; « high » : livré même en économie d'énergie
+            entetes = {"Urgency": "high" if cat.priorite == "high" else "normal",
+                       **vapid[0].sign({"sub": SUJET, "aud": _origine(a["expo_token"]), "exp": expire})}
+            statut = poster_web({"endpoint": a["expo_token"], "keys": json.loads(a.get("cles") or "")}, donnees,
+                                entetes, cat.ttl)
+        except requests.RequestException:
+            bilan.erreurs["web réseau"] += 1
+            continue
+        except Exception as e:
+            # Clés illisibles : le navigateur se réabonne à son lancement suivant. Jamais le message (il cite l'adresse)
+            bilan.erreurs[f"web {type(e).__name__}"] += 1
+            continue
+        if 200 <= statut < 300:
+            bilan.acceptes += 1
+        elif statut in FINS_WEB:
+            bilan.erreurs["DeviceNotRegistered"] += 1
+            desinscrits.append((a["id"], t))
+        else:
+            bilan.erreurs[f"web HTTP {statut}"] += 1
+    conn.cursor().executemany(DESINSCRIT, desinscrits)
+    conn.commit()
 
 
 # ---------------------------------------------------------------------------

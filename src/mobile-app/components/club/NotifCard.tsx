@@ -5,23 +5,25 @@ import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { C, gs, sp, txt } from '@/constants/theme';
 import { useActiver, usePerm } from '@/hooks/useNotifs';
-import { isLater, setLater } from '@/utils/push';
+import { isLater, setLater } from '@/utils/later';
 
-// Never on first launch or on the login screen: shown on the home screen while Android can still ask.
+const LATER = 'pm_push_plus_tard';
+
+// Never on first launch or on the login screen: shown on the home screen while the device can still ask.
 export function NotifCard() {
   const { perm, setPerm } = usePerm();
   const activer = useActiver();
   const [isHidden, setHidden] = useState(true);
 
   useEffect(() => {
-    isLater().then(setHidden);
+    isLater(LATER).then(setHidden);
   }, []);
 
   if (perm !== 'ask' || isHidden) return null;
 
   const later = () => {
     setHidden(true);
-    setLater();
+    setLater(LATER);
   };
 
   return (

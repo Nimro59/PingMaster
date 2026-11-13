@@ -6,6 +6,7 @@ import { EventSheet } from '@/components/club/EventSheet';
 import { IdentitySheet } from '@/components/club/IdentitySheet';
 import { NewsSheet } from '@/components/club/NewsSheet';
 import { NextEvent } from '@/components/club/NextEvent';
+import { InstallCard } from '@/components/club/InstallCard';
 import { NotifCard } from '@/components/club/NotifCard';
 import { PostCard } from '@/components/club/PostCard';
 import { SalleCard } from '@/components/club/SalleCard';
@@ -189,6 +190,7 @@ export default function Home() {
         ItemSeparatorComponent={Gap}
         ListHeaderComponent={
           <View style={s.head}>
+            <InstallCard />
             <NotifCard />
             {todos.length > 0 && (
               <Group title="Aujourd’hui · à faire">
