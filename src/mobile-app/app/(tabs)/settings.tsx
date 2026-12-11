@@ -83,6 +83,13 @@ export default function SettingsScreen() {
 
         <Group title="Outils">
           <Row
+            icon="analytics-outline"
+            t="live"
+            label="Analyse vidéo"
+            sub="Vitesse, effet et rebonds de la balle"
+            onPress={() => router.push('/analyse')}
+          />
+          <Row
             icon="shirt-outline"
             t="accent"
             label="Tenues du club"

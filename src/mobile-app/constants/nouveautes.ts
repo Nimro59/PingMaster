@@ -3,6 +3,16 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot9',
+    date: '12/12/2026',
+    titre: 'Analyse vidéo de la balle',
+    items: [
+      'Analyse vidéo (Réglages, Outils) : filme un échange au ralenti, téléphone posé sur le côté de la table, et retrouve la vitesse de chaque coup.',
+      'L’effet estimé (lifté ou coupé, avec sa force), la hauteur au-dessus du filet et la carte des rebonds sur la table.',
+      'Rejeu au ralenti avec la trace de la balle. Tout se calcule sur ton appareil : la vidéo n’est ni envoyée ni enregistrée.',
+    ],
+  },
+  {
     cle: 'lot8',
     date: '13/11/2026',
     titre: 'PingMaster sur iPhone et sur ordinateur',

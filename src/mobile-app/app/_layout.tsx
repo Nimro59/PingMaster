@@ -1,6 +1,6 @@
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import * as NavigationBar from 'expo-navigation-bar';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
@@ -15,6 +15,9 @@ import { isWeb } from '@/utils/web';
 export const unstable_settings = {
   anchor: '(tabs)',
 };
+
+// Pages open to everyone show at once, without waiting for the server to wake up.
+const PUBLIC = ['/installer', '/analyse', '/confidentialite'];
 
 const navTheme = {
   ...DarkTheme,
@@ -57,6 +60,7 @@ export default function RootLayout() {
 
 function RootStack() {
   const router = useRouter();
+  const path = usePathname();
   const { moi, isReady, isAuth, isNew, err, refresh, clearNew } = useSession();
   const isMdp = !!moi?.doit_changer_mdp;
   usePush();
@@ -68,7 +72,7 @@ function RootStack() {
     router.push('/qui');
   }, [isAuth, isNew, clearNew, router]);
 
-  if (!isReady) {
+  if (!isReady && !PUBLIC.includes(path)) {
     return (
       <View style={s.boot}>
         {err ? (
@@ -125,6 +129,7 @@ function RootStack() {
       </Stack.Protected>
       <Stack.Screen name="confidentialite" />
       <Stack.Screen name="installer" />
+      <Stack.Screen name="analyse" />
     </Stack>
   );
 }

@@ -2,6 +2,24 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## Lot 9 : analyse vidéo de la balle — 2026-12-12
+
+**API inchangée (1.11.0), pas de nouvel APK** : le site web se reconstruit au push, `eas update` pour Android.
+Décisions, conseils de tournage, essais et limites : `docs/plan/12-plan-lot9.md`.
+
+### Application
+- Page publique `/analyse` (version web) : vitesse de chaque coup, effet estimé (lifté ou coupé, force, incertitude),
+  hauteur au-dessus du filet et rebonds, à partir d'une vidéo au ralenti ; rejeu ×8, ×4 ou en temps réel avec la
+  trace de la balle. Tout se calcule dans le navigateur : la vidéo n'est ni envoyée ni enregistrée.
+- Calage sur les 4 coins de la table (loupe, haut du filet facultatif), choix de la cadence de tournage, alerte quand
+  la cadence ne colle pas avec la chute de la balle (ralenti enregistré à vitesse normale).
+- Android : Réglages → Outils → « Analyse vidéo » ouvre la page dans le navigateur, avec le guide « Bien filmer ».
+- Les pages publiques (`/installer`, `/analyse`, `/confidentialite`) s'affichent sans attendre le réveil du serveur.
+- Moteur `utils/traceur/` (calage, repérage, suivi, modèle physique) et banc d'essai `scripts/traceur-essai.ts`.
+
+### Site web
+- `render.yaml` : `media-src 'self' blob:` ajouté à la politique de sécurité du contenu (lecture de la vidéo choisie).
+
 ## [1.11.0] — Lot 8 : accès iPhone (version web) et diffusion au club — 2026-11-13
 
 **Pas de nouvel APK** : `eas update` pour Android ; la version web est un site statique Render (`render.yaml`).

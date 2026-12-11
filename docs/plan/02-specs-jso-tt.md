@@ -299,6 +299,17 @@ Réalisé le 13/11/2026 : version web sur Render (site statique, `render.yaml`),
 
 ---
 
+### Lot 9 — Analyse vidéo de la balle (traceur)
+
+- **But** : à partir d'une vidéo filmée au ralenti au club, mesurer la vitesse de chaque coup, estimer l'effet (lifté ou coupé, et sa force), la hauteur au-dessus du filet et les rebonds sur la table ; revoir l'échange au ralenti avec la trace de la balle.
+- **Calcul sur l'appareil** : dans le navigateur du téléphone (page publique `/analyse` de la version web) ; l'application Android y renvoie. Pas de serveur, pas de nouvel APK.
+- **Données** : rien n'est envoyé ni enregistré ; rappel du droit à l'image avant de filmer (pour un mineur, accord des parents).
+- Plus tard : geste du joueur (pose détectée sur l'appareil), effet latéral, analyse gardée dans la fiche du joueur avec son accord.
+
+Réalisé le 12/12/2026 : vitesse, effet estimé et rebonds, calage sur les coins de la table, rejeu avec la trace ; validé sur des vidéos de synthèse, à régler sur de vraies vidéos du club ; décisions, conseils de tournage, essais et limites : `docs/plan/12-plan-lot9.md`.
+
+---
+
 ## 4. Qualité et exploitation (au fil des lots)
 
 - **Intégration continue** : workflow GitHub Actions (gratuit) qui lance `tests/test_api.py`, `tsc` et `lint` à chaque push.
