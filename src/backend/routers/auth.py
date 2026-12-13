@@ -5,10 +5,12 @@ from typing import Annotated, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
+import mdp as politique
 from comptes import admins_actifs, compte, profil
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one
-from securite import (a_le_role, creer_jeton, est_admin_email, hacher, normaliser_code, noter_echec,
-                      utilisateur_courant, verifier, verifier_factice, verifier_limite)
+from securite import (TEMP_EXPIRE, a_le_role, creer_jeton, est_admin_email, hacher, journaliser, liberer, mdp_temp_expire,
+                      normaliser_code, noter_echec, reserver, utilisateur_courant, verifier, verifier_factice,
+                      verifier_limite)
 
 router = APIRouter()
 
@@ -64,12 +66,15 @@ def session(cursor, u: dict) -> dict:
 
 @router.post("/auth/inscription")
 def inscription(data: InscriptionModel, request: Request):
-    verifier_limite(request)
+    verifier_limite(request, famille="code")
     if not data.consentement:
         raise HTTPException(status_code=400, detail="Tu dois accepter la politique de confidentialité.")
     email = data.email.strip().lower()
     if not EMAIL.match(email):
         raise HTTPException(status_code=400, detail="Adresse e-mail invalide.")
+    motif = politique.refus(data.mdp, email, data.prenom, data.nom)
+    if motif:
+        raise HTTPException(status_code=400, detail=motif)
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -80,10 +85,12 @@ def inscription(data: InscriptionModel, request: Request):
             if not admin:
                 raise HTTPException(status_code=400, detail="Le club n'a pas encore ouvert les inscriptions.")
         elif not verifier(normaliser_code(data.code_club), code_hash):
-            noter_echec(request)
+            noter_echec(request, famille="code")
+            journaliser("code_club_invalide", request)
             raise HTTPException(status_code=400, detail="Code club invalide.")
         cursor.execute("SELECT id FROM utilisateurs WHERE email = ?", (email,))
         if cursor.fetchone():
+            noter_echec(request, famille="code")  # chercher les e-mails inscrits coûte aussi des essais
             raise HTTPException(status_code=409, detail="Un compte existe déjà avec cet e-mail.")
         try:
             uid = insert(
@@ -93,6 +100,7 @@ def inscription(data: InscriptionModel, request: Request):
                 (email, hacher(data.mdp), data.prenom, data.nom, "admin" if admin else "membre"),
             )
             conn.commit()
+            journaliser("secours_admin" if admin else "inscription", request, utilisateur_id=uid)
         except INTEGRITY_ERRORS:
             conn.rollback()
             raise HTTPException(status_code=409, detail="Un compte existe déjà avec cet e-mail.")
@@ -104,7 +112,7 @@ def inscription(data: InscriptionModel, request: Request):
 @router.post("/auth/connexion")
 def connexion(data: ConnexionModel, request: Request):
     email = data.email.strip().lower()
-    verifier_limite(request, email)
+    tentative = reserver(request, email)
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -113,17 +121,22 @@ def connexion(data: ConnexionModel, request: Request):
         if u is None:
             verifier_factice(data.mdp)
         if u is None or not verifier(data.mdp, u["mdp_hash"]):
-            noter_echec(request, email)
+            journaliser("connexion_echec", request, utilisateur_id=u["id"] if u else None)
             raise HTTPException(status_code=401, detail="E-mail ou mot de passe incorrect.")
+        liberer(tentative)
         if not u["actif"]:
             raise HTTPException(status_code=403, detail="Ce compte est désactivé.")
+        if mdp_temp_expire(u):
+            journaliser("mdp_temporaire_expire", request, utilisateur_id=u["id"])
+            raise HTTPException(status_code=401, detail=TEMP_EXPIRE)
         secours = est_admin_email(email) and admins_actifs(cursor, u["club_id"]) == 0
-        role = "admin" if secours else u["role"]
-        cursor.execute(
-            "UPDATE utilisateurs SET role = ?, derniere_connexion = CURRENT_TIMESTAMP WHERE id = ?",
-            (role, u["id"]),
-        )
+        if secours:
+            cursor.execute("UPDATE utilisateurs SET role = 'admin' WHERE id = ?", (u["id"],))
+        # Seule la date change sinon : un changement de rôle fait au même instant n'est pas écrasé
+        cursor.execute("UPDATE utilisateurs SET derniere_connexion = CURRENT_TIMESTAMP WHERE id = ?", (u["id"],))
         conn.commit()
+        if secours or u["role"] in ("bureau", "admin"):
+            journaliser("secours_admin" if secours else "connexion_privilegiee", request, utilisateur_id=u["id"])
         return session(cursor, compte(cursor, u["id"]))
     finally:
         conn.close()
@@ -167,20 +180,46 @@ def modifier_moi(data: ProfilModel, u: dict = Depends(utilisateur_courant)):
 
 
 @router.post("/moi/mdp")
-def changer_mdp(data: MdpModel, u: dict = Depends(utilisateur_courant)):
-    """Nouveau mot de passe : les autres appareils sont déconnectés, celui-ci reçoit un nouveau jeton."""
+def changer_mdp(data: MdpModel, request: Request, u: dict = Depends(utilisateur_courant)):
+    """Nouveau mot de passe : les autres appareils sont déconnectés, celui-ci reçoit un nouveau jeton.
+    L'ancien mot de passe est exigé, avec le même plafond d'essais qu'une connexion (jeton volé)."""
+    tentative = reserver(request, str(u["id"]), "compte")
     if not verifier(data.ancien, u["mdp_hash"]):
+        journaliser("connexion_echec", request, utilisateur_id=u["id"], detail="changement de mot de passe")
         raise HTTPException(status_code=400, detail="Mot de passe actuel incorrect.")
+    liberer(tentative)
+    motif = politique.refus(data.nouveau, u["email"], u["prenom"], u["nom"])
+    if motif or verifier(data.nouveau, u["mdp_hash"]):
+        raise HTTPException(status_code=400, detail=motif or "Choisis un mot de passe différent de l'actuel.")
     version = u["jeton_version"] + 1
     conn = get_db_connection()
     try:
         conn.cursor().execute(
-            "UPDATE utilisateurs SET mdp_hash = ?, doit_changer_mdp = 0, jeton_version = ? WHERE id = ?",
+            "UPDATE utilisateurs SET mdp_hash = ?, doit_changer_mdp = 0, mdp_temp_expire = NULL, jeton_version = ? "
+            "WHERE id = ?",
             (hacher(data.nouveau), version, u["id"]),
         )
         conn.commit()
     finally:
         conn.close()
+    journaliser("mdp_change", request, utilisateur_id=u["id"])
+    return {"jeton": creer_jeton(u["id"], version)}
+
+
+@router.post("/moi/deconnexion")
+def deconnecter_ailleurs(request: Request, u: dict = Depends(utilisateur_courant)):
+    """Téléphone perdu, session oubliée sur un ordinateur : tous les autres appareils sont déconnectés,
+    celui-ci reçoit un nouveau jeton."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("UPDATE utilisateurs SET jeton_version = jeton_version + 1 WHERE id = ?", (u["id"],))
+        conn.commit()
+        cursor.execute("SELECT jeton_version FROM utilisateurs WHERE id = ?", (u["id"],))
+        version = cursor.fetchone()[0]
+    finally:
+        conn.close()
+    journaliser("deconnexion_partout", request, utilisateur_id=u["id"])
     return {"jeton": creer_jeton(u["id"], version)}
 
 
@@ -259,11 +298,14 @@ def retirer_rattachement(lien_id: int, u: dict = Depends(utilisateur_courant)):
 
 
 @router.delete("/moi")
-def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_courant)):
+def supprimer_compte(data: SuppressionModel, request: Request, u: dict = Depends(utilisateur_courant)):
     """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réponses aux événements, votes et
     directs effacés ; messages, annonces et événements anonymisés. Les fiches licenciés restent (données du club)."""
+    tentative = reserver(request, str(u["id"]), "compte")
     if not verifier(data.mdp, u["mdp_hash"]):
+        journaliser("connexion_echec", request, utilisateur_id=u["id"], detail="suppression du compte")
         raise HTTPException(status_code=400, detail="Mot de passe incorrect.")
+    liberer(tentative)
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -301,4 +343,5 @@ def supprimer_compte(data: SuppressionModel, u: dict = Depends(utilisateur_coura
         conn.commit()
     finally:
         conn.close()
+    journaliser("compte_supprime", request, detail=f"compte n° {u['id']}")
     return {"status": "supprimé"}

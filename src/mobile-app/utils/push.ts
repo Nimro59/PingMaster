@@ -39,7 +39,7 @@ const CHANNELS: [string, string, Notifications.AndroidImportance][] = [
   ['general', 'Général', HIGH],
 ];
 
-const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|seances|dispos|equipes|compte|sondages|signalements)$|^\/(seance|rencontre|tournoi|canal)\/\d+$/;
+const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|seances|dispos|equipes|compte|sondages|signalements|securite)$|^\/(seance|rencontre|tournoi|canal)\/\d+$/;
 
 export const isSafeLink = (lien: unknown): lien is string => typeof lien === 'string' && LINK.test(lien);
 

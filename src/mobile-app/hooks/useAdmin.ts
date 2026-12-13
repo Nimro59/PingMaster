@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { api, errMsg, useApi } from '@/hooks/useApi';
 import { useSession } from '@/hooks/useSession';
 import { useSubmit } from '@/hooks/useSubmit';
-import type { ClubInfo, Compte, Rattachement, Role } from '@/types';
+import type { ClubInfo, Compte, Journal, Rattachement, Role } from '@/types';
 import { ask, tell } from '@/utils/ask';
 import { search } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
@@ -175,4 +175,45 @@ export function useClubAdmin(isOn: boolean) {
     });
 
   return { club: data, isLoad, isReady, err, reload: run, info, save, code, saveCode };
+}
+
+// Security log: the newest page, filtered by type, older pages appended on demand.
+export function useJournal() {
+  const [type, setType] = useState<string | null>(null);
+  const [j, setJ] = useState<Journal | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [isMore, setMore] = useState(false);
+  const path = type ? `/admin/journal?type=${encodeURIComponent(type)}` : '/admin/journal';
+
+  const run = useCallback(async () => {
+    try {
+      setJ(await api.get<Journal>(path));
+      setErr(null);
+    } catch (e) {
+      setErr(errMsg(e, 'Journal indisponible.'));
+    }
+  }, [path]);
+  useLoad(path, run);
+
+  const pick = (t: string | null) => {
+    setJ(null);
+    setErr(null);
+    setType(t);
+  };
+
+  const more = async () => {
+    const last = j?.evenements[j.evenements.length - 1];
+    if (!j || !last || isMore) return;
+    setMore(true);
+    try {
+      const r = await api.get<Journal>(`${path}${type ? '&' : '?'}avant=${last.id}`);
+      setJ({ ...r, evenements: [...j.evenements, ...r.evenements] });
+    } catch (e) {
+      fail(e, 'Chargement impossible.');
+    } finally {
+      setMore(false);
+    }
+  };
+
+  return { j, err, isReady: j !== null || err !== null, type, pick, run, more, isMore };
 }

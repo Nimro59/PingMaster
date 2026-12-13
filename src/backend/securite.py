@@ -1,23 +1,28 @@
-"""Comptes : mots de passe, jetons JWT, rôles et limitation des tentatives.
+"""Comptes : mots de passe, jetons JWT, rôles, limitation des tentatives et journal de sécurité.
 
 Variables d'environnement :
-- JWT_SECRET    : clé de signature des jetons (absente : clé aléatoire, sessions perdues au redémarrage) ;
+- JWT_SECRET    : clé de signature des jetons, 32 caractères au moins (obligatoire en production : protections.py) ;
 - ADMIN_EMAIL   : le compte de cet e-mail devient admin tant que le club n'a aucun admin actif ;
-- BCRYPT_ROUNDS : coût bcrypt (12 par défaut, 4 dans les tests).
+- BCRYPT_ROUNDS : coût bcrypt (12 par défaut et au moins en production, 4 dans les tests) ;
+- IP_ENTETES    : en-têtes qui portent l'adresse du client, par ordre de confiance (par défaut
+                  « cf-connecting-ip,true-client-ip » : Render est derrière Cloudflare, qui réécrit CF-Connecting-IP).
 """
+import ipaddress
 import os
 import secrets
 import threading
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
-from typing import Deque, Dict, List, Optional
+from typing import Deque, Dict, List, Optional, Tuple
 
 import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+import journal
+import push
 from database import get_db_connection, one
 
 ROLES = ("membre", "entraineur", "bureau", "admin")
@@ -26,6 +31,8 @@ LIBELLES = {"membre": "membre", "entraineur": "entraîneur", "bureau": "bureau",
 
 ALGO = "HS256"
 DUREE_JETON = timedelta(days=30)
+DUREE_MDP_TEMP = timedelta(hours=72)
+TEMP_EXPIRE = "Mot de passe temporaire expiré : demandes-en un nouveau à un administrateur."
 BCRYPT_ROUNDS = int(os.getenv("BCRYPT_ROUNDS") or 12)
 JWT_SECRET = os.getenv("JWT_SECRET") or ""
 if not JWT_SECRET:
@@ -81,12 +88,31 @@ def mdp_temporaire(longueur: int = 10) -> str:
             return mdp
 
 
+def fin_mdp_temporaire() -> str:
+    return push.horodatage(push.maintenant() + DUREE_MDP_TEMP)
+
+
+def mdp_temp_expire(u: dict) -> bool:
+    """Mot de passe temporaire périmé (72 h) : il n'ouvre plus de session et les siennes sont refusées."""
+    fin = u.get("mdp_temp_expire")
+    return bool(u.get("doit_changer_mdp")) and bool(fin) and fin < push.horodatage()
+
+
 # ---------------------------------------------------------------------------
 # Jetons
 # ---------------------------------------------------------------------------
 def creer_jeton(utilisateur_id: int, version: int) -> str:
-    payload = {"sub": str(utilisateur_id), "ver": version, "exp": datetime.now(timezone.utc) + DUREE_JETON}
+    maintenant = datetime.now(timezone.utc)
+    payload = {"sub": str(utilisateur_id), "ver": version, "iat": maintenant, "exp": maintenant + DUREE_JETON}
     return jwt.encode(payload, JWT_SECRET, algorithm=ALGO)
+
+
+def sujet(jeton: str) -> Optional[int]:
+    """Compte d'un jeton signé et non expiré, sans requête SQL (limitation du débit), sinon None."""
+    try:
+        return int(jwt.decode(jeton, JWT_SECRET, algorithms=[ALGO], options={"require": ["exp", "sub"]})["sub"])
+    except (jwt.PyJWTError, ValueError, TypeError, KeyError):
+        return None
 
 
 def _refus(detail: str) -> HTTPException:
@@ -101,7 +127,7 @@ def utilisateur_courant(
     request: Request, cred: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)
 ) -> dict:
     """Compte actif derrière l'en-tête « Authorization: Bearer <jeton> » (401 sinon).
-    Mot de passe temporaire : seules les routes de AVANT_MDP restent ouvertes (403 sinon)."""
+    Mot de passe temporaire : seules les routes de AVANT_MDP restent ouvertes (403), et 72 heures au plus (401)."""
     if cred is None:
         raise _refus("Connexion requise.")
     try:
@@ -110,6 +136,7 @@ def utilisateur_courant(
     except jwt.ExpiredSignatureError:
         raise _refus("Session expirée : reconnecte-toi.")
     except (jwt.PyJWTError, ValueError):
+        journaliser("jeton_invalide", request)
         raise _refus("Session invalide : reconnecte-toi.")
     conn = get_db_connection()
     try:
@@ -122,8 +149,12 @@ def utilisateur_courant(
         raise _refus("Compte introuvable ou désactivé.")
     if payload.get("ver") != u["jeton_version"]:
         raise _refus("Session expirée : reconnecte-toi.")
-    if u["doit_changer_mdp"] and (request.method, request.url.path) not in AVANT_MDP:
-        raise HTTPException(status_code=403, detail="Change ton mot de passe temporaire avant de continuer.")
+    if u["doit_changer_mdp"]:
+        if mdp_temp_expire(u):
+            raise _refus(TEMP_EXPIRE)
+        # Chemin réellement routé : request.url se reconstruit à partir de l'en-tête Host, que le client choisit
+        if (request.method, request.scope["path"]) not in AVANT_MDP:
+            raise HTTPException(status_code=403, detail="Change ton mot de passe temporaire avant de continuer.")
     return u
 
 
@@ -132,10 +163,11 @@ def a_le_role(u: dict, role_min: str) -> bool:
 
 
 def exiger(role_min: str):
-    """Dépendance FastAPI : compte connecté d'au moins ce rôle (403 sinon)."""
+    """Dépendance FastAPI : compte connecté d'au moins ce rôle (403 sinon, inscrit au journal)."""
 
-    def dependance(u: dict = Depends(utilisateur_courant)) -> dict:
+    def dependance(request: Request, u: dict = Depends(utilisateur_courant)) -> dict:
         if not a_le_role(u, role_min):
+            journaliser("refus_droits", request, utilisateur_id=u["id"], detail=f"{request.method} {request.scope['path']}")
             raise HTTPException(status_code=403, detail=f"Action réservée : {LIBELLES[role_min]}.")
         return u
 
@@ -143,19 +175,16 @@ def exiger(role_min: str):
 
 
 # ---------------------------------------------------------------------------
-# Limitation des tentatives (en mémoire, par adresse IP et par e-mail de connexion)
+# Adresse du client et journal
 # ---------------------------------------------------------------------------
-MAX_ECHECS = 10
-FENETRE = 15 * 60
-MAX_CLES = 5000
-_echecs: Dict[str, Deque[float]] = {}
-_verrou = threading.Lock()
+ENTETES_IP = tuple(e.strip().lower() for e in (os.getenv("IP_ENTETES") or "cf-connecting-ip,true-client-ip").split(",")
+                   if e.strip())
 
 
 def adresse_ip(request: Request) -> str:
-    """Render (derrière Cloudflare) pose True-Client-IP et CF-Connecting-IP ; la première valeur
-    de X-Forwarded-For, elle, peut venir du client : ce n'est qu'un repli (développement)."""
-    for entete in ("true-client-ip", "cf-connecting-ip"):
+    """Premier en-tête de ENTETES_IP présent, posé par le proxy ; à défaut (développement), la première valeur de
+    X-Forwarded-For, puis l'adresse de la connexion."""
+    for entete in ENTETES_IP:
         valeur = request.headers.get(entete, "").strip()
         if valeur:
             return valeur[:64]
@@ -165,46 +194,107 @@ def adresse_ip(request: Request) -> str:
     return request.client.host if request.client else "inconnue"
 
 
-def _cles(request: Request, email: str) -> List[str]:
-    return [f"ip:{adresse_ip(request)}"] + ([f"email:{email}"] if email else [])
+def journaliser(type_: str, request: Optional[Request] = None, **kw):
+    journal.noter(type_, adresse_ip(request) if request is not None else None, **kw)
 
 
-def _recents(cle: str, maintenant: float) -> int:
-    file = _echecs.get(cle)
-    while file and maintenant - file[0] > FENETRE:
+# ---------------------------------------------------------------------------
+# Limitation des tentatives (en mémoire, une instance) : échecs des 15 dernières minutes, par sorte de clé.
+# Connexion : 10 par couple (e-mail, adresse), 50 par e-mail, 60 par adresse ; un tiers ne bloque donc plus le
+# titulaire d'un compte avec dix mauvais mots de passe, et le Wi-Fi du gymnase garde de la marge.
+# ---------------------------------------------------------------------------
+FENETRE = 15 * 60
+MAX_CLES = 5000
+SEUILS = {"couple": 10, "email": 50, "ip": 60, "code": 10, "tache": 10, "compte": 10}
+FAMILLES = {"connexion": ("couple", "email", "ip"), "code": ("code",), "tache": ("tache",), "compte": ("compte",)}
+TROP = "Trop de tentatives. Réessaie dans quelques minutes."
+_echecs: Dict[str, Dict[str, Deque[float]]] = {sorte: {} for sorte in SEUILS}
+_verrou = threading.Lock()
+
+Cles = List[Tuple[str, str]]
+
+
+def _ip_cle(request: Request) -> str:
+    """Une adresse IPv6 compte pour son préfixe /64 : un seul client en possède des milliards."""
+    ip = adresse_ip(request)
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    return str(ipaddress.ip_network(f"{a}/64", strict=False)) if a.version == 6 else ip
+
+
+def _cles(request: Request, famille: str, cle: str) -> Cles:
+    ip = _ip_cle(request)
+    valeurs = {"couple": f"{cle}|{ip}", "email": cle, "ip": ip, "code": ip, "tache": ip, "compte": cle}
+    return [(sorte, valeurs[sorte]) for sorte in FAMILLES[famille] if valeurs[sorte]]
+
+
+def _recents(file: Deque[float], t: float) -> int:
+    while file and t - file[0] > FENETRE:
         file.popleft()
-    if not file:
-        _echecs.pop(cle, None)
-        return 0
     return len(file)
 
 
-def _purger(maintenant: float):
-    """Mémoire bornée : compteurs expirés retirés, puis les plus anciens si c'est encore plein."""
-    for cle in [c for c, file in _echecs.items() if maintenant - file[-1] > FENETRE]:
-        del _echecs[cle]
-    while len(_echecs) >= MAX_CLES:
-        del _echecs[next(iter(_echecs))]
+def _depasse(cles: Cles, t: float) -> bool:
+    return any(_recents(_echecs[s].get(v, deque()), t) >= SEUILS[s] for s, v in cles)
 
 
-def verifier_limite(request: Request, email: str = ""):
-    """429 si l'adresse IP, ou l'e-mail (normalisé) de connexion, a trop d'échecs récents."""
+def _ajouter(cles: Cles, t: float):
+    for sorte, v in cles:
+        table = _echecs[sorte]
+        if v not in table and len(table) >= MAX_CLES:
+            for vieille in [c for c, f in table.items() if not _recents(f, t)]:
+                del table[vieille]
+            # Mémoire bornée : on oublie d'abord les compteurs les moins chargés, pas celui d'un compte visé
+            while len(table) >= MAX_CLES:
+                del table[min(table, key=lambda c: (len(table[c]), table[c][-1]))]
+        table.setdefault(v, deque(maxlen=SEUILS[sorte])).append(t)
+
+
+def _bloque(request: Request, famille: str):
+    journaliser("connexion_bloquee", request, detail=famille)
+    raise HTTPException(status_code=429, detail=TROP)
+
+
+def verifier_limite(request: Request, cle: str = "", famille: str = "connexion"):
+    """429 si l'une des clés de la famille a trop d'échecs récents."""
     with _verrou:
-        maintenant = time.monotonic()
-        if any(_recents(cle, maintenant) >= MAX_ECHECS for cle in _cles(request, email)):
-            raise HTTPException(status_code=429, detail="Trop de tentatives. Réessaie dans quelques minutes.")
+        trop = _depasse(_cles(request, famille, cle), time.monotonic())
+    if trop:
+        _bloque(request, famille)
 
 
-def noter_echec(request: Request, email: str = ""):
+def noter_echec(request: Request, cle: str = "", famille: str = "connexion"):
     with _verrou:
-        maintenant = time.monotonic()
-        for cle in _cles(request, email):
-            _recents(cle, maintenant)
-            if cle not in _echecs and len(_echecs) >= MAX_CLES:
-                _purger(maintenant)
-            _echecs.setdefault(cle, deque(maxlen=MAX_ECHECS)).append(maintenant)
+        _ajouter(_cles(request, famille, cle), time.monotonic())
+
+
+def reserver(request: Request, cle: str = "", famille: str = "connexion") -> Cles:
+    """Vérifie et compte d'avance une tentative, d'un seul geste : des requêtes simultanées ne passent pas toutes
+    sous le seuil. liberer() retire la tentative quand elle réussit."""
+    cles = _cles(request, famille, cle)
+    with _verrou:
+        t = time.monotonic()
+        trop = _depasse(cles, t)
+        if not trop:
+            _ajouter(cles, t)
+    if trop:
+        _bloque(request, famille)
+    return cles
+
+
+def liberer(cles: Cles):
+    with _verrou:
+        for sorte, v in cles:
+            file = _echecs[sorte].get(v)
+            if file:
+                file.pop()
+                if not file:
+                    del _echecs[sorte][v]
 
 
 def reinitialiser_limite():
     with _verrou:
-        _echecs.clear()
+        for table in _echecs.values():
+            table.clear()

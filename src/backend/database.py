@@ -9,7 +9,7 @@ import re
 import sqlite3
 import threading
 import time
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional, Set, Tuple
 
 try:
@@ -20,6 +20,8 @@ except ImportError:  # développement local sans pilote PostgreSQL installé
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 IS_PG = bool(DATABASE_URL)
+# Chiffrement exigé vers PostgreSQL si l'adresse ne dit rien (libpq ferait sinon « prefer » : TLS facultatif)
+PG_OPTIONS = {} if not DATABASE_URL or "sslmode=" in DATABASE_URL else {"sslmode": "require"}
 SQLITE_PATH = os.getenv(
     "SQLITE_PATH",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "pingpong.db"),
@@ -49,7 +51,7 @@ class PostgresWrapper:
         if not (self.reprise and self.conn.closed):
             return False
         _fermer(self.conn)
-        self.conn, self.reprise = psycopg2.connect(DATABASE_URL), False
+        self.conn, self.reprise = psycopg2.connect(DATABASE_URL, **PG_OPTIONS), False
         return True
 
     def commit(self):
@@ -127,7 +129,7 @@ def _prendre() -> Tuple[object, bool]:
         if not conn.closed and inactif < INACTIVITE_MAX and (inactif < VERIFIER_APRES or _vivante(conn)):
             return conn, True
         _fermer(conn)
-    return psycopg2.connect(DATABASE_URL), False
+    return psycopg2.connect(DATABASE_URL, **PG_OPTIONS), False
 
 
 def _fermer(conn):
@@ -910,6 +912,27 @@ def _web_push(cursor):
     ajouter_colonne(cursor, "appareils", "cles TEXT")
 
 
+def _securite(cursor):
+    """Audit de sécurité (12/2026) : journal de sécurité (admin, 90 jours) et mots de passe temporaires valables 72 h
+    (ceux déjà en cours reçoivent 72 h à partir de la mise à niveau)."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS journal_securite (
+        id {pk},
+        club_id INTEGER NOT NULL,
+        le TEXT NOT NULL,
+        type TEXT NOT NULL,
+        utilisateur_id INTEGER,
+        cible_id INTEGER,
+        ip TEXT,
+        detail TEXT
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_journal_securite_le ON journal_securite (club_id, le)")
+    ajouter_colonne(cursor, "utilisateurs", "mdp_temp_expire TEXT")
+    fin = (datetime.now(timezone.utc) + timedelta(hours=72)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cursor.execute("UPDATE utilisateurs SET mdp_temp_expire = ? WHERE doit_changer_mdp = 1 AND mdp_temp_expire IS NULL",
+                   (fin,))
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -935,6 +958,7 @@ MIGRATIONS = [
     (9, "tenues_sondages", _tenues_sondages),
     (10, "photos_salle", _photos_salle),
     (11, "web_push", _web_push),
+    (12, "securite", _securite),
 ]
 
 

@@ -57,3 +57,19 @@ src/backend/donnees_locales/
 src/mobile-app/google-services.json
 *firebase-adminsdk*.json
 pingmaster-febaf-*.json
+
+# --- CLÉS, CERTIFICATS ET BINAIRES (jamais sur GitHub) ---
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+*.key
+credentials.json
+eas-credentials.json
+GoogleService-Info.plist
+*.apk
+*.aab
+docs/Archives/

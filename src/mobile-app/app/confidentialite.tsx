@@ -100,6 +100,7 @@ const parts = (ofClub: string): Part[] => [
     title: 'Durée de conservation',
     items: [
       'Tes données sont conservées tant que ton compte existe.',
+      'Pour protéger les comptes, un journal de sécurité garde 90 jours les événements sensibles (connexion refusée, mot de passe ou rôle changé, requêtes trop nombreuses) avec l’adresse IP de l’appareil. Seuls les administrateurs le consultent ; il ne contient jamais de mot de passe ni de message.',
       'Tu peux supprimer ton compte immédiatement depuis Mon compte : ton compte, ton numéro, tes rattachements, tes réponses aux événements, tes votes, tes lectures et tes directs sont effacés ; tes messages et annonces restent visibles, signés « Ancien membre ».',
       'Les fiches de licenciés et les résultats sportifs restent gérés par le club.',
       'L’identifiant de notification d’un téléphone ou d’un navigateur est effacé à la déconnexion, quand tu retires l’autorisation, à la suppression du compte, quand ta session est coupée (mot de passe changé, compte désactivé) et après 6 mois sans ouverture de l’application.',

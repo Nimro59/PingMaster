@@ -2,13 +2,13 @@
 from collections import defaultdict
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
 from championnat import phase_courante
 from comptes import admins_actifs, club_public, horodatage, liens
 from database import get_db_connection, one, rows
-from securite import exiger, hacher, mdp_temporaire, normaliser_code, utilisateur_courant
+from securite import exiger, fin_mdp_temporaire, hacher, journaliser, mdp_temporaire, normaliser_code, utilisateur_courant
 
 router = APIRouter()
 
@@ -98,7 +98,8 @@ def lister_utilisateurs(u: dict = Depends(exiger("admin"))):
 
 
 @router.patch("/admin/utilisateurs/{utilisateur_id}")
-def modifier_utilisateur(utilisateur_id: int, data: UtilisateurModif, u: dict = Depends(exiger("admin"))):
+def modifier_utilisateur(utilisateur_id: int, data: UtilisateurModif, request: Request,
+                         u: dict = Depends(exiger("admin"))):
     """Change le rôle ou désactive un compte ; il reste toujours au moins un admin actif."""
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -117,28 +118,46 @@ def modifier_utilisateur(utilisateur_id: int, data: UtilisateurModif, u: dict = 
             (role, actif, version, cible["id"]),
         )
         conn.commit()
+        _tracer(request, u, cible, role, actif)
         return _utilisateurs(cursor, u["club_id"], cible["id"])[0]
     finally:
         conn.close()
 
 
+def _tracer(request: Request, u: dict, cible: dict, role: str, actif: int):
+    """Journal : rôles, accès, et toute atteinte au compte d'un autre admin (alerte aux admins)."""
+    qui = {"utilisateur_id": u["id"], "cible_id": cible["id"]}
+    if role != cible["role"]:
+        journaliser("admin_nomme" if role == "admin" else "role_modifie", request, detail=f"{cible['role']} → {role}", **qui)
+    if actif != cible["actif"]:
+        journaliser("compte_reactive" if actif else "compte_desactive", request, **qui)
+    if cible["role"] == "admin" and cible["id"] != u["id"] and (role != "admin" or not actif):
+        journaliser("compte_admin_modifie", request, detail="rôle ou accès retiré", **qui)
+
+
 @router.post("/admin/utilisateurs/{utilisateur_id}/mdp-temporaire")
-def reinitialiser_mdp(utilisateur_id: int, u: dict = Depends(exiger("admin"))):
-    """Mot de passe oublié : l'admin transmet ce mot de passe, à changer à la prochaine connexion."""
+def reinitialiser_mdp(utilisateur_id: int, request: Request, u: dict = Depends(exiger("admin"))):
+    """Mot de passe oublié : l'admin transmet ce mot de passe, valable 72 heures, à changer à la prochaine connexion."""
     mdp = mdp_temporaire()
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute(
-            "UPDATE utilisateurs SET mdp_hash = ?, doit_changer_mdp = 1, jeton_version = jeton_version + 1 "
-            "WHERE id = ? AND club_id = ?",
-            (hacher(mdp), utilisateur_id, u["club_id"]),
-        )
-        if cursor.rowcount == 0:
+        cursor.execute("SELECT role FROM utilisateurs WHERE id = ? AND club_id = ?", (utilisateur_id, u["club_id"]))
+        cible = cursor.fetchone()
+        if cible is None:
             raise HTTPException(status_code=404, detail="Compte introuvable.")
+        cursor.execute(
+            "UPDATE utilisateurs SET mdp_hash = ?, doit_changer_mdp = 1, mdp_temp_expire = ?, "
+            "jeton_version = jeton_version + 1 WHERE id = ?",
+            (hacher(mdp), fin_mdp_temporaire(), utilisateur_id),
+        )
         conn.commit()
     finally:
         conn.close()
+    journaliser("mdp_temporaire", request, utilisateur_id=u["id"], cible_id=utilisateur_id)
+    if cible[0] == "admin" and utilisateur_id != u["id"]:
+        journaliser("compte_admin_modifie", request, utilisateur_id=u["id"], cible_id=utilisateur_id,
+                    detail="mot de passe temporaire")
     return {"mdp_temporaire": mdp}
 
 
@@ -244,7 +263,7 @@ def modifier_club(data: ClubModel, u: dict = Depends(exiger("admin"))):
 
 
 @router.post("/admin/club/code")
-def changer_code(data: CodeModel, u: dict = Depends(exiger("admin"))):
+def changer_code(data: CodeModel, request: Request, u: dict = Depends(exiger("admin"))):
     """Nouveau code d'invitation, stocké haché : l'ancien code ne fonctionne plus."""
     conn = get_db_connection()
     try:
@@ -254,4 +273,5 @@ def changer_code(data: CodeModel, u: dict = Depends(exiger("admin"))):
         conn.commit()
     finally:
         conn.close()
+    journaliser("code_club_change", request, utilisateur_id=u["id"])
     return {"status": "ok"}

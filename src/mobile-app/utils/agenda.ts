@@ -19,7 +19,9 @@ function bornes(e: Pick<Evenement, 'date' | 'heure'>) {
   return { debut: t(a, m, j, h, mi), fin: t(f.getFullYear(), f.getMonth() + 1, f.getDate(), f.getHours(), f.getMinutes()), jour: false };
 }
 
-const ics = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+// Control characters (a CR would start a new property in the file) become spaces; \n is escaped below.
+const clean = (s: string) => Array.from(s, c => ((c < ' ' && c !== '\n') || c === '\u007f' ? ' ' : c)).join('');
+const ics = (s: string) => clean(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
 
 function fichierIcs(e: Evenement, club: string) {
   const b = bornes(e);

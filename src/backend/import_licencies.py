@@ -195,6 +195,15 @@ def _grille(lignes) -> List[Tuple[int, list]]:
     return grille
 
 
+# Plafond par partie : openpyxl construit en mémoire tout l'arbre XML des styles, des textes partagés et des feuilles
+PARTIES = {"xl/styles.xml": 1_000_000, "xl/sharedStrings.xml": 4_000_000}
+MAX_FEUILLE, MAX_PARTIE = 8_000_000, 2_000_000
+
+
+def _plafond(nom: str) -> int:
+    return PARTIES.get(nom) or (MAX_FEUILLE if nom.startswith("xl/worksheets/") else MAX_PARTIE)
+
+
 def _extraire(contenu: bytes) -> io.BytesIO:
     """Copie du classeur décompressée par blocs, sous plafond. Anti « bombe zip » : les tailles déclarées
     dans le zip peuvent mentir, et openpyxl décompresse chaque partie d'un seul coup."""
@@ -206,7 +215,8 @@ def _extraire(contenu: bytes) -> io.BytesIO:
         infos = source.infolist()
         if "xl/workbook.xml" not in {i.filename for i in infos}:
             raise FichierInvalide(FORMAT)
-        if len(infos) > MAX_ELEMENTS_ZIP or sum(i.file_size for i in infos) > MAX_DECOMPRESSE:
+        if (len(infos) > MAX_ELEMENTS_ZIP or sum(i.file_size for i in infos) > MAX_DECOMPRESSE
+                or any(i.file_size > _plafond(i.filename) for i in infos)):
             raise FichierInvalide(DECOMPRESSE)
         if any(i.compress_type not in COMPRESSIONS for i in infos):
             raise FichierInvalide(ILLISIBLE)
@@ -216,9 +226,11 @@ def _extraire(contenu: bytes) -> io.BytesIO:
                 if i.is_dir():
                     continue
                 with source.open(i) as lu, z.open(i.filename, "w") as ecrit:
+                    partie = 0
                     while bloc := lu.read(1 << 16):
                         total += len(bloc)
-                        if total > MAX_DECOMPRESSE:
+                        partie += len(bloc)
+                        if total > MAX_DECOMPRESSE or partie > _plafond(i.filename):
                             raise FichierInvalide(DECOMPRESSE)
                         ecrit.write(bloc)
     copie.seek(0)

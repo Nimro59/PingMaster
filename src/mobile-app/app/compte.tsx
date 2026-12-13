@@ -28,7 +28,7 @@ const GONE =
 export default function CompteScreen() {
   const router = useRouter();
   const { moi, club, logout } = useSession();
-  const { ident, saveName, contact, saveContact, busy, unlink, del, remove, isRefresh, reload } = useCompte();
+  const { ident, saveName, contact, saveContact, busy, unlink, del, remove, others, isRefresh, reload } = useCompte();
   const { suivi, busy: imgBusy, setImage, reload: reloadSuivi } = useSuivi();
   const [prenom, setPrenom] = useState(moi?.prenom ?? '');
   const [nom, setNom] = useState(moi?.nom ?? '');
@@ -239,6 +239,13 @@ export default function CompteScreen() {
               label="Changer de mot de passe"
               sub="Tes autres appareils seront déconnectés"
               onPress={() => router.push('/mdp')}
+            />
+            <Row
+              icon="phone-portrait-outline"
+              t="live"
+              label="Déconnecter mes autres appareils"
+              sub="Téléphone perdu, ordinateur partagé"
+              onPress={others}
             />
             <Row
               icon="shield-checkmark-outline"

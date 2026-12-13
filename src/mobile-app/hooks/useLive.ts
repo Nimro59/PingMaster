@@ -82,7 +82,9 @@ export function useLive(init: Init = {}) {
 
   const start = () => {
     if (!canStart) return false;
-    const id = init.tm ? `tournoi-${init.tm}` : Date.now().toString();
+    // tm comes from a link and becomes part of an API path: digits only
+    const tm = init.tm && /^\d{1,9}$/.test(init.tm) ? init.tm : null;
+    const id = tm ? `tournoi-${tm}` : Date.now().toString();
     setMatchId(id);
     setBoard(ZERO);
     setHist([]);
@@ -112,7 +114,7 @@ export function useLive(init: Init = {}) {
     const last = board;
     const sets = hist;
     try {
-      await api.del(`/lives/${matchId}`);
+      await api.del(`/lives/${encodeURIComponent(matchId)}`);
       hap.ok();
       setArb(false);
       setBoard(ZERO);

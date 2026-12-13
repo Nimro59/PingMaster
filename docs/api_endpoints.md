@@ -40,6 +40,8 @@ Toutes les requêtes et réponses sont en JSON (`Content-Type: application/json`
 * **Jeton** : JWT signé HS256 avec la variable d'environnement `JWT_SECRET`, valable **30 jours**. Contenu : `{"sub": "<id du compte>", "ver": <jeton_version>, "exp": <expiration>}`. Il est délivré par `POST /auth/inscription`, `POST /auth/connexion` et renouvelé par `POST /moi/mdp`.
 * **Jeton refusé (401)** s'il est absent, mal formé, mal signé ou expiré, si le compte n'existe plus ou est désactivé, ou si `ver` ne correspond plus à `utilisateurs.jeton_version`. Cette version augmente lors d'un changement de mot de passe, d'un mot de passe temporaire ou d'une désactivation : toutes les sessions ouvertes du compte sont alors déconnectées.
 * **Mot de passe temporaire** : tant que le compte a `doit_changer_mdp = true`, toute route authentifiée répond `403` « Change ton mot de passe temporaire avant de continuer. », sauf `GET /moi`, `POST /moi/mdp` et `GET /club`.
+* **Protections communes** (`protections.py`) : en-têtes de sécurité sur toutes les réponses (CSP, `nosniff`, `DENY`, `no-store`), HSTS et refus du HTTP clair en production ; CORS limité au site web (`CORS_ORIGINS`) et au développement local, sans cookie ; débit limité par adresse IP et par compte (`429` « Trop de requêtes : réessaie dans un instant. » avec `Retry-After`) ; corps limité à 256 Kio hors envois de fichiers (`413`) ; `422` sans écho des valeurs reçues ; `500` générique. Documentation `/docs` et `/redoc` fermée en production.
+* **Mot de passe** (inscription, changement) : 8 caractères au moins hors espaces, refusé (`400`) s'il est courant, une suite, ou s'il contient l'e-mail, le prénom ou le nom (`mdp.py`). Connexion : `429` après 10 échecs en 15 min pour le même e-mail et la même adresse, 50 pour l'e-mail, 60 pour l'adresse.
 * L'application renvoie à l'écran de connexion sur **tout 401 en dehors de `/auth/*`**. C'est pourquoi un mauvais mot de passe saisi sur une route `/moi…` répond `400`, jamais `401`.
 
 ### Rôles
@@ -127,6 +129,7 @@ Dans `Lien`, `nom` et `prenom` sont ceux du **licencié** rattaché. `equipes` :
 | `GET` | `/moi` | membre | — | `Moi` |
 | `PATCH` | `/moi` | membre | `{"prenom"?: "…", "nom"?: "…", "telephone"?: "06 12 34 56 78", "annuaire"?: true}` | `Moi` |
 | `POST` | `/moi/mdp` | membre | `{"ancien": "…", "nouveau": "8 caractères min."}` | `{"jeton": "…"}` |
+| `POST` | `/moi/deconnexion` | membre | — | `{"jeton": "…"}` |
 | `POST` | `/moi/joueurs` | membre | `{"joueurs": [{"joueur_id": 12, "lien": "moi"}, {"joueur_id": 31, "lien": "enfant"}]}` | `Moi` |
 | `DELETE` | `/moi/joueurs/{lien_id}` | membre | — | `Moi` |
 | `DELETE` | `/moi` | membre | `{"mdp": "…"}` | `{"status": "supprimé"}` |
@@ -157,6 +160,10 @@ Le compte est créé dans le club 1 avec le rôle `admin` si son e-mail est `ADM
 Après **10 échecs en 15 minutes** sur l'un des deux (mauvaise connexion ; mauvais code club pour l'adresse IP), `POST /auth/connexion` et `POST /auth/inscription` répondent `429` « Trop de tentatives. Réessaie dans quelques minutes. », **avant** toute vérification des identifiants. Le blocage d'un compte ne gêne ni les autres comptes ni les inscriptions. La mémoire est bornée (5 000 compteurs : les compteurs expirés sont retirés d'abord, puis les plus anciens).
 
 **`POST /moi/mdp`** — mauvais `ancien` : `400` « Mot de passe actuel incorrect. ». En cas de succès : nouveau mot de passe enregistré, `doit_changer_mdp` remis à `false`, `jeton_version` augmentée (les autres appareils sont déconnectés) et un **nouveau jeton** est renvoyé pour l'appareil courant.
+
+Le nouveau mot de passe doit suivre la règle du §1 et différer de l'actuel (`400`). L'ancien mot de passe (comme celui de `DELETE /moi`) a 10 essais par 15 minutes (`429`).
+
+**`POST /moi/deconnexion`** — « Déconnecter mes autres appareils » : `jeton_version` augmentée, toutes les sessions fermées, un nouveau jeton renvoyé pour l'appareil courant.
 
 **`POST /moi/joueurs`** — demande de rattachement à un ou plusieurs licenciés (1 à 20 par demande), **tout ou rien** :
 
@@ -194,6 +201,8 @@ Rattachement = { id, utilisateur_id, utilisateur: "Prénom Nom", email, joueur_i
 
 * **`PATCH /admin/utilisateurs/{id}`** : `role` parmi `membre`, `entraineur`, `bureau`, `admin` (autre valeur : `422`). Une modification qui ne laisserait **aucun administrateur actif** répond `409` « Il doit rester au moins un administrateur actif. ». Désactiver un compte augmente sa `jeton_version` (ses sessions sont fermées) ; le réactiver ne rouvre pas les anciennes sessions.
 * **`POST …/mdp-temporaire`** : mot de passe de 10 caractères (lettres et chiffres, sans `0`, `O`, `1`, `l`, `I`), à transmettre au membre. Le compte passe `doit_changer_mdp = true` et ses sessions sont fermées ; jusqu'au changement (`POST /moi/mdp`), seules `GET /moi`, `POST /moi/mdp` et `GET /club` lui répondent (voir §1), et l'application lui demande de choisir un nouveau mot de passe.
+* Le mot de passe temporaire est valable **72 heures** : au-delà, la connexion et ses sessions répondent `401` « Mot de passe temporaire expiré : demandes-en un nouveau à un administrateur. ».
+* **`GET /admin/journal?type=&avant=`** (admin) : journal de sécurité, 50 événements du plus récent au plus ancien (`avant` = id pour la page suivante, `type` parmi `types`) : `{"evenements": [{id, le, type, libelle, alerte, compte, cible, ip, detail}], "suite", "resume": {type: nombre sur 24 h}, "types": {type: libellé}}`. Gardé 90 jours ; jamais de mot de passe ni de contenu. Les types d'alerte notifient les admins actifs, une fois par heure et par type au plus.
 * **`POST /admin/rattachements/{id}/valider`** : enregistre `valide_par` et `valide_le`. Accepter un lien `moi` répond `409` si un **autre** lien `moi` validé existe déjà pour ce licencié (« Ce licencié est déjà rattaché à un autre compte. ») ou si le compte demandeur a déjà un autre lien `moi` validé (« Ce compte est déjà rattaché à son propre licencié. », cas d'une ancienne demande refusée puis ré-acceptée).
 * **`PUT /admin/club`** remplace toutes les informations : `nom` obligatoire (1 à 80 caractères), autres champs facultatifs (200 caractères au plus, chaîne vide ou absente = `null`).
 * **`POST /admin/club/code`** : le code (6 à 64 caractères) est stocké **haché** (bcrypt, sans tenir compte de la casse) et n'est jamais renvoyé ; l'ancien code cesse aussitôt de fonctionner.

@@ -13,7 +13,8 @@ import championnat
 import entrainements
 import push
 import vie
-from securite import noter_echec, verifier_limite
+import journal
+from securite import journaliser, noter_echec, verifier_limite
 
 router = APIRouter()
 
@@ -29,12 +30,14 @@ def taches_quotidiennes(request: Request, x_tasks_token: Optional[str] = Header(
     # Indispensable : compare_digest(b"", b"") vaut vrai, un en-tête vide ouvrirait la route
     if len(secret) < MIN_SECRET:
         raise HTTPException(status_code=503, detail="Tâches indisponibles : TASKS_TOKEN absente ou trop courte.")
-    verifier_limite(request)
+    verifier_limite(request, famille="tache")
     # Sur des octets : sur des str, compare_digest lève une erreur dès qu'un caractère n'est pas ASCII
     if not hmac.compare_digest((x_tasks_token or "").strip().encode(), secret.encode()):
-        noter_echec(request)
+        noter_echec(request, famille="tache")
+        journaliser("tache_refusee", request)
         raise HTTPException(status_code=401, detail="Jeton de tâche invalide.")
     try:
+        journal.purger()
         return {"seances_creees": entrainements.generer_clubs(), **championnat.rappels(),
                 "rappels_agenda": vie.rappels_agenda(), "anonymises": vie.anonymiser(), **push.quotidien()}
     except Exception as e:

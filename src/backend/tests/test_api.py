@@ -18,12 +18,14 @@ import os
 import random
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import time
 import tracemalloc
 import zipfile
 from collections import deque
+from types import SimpleNamespace
 from datetime import date, datetime, timedelta, timezone
 
 ADMIN = "chef@test.fr"
@@ -51,7 +53,13 @@ import entrainements  # noqa: E402
 import fftt  # noqa: E402
 import import_licencies  # noqa: E402
 import push  # noqa: E402
+import journal as jsec  # noqa: E402  (« journal » sert de variable plus bas)
+import mdp as politique  # noqa: E402
+import protections  # noqa: E402
 import securite  # noqa: E402
+
+protections.DEBIT_ACTIF = False  # testée à part (AI4) : les tests enchaînent des centaines de requêtes par seconde
+jsec.ALERTES = False
 
 ENGINE = "PostgreSQL" if os.getenv("DATABASE_URL") else "SQLite"
 ok_count = 0
@@ -182,7 +190,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 12)), f"schema_version = [1 … 11] (passage {passage})")
+        ok(versions() == list(range(1, 13)), f"schema_version = [1 … 12] (passage {passage})")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -315,7 +323,7 @@ else:
 # =====================================================================
 # Outils du scénario
 # =====================================================================
-MDP = "motdepasse1"
+MDP = "Kx7-Wq2-Pz9-Lm4"
 AUJ = datetime.now(timezone.utc).date().isoformat()  # date envoyée par l'application (UTC)
 CODE = "Ouroux-2026"
 U = {}  # comptes de test : clé -> {id, tok, email, nom}
@@ -418,7 +426,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.11.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.12.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -721,6 +729,7 @@ with TestClient(api.app) as anon:
               ("PUT", "/salle/porteurs/1", {"porte_cle": True})]
     RATTACHEMENTS = [("GET", "/admin/rattachements", None), ("POST", "/admin/rattachements/1/valider", {"accepte": True})]
     ADMIN_SEUL = [
+        ("GET", "/admin/journal", None),
         ("GET", "/admin/utilisateurs", None),
         ("PATCH", f"/admin/utilisateurs/{mem_id}", {"role": "admin"}),
         ("POST", f"/admin/utilisateurs/{mem_id}/mdp-temporaire", None),
@@ -1114,57 +1123,85 @@ with TestClient(api.app) as anon:
     ok(inscrire("eph@test.fr", "Emma", "Ephemere", code=CODE).status_code == 200, "e-mail réutilisable après suppression")
 
     # =================================================================
-    # R. Limitation des tentatives : 10 échecs en 15 minutes par adresse IP, et par compte
+    # R. Limitation des tentatives (15 minutes). Connexion : 10 échecs par couple (e-mail, adresse), 50 par e-mail,
+    #    60 par adresse. Code club faux ou e-mail déjà inscrit : 10 par adresse. Mot de passe d'un compte connecté : 10.
     # =================================================================
-    TROP = "Trop de tentatives. Réessaie dans quelques minutes."
+    TROP = securite.TROP
     securite.reinitialiser_limite()
     ip1, ip2, ip3 = "203.0.113.7", "203.0.113.8", "203.0.113.9"
     for i in range(10):
-        ok(connexion(f"inconnu{i}@test.fr", "mauvais", ip=ip1).status_code == 401, f"échec de connexion n°{i + 1}")
+        ok(connexion("mem@test.fr", "mauvais", ip=ip1).status_code == 401, f"échec de connexion n°{i + 1}")
     r = connexion("mem@test.fr", ip=ip1)
-    ok(r.status_code == 429 and r.json()["detail"] == TROP, f"11e tentative de la même adresse bloquée avant vérification ({r.status_code})")
-    ok(inscrire("bloque@test.fr", ip=ip1).status_code == 429, "inscription bloquée aussi")
-    ok(connexion("mem@test.fr", ip=ip2).status_code == 200, "autre adresse non bloquée")
+    ok(r.status_code == 429 and r.json()["detail"] == TROP, f"11e tentative du même couple bloquée avant vérification ({r.status_code})")
+    ok(connexion("mem@test.fr", ip=ip2).status_code == 200, "le titulaire se connecte de chez lui : pas de blocage ciblé")
+    ok(connexion("bur@test.fr", ip=ip1).status_code == 200, "autre compte, même adresse : non bloqué")
+    ok(inscrire("libre-r@test.fr", ip=ip1).status_code == 200, "inscription non concernée par les échecs de connexion")
     for i in range(5):
         ok(connexion("mem@test.fr", ip=ip1, entetes={"X-Forwarded-For": f"10.{i}.0.1"}).status_code == 429,
            "X-Forwarded-For fourni par le client ignoré quand True-Client-IP est présent")
-    ok(connexion("mem@test.fr", entetes={"CF-Connecting-IP": ip1}).status_code == 429, "CF-Connecting-IP à défaut de True-Client-IP")
-    ok(connexion("mem@test.fr", ip=ip2, entetes={"CF-Connecting-IP": ip1}).status_code == 200, "True-Client-IP prioritaire")
+    ok(connexion("mem@test.fr", entetes={"CF-Connecting-IP": ip1}).status_code == 429, "CF-Connecting-IP lu")
+    ok(connexion("mem@test.fr", ip=ip2, entetes={"CF-Connecting-IP": ip1}).status_code == 429,
+       "CF-Connecting-IP prioritaire sur True-Client-IP (Cloudflare le réécrit)")
     ok(connexion("mem@test.fr", entetes={"X-Forwarded-For": f"{ip1}, 10.0.0.1"}).status_code == 429,
        "sans en-tête du proxy : première adresse de X-Forwarded-For")
     ok(connexion("mem@test.fr").status_code == 200, "sans aucun en-tête : adresse du client")
+
+    securite.reinitialiser_limite()
+    for i in range(60):
+        connexion(f"balayage{i}@test.fr", "mauvais", ip=ip2)
+    ok(connexion("mem@test.fr", ip=ip2).status_code == 429, "60 échecs d'une adresse sur 60 comptes : adresse bloquée")
     for i in range(10):
         ok(inscrire(f"x{i}@test.fr", code="faux-code", ip=ip3).status_code == 400, "mauvais code club")
     ok(inscrire("bloque@test.fr", ip=ip3).status_code == 429, "10 mauvais codes club : bloqué")
-    ok(connexion("mem@test.fr", ip=ip3).status_code == 429, "connexion bloquée pour cette adresse")
+    ok(connexion("mem@test.fr", ip=ip3).status_code == 200, "la connexion reste ouverte à cette adresse")
+    securite.reinitialiser_limite()
+    for i in range(10):
+        ok(inscrire("mem@test.fr", ip=ip3).status_code == 409, "e-mail déjà inscrit")
+    ok(inscrire("nouveau-r2@test.fr", ip=ip3).status_code == 429, "10 e-mails déjà inscrits : recherche des comptes bloquée")
 
     # Par compte : l'adresse peut changer, l'e-mail (normalisé) reste compté
     securite.reinitialiser_limite()
-    for i in range(9):
+    for i in range(49):
         ok(connexion("par@test.fr", "mauvais", ip=f"198.51.100.{i}").status_code == 401, "échec depuis une nouvelle adresse")
-    ok(connexion("par@test.fr", ip="198.51.100.100").status_code == 200, "9 échecs sur le compte : pas encore bloqué")
-    ok(connexion(" PAR@test.fr ", "mauvais", ip="198.51.100.9").status_code == 401, "10e échec (e-mail normalisé)")
+    ok(connexion("par@test.fr", ip="198.51.100.100").status_code == 200, "49 échecs sur le compte : pas encore bloqué")
+    ok(connexion(" PAR@test.fr ", "mauvais", ip="198.51.100.99").status_code == 401, "50e échec (e-mail normalisé)")
     r = connexion("par@test.fr", ip="198.51.100.101")
     ok(r.status_code == 429 and r.json()["detail"] == TROP, f"compte bloqué quelle que soit l'adresse ({r.status_code})")
     ok(connexion("mem@test.fr", ip="198.51.100.101").status_code == 200, "autre compte, même adresse : non bloqué")
     ok(inscrire("nouveau-r@test.fr", code=CODE, ip="198.51.100.101").status_code == 200,
        "inscription non concernée par le blocage d'un compte")
 
-    # Mémoire bornée : compteurs expirés retirés d'abord, puis les plus anciens
+    # IPv6 : un client dispose de tout un /64
+    securite.reinitialiser_limite()
+    for i in range(10):
+        connexion("mem@test.fr", "mauvais", ip=f"2001:db8:1:2::{i + 1}")
+    ok(connexion("mem@test.fr", ip="2001:db8:1:2:ffff::9").status_code == 429, "IPv6 : le /64 compte comme une adresse")
+    ok(connexion("mem@test.fr", ip="2001:db8:1:3::1").status_code == 200, "IPv6 : autre /64 non bloqué")
+
+    # Mot de passe exigé d'un compte connecté (jeton volé) : 10 essais, changement et suppression confondus
+    securite.reinitialiser_limite()
+    for i in range(10):
+        ok(post("/moi/mdp", tok("mem"), json={"ancien": f"mauvais-{i}", "nouveau": "Nouveau-Volant-9"}).status_code == 400,
+           "ancien mot de passe faux")
+    r = post("/moi/mdp", tok("mem"), json={"ancien": MDP, "nouveau": "Nouveau-Volant-9"})
+    ok(r.status_code == 429, f"11e essai du mot de passe : 429 même juste ({r.status_code})")
+    ok(req("DELETE", "/moi", tok("mem"), json={"mdp": "mauvais-x1"}).status_code == 429, "suppression du compte : même plafond")
+    ok(connexion("mem@test.fr", ip=ip1).status_code == 200, "la connexion n'est pas concernée")
+
+    # Mémoire bornée : compteurs expirés retirés d'abord, puis les moins chargés (jamais celui d'un compte visé)
     securite.reinitialiser_limite()
     max_cles, securite.MAX_CLES = securite.MAX_CLES, 6
-    connexion("vive@test.fr", "mauvais", ip="192.0.2.1")
-    securite._echecs["ip:ancienne"] = deque([time.monotonic() - securite.FENETRE - 1])
-    connexion("flot1@test.fr", "mauvais", ip="192.0.2.2")
-    connexion("flot2@test.fr", "mauvais", ip="192.0.2.3")
-    ok("ip:ancienne" not in securite._echecs and "ip:192.0.2.1" in securite._echecs, "compteur expiré retiré en premier")
+    ips = securite._echecs["ip"]
+    for _ in range(3):
+        connexion("vise@test.fr", "mauvais", ip="192.0.2.1")
+    ips["ancienne"] = deque([time.monotonic() - securite.FENETRE - 1])
     for i in range(10):
         connexion(f"flot-{i}@test.fr", "mauvais", ip=f"192.0.2.{10 + i}")
-    ok(len(securite._echecs) == 6 and "email:flot-9@test.fr" in securite._echecs and "ip:192.0.2.1" not in securite._echecs,
-       f"au plus MAX_CLES compteurs ({len(securite._echecs)})")
+    ok("ancienne" not in ips and "192.0.2.1" in ips and len(ips) == 6, f"au plus MAX_CLES compteurs ({len(ips)})")
+    ok(len(securite._echecs["couple"]) == 6 and "vise@test.fr" in securite._echecs["email"], "par sorte de compteur")
     securite.MAX_CLES = max_cles
     securite.reinitialiser_limite()
-    ok(connexion("mem@test.fr", ip=ip1).status_code == 200 and not securite._echecs, "limite réinitialisée")
+    ok(connexion("mem@test.fr", ip=ip1).status_code == 200 and not any(securite._echecs.values()), "limite réinitialisée")
 
 # =====================================================================
 # S. Réserve de connexions PostgreSQL : connexion coupée par le serveur
@@ -1796,7 +1833,7 @@ with TestClient(api.app) as anon:
     ok(r.status_code == 411, f"taille inconnue (envoi par morceaux) : 411 ({r.status_code})")
 
     def brut(entetes, morceaux):
-        """Envoi ASGI direct à l'API, sans connexion : (statuts renvoyés, octets lus par l'API)."""
+        """Envoi ASGI direct à l'API : (statuts renvoyés, octets lus par l'API)."""
         file = deque({"type": "http.request", "body": m, "more_body": i < len(morceaux) - 1} for i, m in enumerate(morceaux))
         lus, statuts = [0], []
 
@@ -1820,10 +1857,14 @@ with TestClient(api.app) as anon:
     gros = [debut] + [b"A" * 65536] * 48 + [b"\r\n--XyZ--\r\n"]
     ok(brut([(b"content-length", b"100"), (b"transfer-encoding", b"chunked")], gros) == ([411], 0),
        "Content-Length et Transfer-Encoding ensemble : 411, corps jamais lu")
-    statuts, lus = brut([(b"content-length", b"100")], gros)
+    auth = (b"authorization", f"Bearer {tok('bur')}".encode())
+    statuts, lus = brut([(b"content-length", b"100"), auth], gros)
     ok(statuts == [413] and lus <= rl.MAX_ENVOI + 65536, f"Content-Length mensonger : 413 dès 1 Mio reçu ({statuts}, {lus})")
-    ok(brut([(b"content-length", b"100")], [debut, b"abc", b"\r\n--XyZ--\r\n"])[0] == [401],
-       "petit envoi : transmis à l'API (vérification du compte)")
+    petit = [debut, b"abc", b"\r\n--XyZ--\r\n"]
+    ok(brut([(b"content-length", b"100")], petit) == ([401], 0), "sans jeton : 401 avant toute lecture du corps")
+    ok(brut([(b"content-length", b"100"), (b"authorization", b"Bearer forge")], petit) == ([401], 0), "jeton forgé : 401 aussi")
+    statuts, lus = brut([(b"content-length", b"100"), auth], petit)
+    ok(statuts and statuts[0] not in (401, 411, 413, 415) and lus > 0, f"petit envoi avec jeton : transmis à l'API ({statuts})")
 
     # --- 60 lignes appliquées en moins de 10 s
     EN_PLUS = [[f"Prénom{i:02}", f"NOMÉV{i:02}", 7500000 + i, 600 + 11 * i, "HF"[i % 2], "Senior", "Compétition"]
@@ -3876,7 +3917,8 @@ with TestClient(api.app) as anon:
     lignes_csv = r.content.decode("utf-8").splitlines()
     ok(r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and lignes_csv[0].startswith("﻿Nom;Prénom")
        and 'filename="presences-2026-07-01-2026-11-28.csv"' in r.headers["content-disposition"], f"export {lignes_csv[:1]}")
-    ok(lignes_csv[1] == "SEANCE;Adam;S;Adultes compétition;3;2;0;0;1;0;100;100" and len(lignes_csv) == 5,
+    ok(lignes_csv[1] == "SEANCE;Adam;S;Adultes compétition;3;2;1;0;0;100;100" and len(lignes_csv) == 5
+       and "Blessé" not in lignes_csv[0],  # donnée de santé : comptée avec les absences prévenues
        f"ligne de l'export {lignes_csv[1]}")
     ok(rseances._cellule("=1+1") == "'=1+1" and rseances._cellule("@x") == "'@x" and rseances._cellule("Ana") == "Ana",
        "cellule commençant par = ou @ neutralisée")
@@ -5960,5 +6002,291 @@ with TestClient(api.app) as anon:
 push.poster_web = poster_web_reel
 os.environ.pop("VAPID_PRIVE", None)
 expo.vider()
+
+# =====================================================================
+# AI. Audit de sécurité (12/2026) : en-têtes, HTTPS, CORS, environnement, débit, tailles, mots de passe temporaires,
+#     politique des mots de passe, autres appareils, journal de sécurité, alertes, erreurs internes
+# =====================================================================
+with TestClient(api.app) as anon:
+    push.reinitialiser()
+    securite.reinitialiser_limite()
+    r = connexion(ADMIN, ip="198.18.0.1")
+    ok(r.status_code == 200, f"connexion de l'admin {r.status_code}")
+    U["chef"]["tok"] = r.json()["jeton"]
+    nouveau_compte("secu1", "Sacha", "Audit")
+    nouveau_compte("secu2", "Sami", "Bureau", "bureau")
+    nouveau_compte("secu3", "Simone", "Courant")
+
+    # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
+    r = get("/")
+    h = r.headers
+    ok(r.json() == {"status": "online", "version": "1.12.0", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
+       and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
+       and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
+    ok(get("/joueurs", tok("secu1")).headers["x-frame-options"] == "DENY", "en-têtes sur une route protégée")
+    ok(get("/nexiste-pas").headers["x-content-type-options"] == "nosniff", "en-têtes sur un 404")
+    ok(get("/moi").headers["content-security-policy"] == protections.CSP, "en-têtes sur un 401")
+    ok("content-security-policy" not in get("/docs").headers, "documentation (développement seulement) : sans CSP")
+    prod = TestClient(protections.EnTetes(api.app, production=True))
+    r = prod.get("/", headers={"X-Forwarded-Proto": "http"})
+    ok(r.status_code == 400 and r.json()["detail"] == "HTTPS obligatoire." and r.headers["strict-transport-security"] == protections.HSTS,
+       "production : requête en HTTP clair refusée")
+    r = prod.get("/", headers={"X-Forwarded-Proto": "https"})
+    ok(r.status_code == 200 and r.headers["strict-transport-security"] == protections.HSTS, "production : HTTPS et HSTS")
+
+    # --- AI2. CORS : le site web et le développement local seulement, sans cookie
+    def preflight(origine, methode="GET"):
+        return anon.options("/joueurs", headers={"Origin": origine, "Access-Control-Request-Method": methode,
+                                                 "Access-Control-Request-Headers": "authorization"})
+
+    r = preflight(protections.ORIGINE_WEB)
+    ok(r.status_code == 200 and r.headers.get("access-control-allow-origin") == protections.ORIGINE_WEB
+       and "access-control-allow-credentials" not in r.headers, f"CORS : site web autorisé {dict(r.headers)}")
+    for origine in ("http://localhost:8081", "http://192.168.1.20:8081", "http://127.0.0.1:19006"):
+        ok(preflight(origine).headers.get("access-control-allow-origin") == origine, f"CORS : {origine} (développement)")
+    for origine in ("https://pirate.example", "http://pingmaster-web.onrender.com", "null",
+                    "https://pingmaster-web.onrender.com.pirate.example", "http://localhost.pirate.example"):
+        r = preflight(origine)
+        ok(r.status_code == 400 and "access-control-allow-origin" not in r.headers, f"CORS : {origine} refusée")
+    ok(preflight(protections.ORIGINE_WEB, "TRACE").status_code == 400, "CORS : méthode inconnue refusée")
+    r = get("/joueurs", tok("secu1"), entetes={"Origin": "https://pirate.example"})
+    ok("access-control-allow-origin" not in r.headers, "CORS : réponse illisible pour une autre origine")
+    ok(protections.origines("https://a.fr, http://b.fr,https://C.fr/ ,javascript:x") == ["https://a.fr", "https://c.fr"]
+       and protections.origines("") == [protections.ORIGINE_WEB], "CORS_ORIGINS : origines https seulement")
+
+    # --- AI3. Variables d'environnement : démarrage refusé en production si une variable indispensable manque
+    BON = {"JWT_SECRET": "j" * 40, "DATABASE_URL": "postgresql://x", "TASKS_TOKEN": "t" * 40, "ADMIN_EMAIL": "a@b.fr",
+           "CLOUDINARY_URL": "cloudinary://x", "VAPID_PRIVE": "v"}
+    ok(protections.controler(BON, True) == ([], []), "production complète : ni erreur ni alerte")
+    for manque, nom in (({"JWT_SECRET": "j" * 31}, "JWT_SECRET"), ({"DATABASE_URL": " "}, "DATABASE_URL"),
+                        ({"BCRYPT_ROUNDS": "10"}, "BCRYPT_ROUNDS")):
+        erreurs, _ = protections.controler({**BON, **manque}, True)
+        ok(len(erreurs) == 1 and erreurs[0].startswith(nom), f"production : {nom} refusée {erreurs}")
+    erreurs, alertes = protections.controler({}, False)
+    ok(not erreurs and len(alertes) == 3, f"développement : des alertes seulement {alertes}")
+    ok(len(protections.controler({**BON, "PUSH_POUR": "x", "CORS_ORIGINS": "http://x.fr"}, True)[1]) == 2,
+       "PUSH_POUR et origine CORS invalide signalées")
+    try:
+        protections.verifier_environnement({"JWT_SECRET": "court"}, True)
+        ok(False, "démarrage refusé en production")
+    except RuntimeError as e:
+        ok("JWT_SECRET" in str(e) and "DATABASE_URL" in str(e), "démarrage refusé en production")
+    code_prod = """
+import json
+from fastapi.testclient import TestClient
+import api
+c = TestClient(api.app)
+r = c.get("/")
+sortie = {"racine": r.json(), "docs": c.get("/docs").status_code, "openapi": c.get("/openapi.json").status_code,
+          "hsts": r.headers.get("strict-transport-security")}
+try:
+    with TestClient(api.app):
+        sortie["demarrage"] = "accepté"
+except RuntimeError as e:
+    sortie["demarrage"] = str(e)
+print(json.dumps(sortie))
+"""
+    p = subprocess.run([sys.executable, "-c", code_prod], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       env={**os.environ, "RENDER": "true", "DATABASE_URL": "", "PYTHONIOENCODING": "utf-8"},
+                       capture_output=True, text=True, encoding="utf-8", timeout=120)
+    sortie = json.loads(p.stdout.strip().splitlines()[-1]) if p.returncode == 0 and p.stdout.strip() else {}
+    ok(sortie.get("racine") == {"status": "online"} and sortie.get("docs") == 404 and sortie.get("openapi") == 404
+       and sortie.get("hsts") == protections.HSTS, f"production : documentation fermée, racine muette, HSTS {sortie or p.stderr[-500:]}")
+    ok("DATABASE_URL" in sortie.get("demarrage", "") and "BCRYPT_ROUNDS" in sortie.get("demarrage", ""),
+       f"production : démarrage refusé sans DATABASE_URL ({sortie.get('demarrage')})")
+
+    # --- AI4. Débit : seau à jetons par adresse ou par compte (jeton signé), 429 avec Retry-After, GET / exempté
+    horloge_debit = push.maintenant
+    T = [datetime(2027, 3, 1, 12, 0, tzinfo=timezone.utc)]
+    push.maintenant = lambda: T[0]
+    protections.vider_debit()
+    protections.DEBIT_ACTIF = True
+    try:
+        s = protections.Seau(3, 60, max_cles=2)
+        ok([s.prendre("a", 0.0) for _ in range(4)] == [0, 0, 0, 1.0] and s.prendre("a", 1.0) == 0,
+           "seau : 3 d'affilée, puis 1 par seconde")
+        s.prendre("b", 2.0)
+        s.prendre("c", 3.0)
+        ok(len(s) == 2 and "a" not in s._etats, "seau : au-delà du maximum, la clé la moins récente est oubliée")
+        securite.reinitialiser_limite()
+        for i in range(40):
+            connexion(f"debit{i}@test.fr", "mauvais", ip="198.18.1.1")
+        r = connexion(U["secu1"]["email"], ip="198.18.1.1")
+        ok(r.status_code == 429 and r.json()["detail"] == protections.TROP and r.headers.get("retry-after") == "15",
+           f"41e connexion d'une adresse en une minute : 429 ({r.status_code}, {r.headers.get('retry-after')})")
+        ok(connexion(U["secu1"]["email"], ip="198.18.1.2").status_code == 200, "connexion : autre adresse non concernée")
+        T[0] += timedelta(seconds=15)
+        ok(connexion(U["secu1"]["email"], ip="198.18.1.1").status_code == 200, "15 secondes plus tard : un essai de plus")
+        for i in range(5):
+            ok(post("/signalements", tok("secu2"), json={}).status_code == 422, "signalement incomplet : 422")
+        r = post("/signalements", tok("secu2"), json={})
+        ok(r.status_code == 429 and r.headers.get("retry-after") == "720", f"6e signalement de l'heure : 429 ({r.status_code})")
+        ok(post("/signalements", tok("secu3"), json={}).status_code == 422, "compteur par compte : un autre membre passe")
+        faux = jeton(U["secu2"]["id"], secret="x" * 40)
+        for i in range(5):
+            post("/signalements", faux, ip="198.18.2.1", json={})
+        ok(post("/signalements", faux, ip="198.18.2.1", json={}).status_code == 429,
+           "jeton forgé : compté sur l'adresse IP, pas sur le compte visé")
+        ok(post("/signalements", tok("secu3"), ip="198.18.2.1", json={}).status_code == 422, "un vrai compte de la même adresse passe")
+        regle = protections.REGLES[0]
+        protections.REGLES[0] = regle._replace(seau=protections.Seau(2, 1))
+        statuts = [get("/joueurs", tok("secu1"), ip="198.18.3.1").status_code for _ in range(3)]
+        ok(statuts == [200, 200, 429], f"plafond par adresse IP {statuts}")
+        ok(get("/", ip="198.18.3.1").status_code == 200, "GET / jamais limité (réveil, contrôle de santé de Render)")
+        protections.REGLES[0] = regle
+        ok(sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'limite_debit'")[0][0] >= 3, "dépassements journalisés")
+    finally:
+        protections.DEBIT_ACTIF = False
+        protections.vider_debit()
+        push.maintenant = horloge_debit
+
+    # --- AI5. Taille des requêtes : 256 Kio hors fichiers, comptée même sans Content-Length ; fichiers en multipart
+    json_ = {"Content-Type": "application/json"}
+    r = post("/signalements", tok("secu1"), content=b"x" * (protections.MAX_CORPS + 1), entetes=json_)
+    ok(r.status_code == 413 and r.json()["detail"] == protections.TROP_GROS, "corps de plus de 256 Kio : 413 avant lecture")
+    r = post("/signalements", tok("secu1"), content=iter([b"x" * 200_000, b"x" * 200_000]), entetes=json_)
+    ok(r.status_code == 413, f"envoi par morceaux de plus de 256 Kio : 413 ({r.status_code})")
+    ok(post("/signalements", content=b"x" * (protections.MAX_CORPS + 1), entetes=json_).status_code == 413,
+       "413 même sans connexion")
+    r = post("/photos", tok("secu1"), content=b"cible=post&cible_id=1",
+             entetes={"Content-Type": "application/x-www-form-urlencoded"})
+    ok(r.status_code == 415 and r.json()["detail"] == protections.FORMULAIRE, "envoi de fichier : multipart seulement (415)")
+    r = post("/photos", content=b"x" * 100, entetes={"Content-Type": "multipart/form-data; boundary=x"})
+    ok(r.status_code == 401, "envoi de fichier sans session : 401 avant lecture")
+
+    # --- AI6. Mot de passe temporaire : 72 heures, chemin routé (pas l'en-tête Host), nouveau mot de passe différent
+    r = post(f"/admin/utilisateurs/{U['secu3']['id']}/mdp-temporaire", tok("chef"))
+    temp = r.json()["mdp_temporaire"]
+    fin = sql("SELECT mdp_temp_expire FROM utilisateurs WHERE id = ?", (U["secu3"]["id"],))[0][0]
+    ok(r.status_code == 200 and push.horodatage(push.maintenant() + timedelta(hours=71)) < fin
+       <= push.horodatage(push.maintenant() + timedelta(hours=72)), f"mot de passe temporaire valable 72 h ({fin})")
+    tt = connexion(U["secu3"]["email"], temp).json()["jeton"]
+    ok(get("/moi", tt).status_code == 200 and get("/joueurs", tt).status_code == 403, "temporaire : /moi seulement")
+    r = get("/joueurs", tt, entetes={"Host": "testserver/moi?x="})
+    ok(r.status_code == 403, f"en-tête Host forgé (Starlette 0.50) : le chemin routé fait foi ({r.status_code})")
+    horloge_temp, plus_tard = push.maintenant, push.maintenant() + timedelta(hours=73)
+    push.maintenant = lambda: plus_tard
+    r = get("/moi", tt)
+    ok(r.status_code == 401 and r.json()["detail"] == securite.TEMP_EXPIRE, f"après 72 h : session refusée {r.text}")
+    r = connexion(U["secu3"]["email"], temp)
+    ok(r.status_code == 401 and r.json()["detail"] == securite.TEMP_EXPIRE, f"après 72 h : connexion refusée {r.text}")
+    push.maintenant = horloge_temp
+    temp = post(f"/admin/utilisateurs/{U['secu3']['id']}/mdp-temporaire", tok("chef")).json()["mdp_temporaire"]
+    tt = connexion(U["secu3"]["email"], temp).json()["jeton"]
+    for nouveau, motif in ((temp, "Choisis un mot de passe différent"), ("azerty123", politique.COURANT),
+                           ("Simone-Courant-71", "Le mot de passe ne doit contenir ni")):
+        r = post("/moi/mdp", tt, json={"ancien": temp, "nouveau": nouveau})
+        ok(r.status_code == 400 and r.json()["detail"].startswith(motif), f"nouveau mot de passe {nouveau!r} refusé {r.text}")
+    r = post("/moi/mdp", tt, json={"ancien": temp, "nouveau": "Kx7-Wq2-Pz9-Lm5"})
+    ok(r.status_code == 200 and sql("SELECT doit_changer_mdp, mdp_temp_expire FROM utilisateurs WHERE id = ?",
+                                    (U["secu3"]["id"],)) == [(0, None)], f"mot de passe changé, expiration effacée {r.text}")
+    U["secu3"]["tok"] = r.json()["jeton"]
+
+    # --- AI7. Politique des mots de passe : liste noire, suites, informations personnelles (pas de règle de composition)
+    for m in ("motdepasse1", "Azerty2026!", "12345678", "aaaaaaaa", "abcdefgh", "Soleil-2026", "P@ssw0rd!", "M0tdepasse1",
+              "        x", "!!!!!!!!", "azertyuiop"):
+        ok(politique.refus(m) is not None, f"mot de passe refusé : {m!r}")
+    for m in (MDP, "correct cheval pile agrafe", "Tennis de table à Ouroux", "Volant-Rouge-Lift"):
+        ok(politique.refus(m) is None, f"mot de passe accepté : {m!r}")
+    ok(politique.refus("Camille.Durand-1", "camille.durand@x.fr", "Camille", "Durand") is not None, "e-mail ou nom refusé")
+    r = inscrire("faible@test.fr", mdp="azerty123")
+    ok(r.status_code == 400 and r.json()["detail"] == politique.COURANT, "inscription : mot de passe courant refusé")
+
+    # --- AI8. Déconnecter les autres appareils : tous les jetons tombent, sauf celui qui est renvoyé
+    t1 = connexion(U["secu1"]["email"]).json()["jeton"]
+    r = post("/moi/deconnexion", t1)
+    t3 = r.json()["jeton"]
+    ok(r.status_code == 200 and get("/moi", t1).status_code == 401 and get("/moi", tok("secu1")).status_code == 401
+       and get("/moi", t3).status_code == 200, "autres appareils déconnectés, celui-ci reste connecté")
+    U["secu1"]["tok"] = t3
+
+    # --- AI9. Journal de sécurité : admin seulement, sans mot de passe ni secret
+    ok(get("/admin/journal", tok("secu2")).status_code == 403, "journal : réservé aux admins")
+    r = get("/admin/journal", tok("chef"))
+    j = r.json()
+    vus = {e["type"] for e in j["evenements"]}
+    ok(r.status_code == 200 and set(j) == {"evenements", "suite", "resume", "types"} and set(j["types"]) == set(jsec.TYPES),
+       f"journal {r.status_code}")
+    attendus = {"limite_debit", "mdp_temporaire", "mdp_temporaire_expire", "mdp_change", "deconnexion_partout", "refus_droits",
+                "connexion_privilegiee", "role_modifie", "inscription", "connexion_echec", "jeton_invalide"}
+    ok(attendus <= vus, f"événements journalisés, manquants : {attendus - vus}")
+    ok([e["id"] for e in j["evenements"]] == sorted((e["id"] for e in j["evenements"]), reverse=True), "du plus récent au plus ancien")
+    e = next(e for e in j["evenements"] if e["type"] == "mdp_temporaire")
+    ok(e["compte"] and e["cible"] == "Simone Courant" and e["ip"] and not e["alerte"], f"compte, cible et adresse {e}")
+    texte = json.dumps(sql("SELECT * FROM journal_securite"), default=str)
+    ok(MDP not in texte and temp not in texte and SECRET not in texte and "Kx7-Wq2-Pz9-Lm5" not in texte,
+       "journal : ni mot de passe ni secret")
+    r = get("/admin/journal?type=mdp_temporaire", tok("chef")).json()["evenements"]
+    ok(r and all(e["type"] == "mdp_temporaire" for e in r), "filtre par type")
+    r2 = get(f"/admin/journal?type=mdp_temporaire&avant={r[0]['id']}", tok("chef")).json()["evenements"]
+    ok(all(e["id"] < r[0]["id"] for e in r2) and len(r2) == len(r) - 1, "page suivante : événements plus anciens")
+    ok(get("/admin/journal?type=inconnu", tok("chef")).status_code == 400, "type inconnu : 400")
+
+    # --- AI10. Alertes aux admins : une par type et par heure au plus
+    alertes = []
+    diffuser_vrai, threading_vrai = push.diffuser, jsec.threading
+
+    class Direct:
+        def __init__(self, target, args, daemon):
+            self.f, self.a = target, args
+
+        def start(self):
+            self.f(*self.a)
+
+    push.diffuser = lambda *a, **k: alertes.append((a, k))
+    jsec.threading, jsec.ALERTES = SimpleNamespace(Thread=Direct), True
+    try:
+        push.reinitialiser()
+        securite.reinitialiser_limite()
+        ok(post("/taches/quotidiennes", entetes={"X-Tasks-Token": "faux"}).status_code == 401, "tâche : jeton refusé")
+        admins = {r[0] for r in sql("SELECT id FROM utilisateurs WHERE role = 'admin' AND actif = 1")}
+        ok(len(alertes) == 1 and alertes[0][0] == (1, "general", "Alerte de sécurité", jsec.TYPES["tache_refusee"].libelle,
+                                                   "/securite") and set(alertes[0][1]["comptes"]) == admins,
+           f"alerte aux admins actifs {alertes}")
+        post("/taches/quotidiennes", ip="198.18.9.9", entetes={"X-Tasks-Token": "faux2"})
+        ok(len(alertes) == 1, "une alerte par type et par heure au plus")
+        ok(patch(f"/admin/utilisateurs/{U['secu1']['id']}", tok("chef"), json={"role": "admin"}).status_code == 200
+           and len(alertes) == 2 and alertes[1][0][3] == jsec.TYPES["admin_nomme"].libelle, "nouvel admin : alerte")
+        ok(patch(f"/admin/utilisateurs/{U['secu1']['id']}", tok("chef"), json={"role": "membre"}).status_code == 200
+           and len(alertes) == 3 and alertes[2][0][3] == jsec.TYPES["compte_admin_modifie"].libelle,
+           "rôle retiré à un autre admin : alerte")
+    finally:
+        push.diffuser, jsec.threading, jsec.ALERTES = diffuser_vrai, threading_vrai, False
+        securite.reinitialiser_limite()
+
+    # --- AI11. Erreur imprévue : réponse générique, seule la classe de l'erreur est journalisée
+    api.app.add_api_route("/test-panne", lambda: 1 / 0)
+    try:
+        r = TestClient(api.app, raise_server_exceptions=False).get("/test-panne")
+        ok(r.status_code == 500 and r.json() == {"detail": "Erreur interne du serveur."}, f"erreur interne générique {r.text}")
+        ok(sql("SELECT detail FROM journal_securite WHERE type = 'erreur_interne' ORDER BY id DESC LIMIT 1") == [("ZeroDivisionError",)],
+           "erreur interne : classe seule au journal")
+    finally:
+        api.app.router.routes.pop()
+
+    # --- AI12. Entrées : points infinis ou hors bornes, XML géant dans un classeur
+    for points in ("Infinity", "NaN", "1e308", "-5"):
+        r = post("/joueur/ajouter", tok("chef"), content=f'{{"nom": "Infini", "prenom": "Test", "points": {points}}}',
+                 entetes=json_)
+        ok(r.status_code == 422 and "input" not in r.json()["detail"][0], f"points {points} : 422 ({r.status_code})")
+    r = post("/auth/inscription", json={"email": "long@test.fr", "mdp": "Secret-Trop-Long-" * 10, "prenom": "L", "nom": "L",
+                                        "code_club": CODE, "consentement": True})
+    ok(r.status_code == 422 and "Secret-Trop-Long" not in r.text, "422 : le mot de passe refusé n'est pas renvoyé")
+    tampon = io.BytesIO()
+    with zipfile.ZipFile(tampon, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("xl/styles.xml", "<styleSheet>" + " " * 1_100_000 + "</styleSheet>")
+    try:
+        import_licencies._extraire(tampon.getvalue())
+        ok(False, "styles.xml de plus de 1 Mo : refusé")
+    except import_licencies.FichierInvalide:
+        ok(True, "styles.xml de plus de 1 Mo : refusé")
+
+    # --- AI13. Rétention : journal de plus de 90 jours effacé par la tâche quotidienne
+    vieux = push.horodatage(push.maintenant() - timedelta(days=91))
+    sql("INSERT INTO journal_securite (club_id, le, type) VALUES (1, ?, 'inscription')", (vieux,))
+    ok(jsec.purger() >= 1 and sql("SELECT COUNT(*) FROM journal_securite WHERE le < ?", (push.horodatage(push.maintenant() - jsec.GARDE),)) == [(0,)],
+       "journal : lignes de plus de 90 jours effacées")
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

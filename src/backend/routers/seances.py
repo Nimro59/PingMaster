@@ -479,6 +479,10 @@ def stats_presences(periode: Periode = "saison", groupe_id: Optional[int] = None
     return _bilan(u, periode, groupe_id)
 
 
+# Une blessure est une donnée de santé : comptée avec les absences prévenues, jamais nommée dans l'export
+EXPORT = ("present", "absent_prevenu", "absent", ent.SANS_REPONSE)
+
+
 def _cellule(v) -> str:
     """Pas de formule dans un tableur (injection CSV)."""
     texte = "" if v is None else str(v)
@@ -492,12 +496,12 @@ def export_presences(periode: Periode = "saison", groupe_id: Optional[int] = Non
     b = _bilan(u, periode, groupe_id)
     sortie = io.StringIO()
     w = csv.writer(sortie, delimiter=";", lineterminator="\r\n")
-    w.writerow(["Nom", "Prénom", "Catégorie", "Groupes", "Séances", *(LIBELLES[k] for k in (*ent.STATUTS, ent.SANS_REPONSE)),
-                "Taux (%)", "Taux 30 jours (%)"])
+    w.writerow(["Nom", "Prénom", "Catégorie", "Groupes", "Séances", *(LIBELLES[k] for k in EXPORT), "Taux (%)",
+                "Taux 30 jours (%)"])
     for j in b["joueurs"]:
+        n = {**{k: j[k] for k in EXPORT}, "absent_prevenu": j["absent_prevenu"] + j["blesse"]}
         w.writerow([_cellule(v) for v in (j["nom"], j["prenom"], j["categorie"], ", ".join(j["groupes"]), j["seances"],
-                                          *(j[k] for k in (*ent.STATUTS, ent.SANS_REPONSE)), j["pourcentage"],
-                                          j["pourcentage_30j"])])
+                                          *(n[k] for k in EXPORT), j["pourcentage"], j["pourcentage_30j"])])
     nom = f"presences-{b['du']}-{b['au']}.csv"
     return Response("﻿" + sortie.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{nom}"'})

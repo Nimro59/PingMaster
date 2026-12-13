@@ -881,3 +881,18 @@ export type Signalement = {
   moi: boolean;
   gerer: boolean;
 };
+
+// Journal de sécurité (admin) : 50 événements par page, résumé des dernières 24 heures par type
+export type JournalEvt = {
+  id: number;
+  le: string;
+  type: string;
+  libelle: string;
+  alerte: boolean;
+  compte: string | null;
+  cible: string | null;
+  ip: string | null;
+  detail: string | null;
+};
+
+export type Journal = { evenements: JournalEvt[]; suite: boolean; resume: Record<string, number>; types: Record<string, string> };

@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
@@ -53,6 +54,19 @@ export function ClubTab({ club, isLoad, isReady, err, reload, info, save, code, 
           onSave={onSave}
         />
         <CodeBlock isSet={club.code_defini} code={code} onSave={saveCode} />
+        <Section title="Sécurité">
+          <Card style={s.form}>
+            <Text style={[txt.sub, txt.para]}>
+              Connexions refusées, rôles modifiés, requêtes suspectes : le journal des 90 derniers jours.
+            </Text>
+            <Btn
+              label="Journal de sécurité"
+              icon="shield-checkmark-outline"
+              variant="secondary"
+              onPress={() => router.push('/securite')}
+            />
+          </Card>
+        </Section>
       </ScrollView>
     </KeyboardAvoidingView>
   );

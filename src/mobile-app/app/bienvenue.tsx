@@ -165,7 +165,7 @@ export default function Bienvenue() {
           />
           <Text style={[txt.sub, txt.para, s.help]}>
             {isLogin
-              ? 'Mot de passe oublié ? Demande au bureau du club un mot de passe temporaire.'
+              ? 'Mot de passe oublié ? Demande à un administrateur du club un mot de passe temporaire (valable 72 heures).'
               : 'Ton compte sera rattaché au club. Tu pourras ensuite le relier à ta licence.'}
           </Text>
         </ScrollView>

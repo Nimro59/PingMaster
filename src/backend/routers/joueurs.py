@@ -21,13 +21,13 @@ INTROUVABLE = "Joueur introuvable"
 
 
 class JoueurInput(BaseModel):
-    licence: Optional[str] = None
-    nom: str = Field(min_length=1)
-    prenom: str = Field(min_length=1)
-    points: float = 500.0
-    club: Optional[str] = None
-    sexe: Optional[str] = None
-    categorie: Optional[str] = None
+    licence: Optional[str] = Field(None, max_length=20)
+    nom: str = Field(min_length=1, max_length=100)
+    prenom: str = Field(min_length=1, max_length=100)
+    points: float = Field(500.0, ge=0, le=5000, allow_inf_nan=False)
+    club: Optional[str] = Field(None, max_length=100)
+    sexe: Optional[str] = Field(None, max_length=40)
+    categorie: Optional[str] = Field(None, max_length=40)
     type_licence: Optional[Literal["competition", "loisir", "non_licencie"]] = None
 
 

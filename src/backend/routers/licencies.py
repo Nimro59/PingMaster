@@ -4,7 +4,6 @@ from datetime import date, datetime, timezone
 from typing import Annotated, Callable, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one, rows, verrou_club
@@ -18,11 +17,9 @@ router = APIRouter()
 CHEMIN_IMPORT = "/admin/licencies/import"
 # Au-delà de 1 Mio, Starlette écrirait le fichier reçu dans un fichier temporaire sur disque
 MAX_ENVOI = 1024 * 1024
-# Envois de fichier : imports (licenciés, calendrier) ; photos (10 Mo, gardées en mémoire : routers/photos.py)
+# Envois de fichier, contrôlés par protections.TailleCorps : imports (licenciés, calendrier) ; photos (10 Mo, en mémoire)
 LIMITES = {CHEMIN_IMPORT: (MAX_ENVOI, TROP_GROS), "/championnat/import": (MAX_ENVOI, TROP_GROS),
            "/photos": (11 * 1024 * 1024, "Photo trop lourde (10 Mo au maximum).")}
-CHEMINS_ENVOI = tuple(LIMITES)
-INCONNUE = "Taille du fichier inconnue (en-tête Content-Length manquant)."
 PERIME = "Les licenciés ont changé depuis l'aperçu : relance l'aperçu."
 CONFLIT = "Import annulé : un numéro de licence est déjà utilisé ou la liste a changé. Relance l'aperçu."
 TENU = "Fiche tenue par l'import : corrige le fichier puis réimporte."
@@ -63,62 +60,6 @@ class LicencieModif(BaseModel):
 def aujourdhui() -> date:
     """Date du jour (UTC, comme les présences) ; remplacée dans les tests."""
     return datetime.now(timezone.utc).date()
-
-
-class _TropRecu(Exception):
-    pass
-
-
-async def _refus(statut: int, motif: str, scope, receive, send):
-    await JSONResponse({"detail": motif}, status_code=statut)(scope, receive, send)
-
-
-class LimiteEnvoi:
-    """Middleware ASGI des imports : un envoi de taille inconnue (411) ou annoncé trop gros (413) est refusé
-    avant la lecture du corps, donc avant la vérification du compte ; les octets reçus sont aussi comptés."""
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if not (scope["type"] == "http" and scope["method"] == "POST" and scope["path"] in LIMITES):
-            await self.app(scope, receive, send)
-            return
-        maximum, trop_gros = LIMITES[scope["path"]]
-        entetes = dict(scope["headers"])
-        taille = entetes.get(b"content-length", b"")
-        # Avec Transfer-Encoding, le serveur ignore Content-Length : la taille réelle est inconnue
-        if b"transfer-encoding" in entetes or not taille.isdigit():
-            await _refus(411, INCONNUE, scope, receive, send)
-            return
-        if int(taille) > maximum:
-            await _refus(413, trop_gros, scope, receive, send)
-            return
-        recu, trop, repondu = 0, False, False
-
-        async def recevoir():
-            nonlocal recu, trop
-            message = await receive()
-            recu += len(message.get("body", b""))
-            if recu > maximum:
-                trop = True
-                raise _TropRecu
-            return message
-
-        async def envoyer(message):
-            # FastAPI répond 400 à la lecture interrompue : remplacé par le 413
-            nonlocal repondu
-            if not trop:
-                await send(message)
-            elif not repondu:
-                repondu = True
-                await _refus(413, trop_gros, scope, receive, send)
-
-        try:
-            await self.app(scope, recevoir, envoyer)
-        except _TropRecu:
-            if not repondu:
-                await _refus(413, trop_gros, scope, receive, send)
 
 
 def fiche(j: dict) -> dict:

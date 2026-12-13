@@ -25,7 +25,7 @@ function useMoiFocus() {
 }
 
 export function useCompte() {
-  const { setMoi, refresh, logoutWith } = useSession();
+  const { setMoi, setJeton, refresh, logoutWith } = useSession();
   const ident = useSubmit();
   const contact = useSubmit();
   const del = useSubmit();
@@ -74,7 +74,22 @@ export function useCompte() {
     if (isOk) await logoutWith('Ton compte a été supprimé.');
   };
 
-  return { ident, saveName, contact, saveContact, busy, unlink, del, remove, isRefresh, reload };
+  // Lost phone, shared computer: every other session ends, this one gets a fresh token.
+  const others = async () => {
+    const msg = 'Tes autres appareils (téléphone, ordinateur, navigateur) devront se reconnecter. Celui-ci reste connecté.';
+    if (!(await ask('Déconnecter tes autres appareils ?', msg, 'Déconnecter', true))) return;
+    try {
+      const { jeton } = await api.post<{ jeton: string }>('/moi/deconnexion');
+      await setJeton(jeton);
+      hap.ok();
+      tell('C’est fait', 'Tes autres appareils sont déconnectés.');
+    } catch (e) {
+      hap.err();
+      tell('Erreur', errMsg(e, 'Impossible de déconnecter tes autres appareils.'));
+    }
+  };
+
+  return { ident, saveName, contact, saveContact, busy, unlink, del, remove, others, isRefresh, reload };
 }
 
 export function useQui(q: string) {

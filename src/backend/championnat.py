@@ -556,8 +556,8 @@ def lire_calendrier(grille: List[Tuple[int, list]]) -> Tuple[List[LigneCalendrie
         def texte(champ: str, longueur: int) -> Optional[str]:
             return _texte(val(champ))[:longueur] or None
 
-        nombres = re.findall(r"\d+", _texte(val("equipe")))
-        journee = re.findall(r"\d+", _texte(val("journee")))
+        nombres = re.findall(r"\d{1,6}", _texte(val("equipe")))
+        journee = re.findall(r"\d{1,6}", _texte(val("journee")))
         jour, (heure_ok, heure) = _date(val("date")), _heure(val("heure"))
         lieu, champ = cle(_texte(val("domicile"))), cle(_texte(val("championnat")))
         adversaire = texte("adversaire", 80)
