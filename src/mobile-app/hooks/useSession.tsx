@@ -1,9 +1,9 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { api, errMsg, errStatus, setOnDeny, setOnExpire, setToken } from '@/hooks/useApi';
+import { api, errMsg, errStatus, retrying, setOnDeny, setOnExpire, setToken } from '@/hooks/useApi';
 import type { ClubInfo, Lien, Moi, Role, Session } from '@/types';
-import { clearJeton, dropOld, loadJeton, saveJeton } from '@/utils/jeton';
-import { pushForget, pushOut } from '@/utils/push';
+import { clearAppareil, clearJeton, dropOld, loadAppareil, loadJeton, saveAppareil, saveJeton } from '@/utils/jeton';
+import { pushForget, pushOut, pushStale, registerPush } from '@/utils/push';
 import { atLeast } from '@/utils/roles';
 
 export type Inscription = {
@@ -39,6 +39,9 @@ type Ctx = {
 const SessionCtx = createContext<Ctx | null>(null);
 
 const EXPIRED = 'Ta session a expiré. Reconnecte-toi.';
+// Password checks run a few at a time on the server: a busy answer is retried for a minute at most (a whole team
+// signing up in the gym).
+const BUSY = 60;
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [moi, setMoi] = useState<Moi | null>(null);
@@ -67,6 +70,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const logoutWith = useCallback(
     (notice: string) => {
       pushForget();
+      clearAppareil();
       return end(notice);
     },
     [end],
@@ -90,6 +94,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setOnExpire(() => {
+      pushStale();
       end(EXPIRED);
     });
     setOnDeny(() => {
@@ -118,32 +123,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => sub.remove();
   }, [isAuth, refresh]);
 
-  const open = useCallback(async ({ jeton, utilisateur }: Session, fresh: boolean) => {
+  const open = useCallback(async ({ jeton, appareil, utilisateur }: Session, fresh: boolean) => {
     gen.current += 1;
     setToken(jeton);
     await saveJeton(jeton);
+    if (appareil) await saveAppareil(appareil);
     setNotice(null);
     setNew(fresh);
     setMoi(utilisateur);
   }, []);
 
   const login = useCallback(
-    async (email: string, mdp: string) =>
-      open(await api.post<Session>('/auth/connexion', { email: email.trim(), mdp }), false),
+    async (email: string, mdp: string) => {
+      const body = { email: email.trim(), mdp, appareil: await loadAppareil() };
+      return open(await retrying(() => api.post<Session>('/auth/connexion', body), BUSY), false);
+    },
     [open],
   );
 
   const register = useCallback(
-    async (data: Inscription) =>
-      open(await api.post<Session>('/auth/inscription', { ...data, email: data.email.trim() }), true),
+    async (data: Inscription) => {
+      const body = { ...data, email: data.email.trim() };
+      return open(await retrying(() => api.post<Session>('/auth/inscription', body), BUSY), true);
+    },
     [open],
   );
 
-  const setJeton = useCallback(async (jeton: string) => {
-    gen.current += 1;
-    setToken(jeton);
-    await saveJeton(jeton);
-  }, []);
+  // A new token carries a new session version: this device registers again for notifications with it.
+  const uid = moi?.id ?? null;
+  const setJeton = useCallback(
+    async (jeton: string) => {
+      const at = ++gen.current;
+      setToken(jeton);
+      await saveJeton(jeton);
+      if (uid) registerPush(uid, true, () => gen.current === at);
+    },
+    [uid],
+  );
 
   const clearNew = useCallback(() => setNew(false), []);
 

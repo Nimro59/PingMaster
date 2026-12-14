@@ -14,7 +14,7 @@ from pydantic import BaseModel, StrictBool
 
 import push
 from database import get_db_connection
-from securite import adresse_ip, utilisateur_courant
+from securite import a_le_role, adresse_ip, utilisateur_courant
 
 router = APIRouter()
 
@@ -47,6 +47,11 @@ class PrefModel(BaseModel):
 
 def _pref(cat: push.Categorie, active: bool) -> dict:
     return {"categorie": cat.code, "libelle": cat.libelle, "active": active}
+
+
+def _categories(u: dict):
+    """Catégories que ce compte voit et règle (les alertes de sécurité : admins seulement)."""
+    return [c for c in push.CATEGORIES if a_le_role(u, c.role)]
 
 
 def _connu(token: Optional[str]) -> bool:
@@ -141,12 +146,12 @@ def lire_preferences(u: dict = Depends(utilisateur_courant)):
         choix = {r[0]: bool(r[1]) for r in cursor.fetchall()}
     finally:
         conn.close()
-    return [_pref(c, choix.get(c.code, c.defaut)) for c in push.CATEGORIES]
+    return [_pref(c, choix.get(c.code, c.defaut)) for c in _categories(u)]
 
 
 @router.put("/moi/notifications/{categorie}")
 def modifier_preference(categorie: str, data: PrefModel, u: dict = Depends(utilisateur_courant)):
-    cat = next((c for c in push.CATEGORIES if c.code == categorie), None)
+    cat = next((c for c in _categories(u) if c.code == categorie), None)
     if cat is None:
         raise HTTPException(status_code=404, detail="Catégorie inconnue.")
     conn = get_db_connection()

@@ -1,4 +1,4 @@
-"""Journal de sécurité (admin) : derniers événements et résumé des dernières 24 heures."""
+"""Journal de sécurité (admin) : derniers événements et résumé des dernières 24 heures, lignes de synthèse à jour."""
 from datetime import timedelta
 from typing import Optional
 
@@ -19,6 +19,7 @@ def lire_journal(avant: Optional[int] = Query(None, ge=1, le=2**31 - 1), type: O
                  u: dict = Depends(exiger("admin"))):
     if type is not None and type not in journal.TYPES:
         raise HTTPException(status_code=400, detail="Type d'événement inconnu.")
+    journal.synthese()
     filtres, valeurs = ["j.club_id = ?"], [u["club_id"]]
     if avant:
         filtres.append("j.id < ?")

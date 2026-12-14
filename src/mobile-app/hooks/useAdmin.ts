@@ -1,19 +1,25 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { api, errMsg, useApi } from '@/hooks/useApi';
 import { useSession } from '@/hooks/useSession';
 import { useSubmit } from '@/hooks/useSubmit';
 import type { ClubInfo, Compte, Journal, Rattachement, Role } from '@/types';
 import { ask, tell } from '@/utils/ask';
-import { search } from '@/utils/fmt';
+import { dayLabel, hhmm, parseTs, search } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
 export type ClubAdmin = ClubInfo & { code_defini: boolean };
 export type ClubForm = Omit<ClubInfo, 'id'>;
 export type Decision = { id: number; accepte: boolean };
-export type MdpTmp = { id: number; mdp: string };
+export type MdpTmp = { id: number; mdp: string; fin: string };
 
 export const MIN_CODE = 6;
+
+// The server keeps a temporary password 72 hours: the admin must know it before handing it over.
+const finLabel = (expire: string | null) => {
+  const d = parseTs(expire);
+  return d ? `Valable 72 heures, jusqu’au ${dayLabel(d)} à ${hhmm(d)}.` : 'Valable 72 heures.';
+};
 
 export function useLoad(path: string | null, run: (silent?: boolean) => Promise<void>) {
   useFocusEffect(
@@ -109,14 +115,15 @@ export function useComptes(isOn: boolean, q: string) {
     if (!(await ask('Créer un mot de passe temporaire ?', msg, 'Créer'))) return;
     setBusy(true);
     try {
-      const { mdp_temporaire: mdp } = await api.post<{ mdp_temporaire: string }>(
+      const r = await api.post<{ mdp_temporaire: string; expire_le: string | null }>(
         `/admin/utilisateurs/${c.id}/mdp-temporaire`,
       );
-      setTmp({ id: c.id, mdp });
+      const fin = finLabel(r.expire_le);
+      setTmp({ id: c.id, mdp: r.mdp_temporaire, fin });
       hap.ok();
       tell(
         'Mot de passe temporaire',
-        `Transmets ce mot de passe à ${c.prenom} ${c.nom} :\n\n${mdp}\n\nIl devra en choisir un nouveau à sa prochaine connexion.`,
+        `Transmets ce mot de passe à ${c.prenom} ${c.nom} :\n\n${r.mdp_temporaire}\n\n${fin} Il devra en choisir un nouveau à sa prochaine connexion.`,
       );
     } catch (e) {
       fail(e, 'Impossible de créer le mot de passe temporaire.');
@@ -183,19 +190,27 @@ export function useJournal() {
   const [j, setJ] = useState<Journal | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [isMore, setMore] = useState(false);
+  // Bumped on a type change: a late answer for the previous type must not fill the list.
+  const gen = useRef(0);
   const path = type ? `/admin/journal?type=${encodeURIComponent(type)}` : '/admin/journal';
 
   const run = useCallback(async () => {
+    const g = gen.current;
     try {
-      setJ(await api.get<Journal>(path));
+      const r = await api.get<Journal>(path);
+      if (g !== gen.current) return;
+      setJ(r);
       setErr(null);
     } catch (e) {
-      setErr(errMsg(e, 'Journal indisponible.'));
+      if (g === gen.current) setErr(errMsg(e, 'Journal indisponible.'));
     }
   }, [path]);
   useLoad(path, run);
 
+  // The chip already on would empty the list without a new path to reload it.
   const pick = (t: string | null) => {
+    if (t === type) return;
+    gen.current++;
     setJ(null);
     setErr(null);
     setType(t);
@@ -204,12 +219,13 @@ export function useJournal() {
   const more = async () => {
     const last = j?.evenements[j.evenements.length - 1];
     if (!j || !last || isMore) return;
+    const g = gen.current;
     setMore(true);
     try {
       const r = await api.get<Journal>(`${path}${type ? '&' : '?'}avant=${last.id}`);
-      setJ({ ...r, evenements: [...j.evenements, ...r.evenements] });
+      if (g === gen.current) setJ({ ...r, evenements: [...j.evenements, ...r.evenements] });
     } catch (e) {
-      fail(e, 'Chargement impossible.');
+      if (g === gen.current) fail(e, 'Chargement impossible.');
     } finally {
       setMore(false);
     }

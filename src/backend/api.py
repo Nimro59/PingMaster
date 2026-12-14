@@ -9,14 +9,12 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from starlette.concurrency import run_in_threadpool
 
 import protections
 from database import IS_PG, initialiser_db
 from routers import (accueil, auth, championnat, chat, club, documents, dossiers, evenements, groupes, joueurs, journal,
                      licencies, lives, notifications, photos, salle, seances, signalements, sondages, taches, tenues, tournois,
                      vestiaire)
-from securite import journaliser
 
 
 @asynccontextmanager
@@ -30,9 +28,11 @@ async def lifespan(_app: FastAPI):
 FERMEE = {"docs_url": None, "redoc_url": None, "openapi_url": None}
 app = FastAPI(title="PingMaster API", version="1.12.0", lifespan=lifespan, **(FERMEE if protections.PRODUCTION else {}))
 
-# Du plus intérieur au plus extérieur : les refus (413, 429) portent ainsi les en-têtes CORS et de sécurité
-app.add_middleware(protections.TailleCorps)
+# Du plus intérieur au plus extérieur : les refus (413, 429) et les erreurs 500 portent ainsi les en-têtes CORS et de
+# sécurité, et un envoi de fichier refusé faute de place (TailleCorps) n'entame pas le débit du compte (Debit)
 app.add_middleware(protections.Debit)
+app.add_middleware(protections.TailleCorps)
+app.add_middleware(protections.ErreurInterne)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=protections.origines(),
@@ -51,15 +51,6 @@ async def requete_invalide(_request: Request, e: RequestValidationError):
     """422 sans l'écho des valeurs reçues : ni mot de passe renvoyé tel quel, ni nombre infini (illisible en JSON : 500)."""
     return JSONResponse({"detail": [{k: v for k, v in x.items() if k in ("type", "loc", "msg")} for x in e.errors()]},
                         status_code=422)
-
-
-@app.exception_handler(Exception)
-async def erreur_interne(request: Request, e: Exception):
-    """Erreur imprévue : réponse générique ; le journal ne garde que le type de l'erreur (un message SQL peut contenir
-    des données personnelles)."""
-    print(f"[api] erreur interne {type(e).__name__} : {request.method} {request.scope['path']}")
-    await run_in_threadpool(journaliser, "erreur_interne", request, detail=type(e).__name__)
-    return JSONResponse({"detail": "Erreur interne du serveur."}, status_code=500)
 
 
 @app.get("/")

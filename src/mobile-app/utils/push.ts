@@ -38,6 +38,8 @@ const CHANNELS: [string, string, Notifications.AndroidImportance][] = [
   ['messages', 'Messages des canaux suivis', DEFAULT],
   ['general', 'Général', HIGH],
 ];
+// Security alerts only reach admins: other members never see this channel in the phone settings.
+const ADMIN_CHANNEL: [string, string, Notifications.AndroidImportance] = ['securite', 'Alertes de sécurité', HIGH];
 
 const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|seances|dispos|equipes|compte|sondages|signalements|securite)$|^\/(seance|rencontre|tournoi|canal)\/\d+$/;
 
@@ -80,10 +82,14 @@ async function write(key: string, v: unknown) {
   } catch {}
 }
 
-export async function setupChannels() {
+export async function setupChannels(isAdmin = false) {
   if (!isAndroidPush) return;
   try {
-    await Promise.all(CHANNELS.map(([id, name, importance]) => Notifications.setNotificationChannelAsync(id, { name, importance })));
+    await Promise.all(
+      (isAdmin ? [...CHANNELS, ADMIN_CHANNEL] : CHANNELS).map(([id, name, importance]) =>
+        Notifications.setNotificationChannelAsync(id, { name, importance }),
+      ),
+    );
   } catch {}
 }
 
@@ -175,6 +181,14 @@ export const pushOut = () =>
     const cache = await read<Cache>(CACHE);
     if (cache) await retire(cache.token);
     await dismiss();
+  });
+
+// Expired session: the device stays registered, but its session version may be stale, so the next registration
+// must reach the server even on the same day.
+export const pushStale = () =>
+  enqueue(async () => {
+    const cache = await read<Cache>(CACHE);
+    if (cache) await write(CACHE, { ...cache, day: '' });
   });
 
 // Account deleted: the server already dropped the device.

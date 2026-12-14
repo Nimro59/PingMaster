@@ -58,6 +58,7 @@ class Categorie(NamedTuple):
     defaut: bool
     priorite: str
     ttl: int  # secondes pendant lesquelles Expo tente encore la livraison
+    role: str = "membre"  # rôle minimal pour la voir et la régler
 
 
 # Ordre de l'écran Réglages → Notifications. Sans choix enregistré, une catégorie prend son défaut.
@@ -71,6 +72,7 @@ CATEGORIES = (
     Categorie("evenements", "Événements", False, "high", 3 * JOUR),
     Categorie("mentions", "Mentions", False, "high", JOUR),
     Categorie("messages", "Messages des canaux suivis", True, "normal", JOUR),
+    Categorie("securite", "Alertes de sécurité", True, "high", JOUR, "admin"),  # alertes de journal.py
 )
 GENERAL = Categorie("general", "Notification d'essai", True, "high", 3600)  # sans interrupteur
 PAR_CODE = {c.code: c for c in CATEGORIES + (GENERAL,)}

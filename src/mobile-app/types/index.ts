@@ -459,7 +459,8 @@ export type Moi = {
   equipes: Equipe[];
 };
 
-export type Session = { jeton: string; utilisateur: Moi };
+// appareil: device token, sent back at the next login on this device (see utils/jeton.ts).
+export type Session = { jeton: string; appareil?: string; utilisateur: Moi };
 
 export type Compte = {
   id: number;

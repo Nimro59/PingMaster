@@ -7,6 +7,7 @@ import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { Sheet } from '@/components/ui/Sheet';
 import { Toggle } from '@/components/ui/Toggle';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
+import type { MdpTmp } from '@/hooks/useAdmin';
 import type { Compte, Role } from '@/types';
 import { ago, dateLabel } from '@/utils/fmt';
 import { ROLES, roleHint, roleLabel } from '@/utils/roles';
@@ -15,7 +16,7 @@ type Props = {
   c?: Compte;
   isMe: boolean;
   isBusy: boolean;
-  tmp: string | null;
+  tmp: MdpTmp | null;
   onRole: (c: Compte, role: Role) => void;
   onActif: (c: Compte, actif: boolean) => void;
   onMdp: (c: Compte) => void;
@@ -84,9 +85,11 @@ export function MembreSheet({ c, isMe, isBusy, tmp, onRole, onActif, onMdp, onCl
                 <Card style={s.tmp}>
                   <Text style={txt.caption}>À transmettre à {c.prenom}</Text>
                   <Text selectable style={txt.code}>
-                    {tmp}
+                    {tmp.mdp}
                   </Text>
-                  <Text style={txt.sub}>Il devra choisir son propre mot de passe à sa prochaine connexion.</Text>
+                  <Text style={[txt.sub, txt.para]}>
+                    {tmp.fin} Il devra choisir son propre mot de passe à sa prochaine connexion.
+                  </Text>
                 </Card>
               )}
             </Section>

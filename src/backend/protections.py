@@ -1,14 +1,18 @@
-"""Protections HTTP de l'API : environnement, en-têtes de sécurité, HTTPS, CORS, débit et taille des requêtes.
+"""Protections HTTP de l'API : environnement, en-têtes de sécurité, HTTPS, CORS, débit et taille des requêtes,
+erreurs imprévues.
 
 Variables d'environnement :
 - RENDER       : posée par Render, elle signale la production (documentation fermée, HSTS, HTTPS exigé,
                  démarrage refusé si une variable indispensable manque ou est trop faible) ;
 - CORS_ORIGINS : origines web autorisées, séparées par des virgules (par défaut le site pingmaster-web).
 """
+import asyncio
 import math
 import os
 import re
 import threading
+import time
+from collections import Counter
 from typing import Dict, List, Mapping, NamedTuple, Optional, Pattern, Tuple
 
 from starlette.concurrency import run_in_threadpool
@@ -142,11 +146,20 @@ class Seau:
         self._etats: Dict[str, Tuple[float, float]] = {}
         self._verrou = threading.Lock()
 
+    def _niveau(self, cle: str, t: float) -> float:
+        jetons, avant = self._etats.get(cle, (self.capacite, t))
+        return min(self.capacite, jetons + max(0.0, t - avant) * self.debit)
+
+    def attente(self, cle: str, t: float) -> float:
+        """Secondes à attendre (0 : la requête passerait), sans rien prélever."""
+        with self._verrou:
+            return max(0.0, (1 - self._niveau(cle, t)) / self.debit)
+
     def prendre(self, cle: str, t: float) -> float:
         """0 si la requête passe, sinon les secondes à attendre."""
         with self._verrou:
-            jetons, avant = self._etats.pop(cle, (self.capacite, t))
-            jetons = min(self.capacite, jetons + max(0.0, t - avant) * self.debit)
+            jetons = self._niveau(cle, t)
+            self._etats.pop(cle, None)
             attente = 0.0
             if jetons >= 1:
                 jetons -= 1
@@ -156,6 +169,13 @@ class Seau:
             if len(self._etats) > self.max_cles:
                 del self._etats[next(iter(self._etats))]
             return attente
+
+    def rendre(self, cle: str):
+        """Rend le jeton prélevé pour une requête que la route a refusée sans la traiter."""
+        with self._verrou:
+            if cle in self._etats:
+                jetons, avant = self._etats[cle]
+                self._etats[cle] = (jetons + 1, avant)
 
     def vider(self):
         with self._verrou:
@@ -169,39 +189,57 @@ class Regle(NamedTuple):
     nom: str
     methodes: Tuple[str, ...]
     chemin: Optional[Pattern]
-    portee: str  # ip, compte (l'adresse IP à défaut de jeton valide) ou global
+    portee: str  # ip ou compte (l'adresse IP à défaut de jeton valide)
     seau: Seau
+    # Portée ip, en IPv6 : un second plafond pour tout le réseau /48 (box, tunnel gratuit), sans quoi changer de /64 à
+    # chaque requête donnerait des compteurs neufs ; plus large que celui d'une adresse (abonnés mobiles d'un même /48)
+    reseau: Optional[Seau] = None
+    # Prélèvement rendu quand la route refuse la requête faute de place de calcul (« Serveur occupé », que l'app
+    # renvoie) : seul le plafond général par adresse borne encore un flot de ces requêtes
+    rendu: bool = True
 
 
 LECTURE, ECRITURE = ("GET", "HEAD"), ("POST", "PUT", "PATCH", "DELETE")
 
-# Polling de l'app : chat 2 s, directs 3 s, canaux 10 s, tournoi 15 s ; tout un gymnase peut partager une adresse IP
+# Polling de l'app : chat 2 s, directs 3 s, canaux 10 s, tournoi 15 s ; tout un gymnase peut partager une adresse IP.
+# Photos : l'app les envoie une à une, un album de rencontre en compte jusqu'à 30.
 REGLES: List[Regle] = [
-    Regle("ip", LECTURE + ECRITURE, None, "ip", Seau(1000, 3000)),
+    Regle("ip", LECTURE + ECRITURE, None, "ip", Seau(1000, 3000), Seau(2000, 6000), rendu=False),
     Regle("lecture", LECTURE, None, "compte", Seau(240, 240)),
     Regle("ecriture", ECRITURE, None, "compte", Seau(60, 60)),
-    Regle("connexion", ("POST",), re.compile(r"/auth/connexion"), "ip", Seau(40, 4)),
-    Regle("inscription", ("POST",), re.compile(r"/auth/inscription"), "ip", Seau(20, 20 / 60)),
-    Regle("inscriptions", ("POST",), re.compile(r"/auth/inscription"), "global", Seau(200, 200 / 1440)),
-    Regle("tache", ("POST",), re.compile(r"/taches/quotidiennes"), "ip", Seau(5, 5 / 60)),
-    Regle("photos", ("POST",), re.compile(r"/photos"), "compte", Seau(20, 2)),
+    Regle("connexion", ("POST",), re.compile(r"/auth/connexion"), "ip", Seau(40, 4), Seau(80, 8)),
+    Regle("inscription", ("POST",), re.compile(r"/auth/inscription"), "ip", Seau(20, 20 / 60), Seau(30, 30 / 60)),
+    Regle("tache", ("POST",), re.compile(r"/taches/quotidiennes"), "ip", Seau(5, 5 / 60), Seau(10, 10 / 60)),
+    Regle("photos", ("POST",), re.compile(r"/photos"), "compte", Seau(60, 2)),
     Regle("import", ("POST",), re.compile(r"/admin/licencies/import|/championnat/import"), "compte", Seau(10, 1)),
     Regle("message", ("POST",), re.compile(r"/chat|/canaux/\d+/messages"), "compte", Seau(30, 5)),
     Regle("signalement", ("POST",), re.compile(r"/signalements"), "compte", Seau(5, 5 / 60)),
     Regle("sondage", ("POST",), re.compile(r"/sondages"), "compte", Seau(5, 10 / 60)),
 ]
+# Comptes créés dans tout le club : décomptés par la route d'inscription, à la création seulement (code club valide)
+INSCRIPTIONS = Seau(200, 200 / 1440)
 EXEMPTES = {("GET", "/"), ("HEAD", "/")}  # réveil du serveur (GitHub) et contrôles de santé de Render
 TROP = "Trop de requêtes : réessaie dans un instant."
 DEBIT_ACTIF = True
 
 
 def vider_debit():
-    for regle in REGLES:
-        regle.seau.vider()
+    for seau in [s for r in REGLES for s in (r.seau, r.reseau) if s is not None] + [INSCRIPTIONS]:
+        seau.vider()
 
 
-def _compte(scope) -> Optional[int]:
-    """Compte du jeton présenté, signature vérifiée sans requête SQL (un jeton forgé ne donne rien)."""
+def reessai(attente: float) -> Dict[str, str]:
+    return {"Retry-After": str(max(1, math.ceil(round(attente, 3))))}
+
+
+def quota_inscription() -> float:
+    """0 si un compte peut être créé (il est alors décompté), sinon les secondes à attendre."""
+    return INSCRIPTIONS.prendre("club", push.maintenant().timestamp()) if DEBIT_ACTIF else 0.0
+
+
+def _compte(scope) -> Optional[Tuple[int, str]]:
+    """(compte, clé de ses compteurs) du jeton présenté, signature et version vérifiées sans requête SQL (un jeton forgé
+    ou révoqué ne donne rien)."""
     autorisation = _entete(scope, b"authorization").decode("latin-1")
     if autorisation[:7].lower() != "bearer ":
         return None
@@ -209,8 +247,12 @@ def _compte(scope) -> Optional[int]:
 
 
 class Debit:
-    """429 (avec Retry-After) dès qu'une règle de REGLES est dépassée. Le compteur d'un compte vient de son jeton :
-    un jeton forgé ou expiré retombe sur l'adresse IP, il ne fabrique pas de nouveau compteur."""
+    """429 (avec Retry-After) dès qu'une règle de REGLES est dépassée ; rien n'est alors prélevé dans les autres. Le
+    compteur d'un compte vient de son jeton (securite.sujet) : un jeton forgé ou expiré retombe sur l'adresse IP (son
+    /64 en IPv6, qu'un seul client possède, et son réseau /48), il ne fabrique pas de nouveau compteur ; un jeton
+    révoqué n'atteint pas les compteurs du titulaire. Une requête que la route refuse faute de place de calcul
+    (securite.calcul) rend ce qu'elle avait pris, hors plafond général : les inscriptions groupées d'un gymnase, que
+    l'app renvoie, n'épuisent pas le débit de son adresse."""
 
     def __init__(self, app):
         self.app = app
@@ -221,24 +263,29 @@ class Debit:
             await self.app(scope, receive, send)
             return
         requete = Request(scope)
-        ip = securite.adresse_ip(requete)
+        ip, reseau = securite.cles_ip(securite.adresse_ip(requete))
         compte = _compte(scope)
         t = push.maintenant().timestamp()
-        attente, bloquante = 0.0, None
-        for regle in REGLES:
-            if methode not in regle.methodes or (regle.chemin and not regle.chemin.fullmatch(scope["path"])):
-                continue
-            cle = ("global" if regle.portee == "global"
-                   else f"compte:{compte}" if regle.portee == "compte" and compte is not None else f"ip:{ip}")
-            delai = regle.seau.prendre(f"{regle.nom}:{cle}", t)
-            if delai > attente:
-                attente, bloquante = delai, regle.nom
-        if bloquante is None:
+        seaux = []
+        for r in REGLES:
+            if methode in r.methodes and (r.chemin is None or r.chemin.fullmatch(scope["path"])):
+                seaux.append((r.nom, r.seau, f"{r.nom}:" + (f"compte:{compte[1]}" if r.portee == "compte" and compte
+                                                             else f"ip:{ip}"), r.rendu))
+                if r.reseau is not None and reseau:
+                    seaux.append((f"{r.nom} (réseau)", r.reseau, f"{r.nom}:reseau:{reseau}", r.rendu))
+        attente, bloquante = max(((seau.attente(cle, t), nom) for nom, seau, cle, _ in seaux), default=(0.0, ""))
+        if not attente:
+            for _, seau, cle, _ in seaux:
+                seau.prendre(cle, t)
             await self.app(scope, receive, send)
+            if scope.get(securite.OCCUPEE):
+                for _, seau, cle, rendu in seaux:
+                    if rendu:
+                        seau.rendre(cle)
             return
-        await run_in_threadpool(securite.journaliser, "limite_debit", requete, utilisateur_id=compte, detail=bloquante)
-        reponse = JSONResponse({"detail": TROP}, status_code=429, headers={"Retry-After": str(max(1, math.ceil(round(attente, 3))))})
-        await reponse(scope, receive, send)
+        await run_in_threadpool(securite.journaliser, "limite_debit", requete, utilisateur_id=compte[0] if compte else None,
+                                detail=bloquante)
+        await JSONResponse({"detail": TROP}, status_code=429, headers=reessai(attente))(scope, receive, send)
 
 
 # ---------------------------------------------------------------------------
@@ -248,9 +295,23 @@ MAX_CORPS = 256 * 1024  # le plus gros corps légitime : une annonce de 5 000 ca
 TROP_GROS = "Requête trop volumineuse."
 INCONNUE = "Taille du fichier inconnue (en-tête Content-Length manquant)."
 FORMULAIRE = "Envoi de fichier attendu (multipart/form-data)."
+# Un fichier reçu reste en mémoire le temps de la requête (photo : 10 Mo, plusieurs copies ; classeur : jusqu'à 75 Mo
+# une fois lu) : envois simultanés bornés, au-delà refus immédiat, que l'app réessaie après Retry-After
+ENVOIS_SIMULTANES, ENVOIS_PAR_COMPTE, PAUSE_ENVOI = 3, 1, 3
+# Une place n'est gardée que par un envoi qui avance (téléphone passé du Wi-Fi à la 4G, connexion coupée sans être
+# fermée, goutte-à-goutte) : arrêt (408) après ATTENTE_ENVOI secondes sans octet reçu, ou avec ATTENTE_ENVOI secondes de
+# retard sur un débit de DEBIT_ENVOI octets par seconde (0,1 Mbit/s : une photo de 10 Mo passe en 15 minutes). L'envoi
+# qui prend la dernière place libre doit finir en DERNIERE_PLACE secondes. Après un arrêt, le compte et sa source
+# (adresse IPv4, réseau IPv6 /48) ne prennent plus la dernière place pendant PENALITE secondes : des envois lents
+# relancés aussitôt en laissent toujours une aux autres.
+ATTENTE_ENVOI, DEBIT_ENVOI, DERNIERE_PLACE, PENALITE = 30.0, 12_500, 120.0, 15 * 60
+EN_COURS = "Un envoi est déjà en cours : réessaie quand il sera terminé."
+LENT = "Envoi trop lent ou interrompu : réessaie avec une meilleure connexion."
+_envois: Counter = Counter()  # envois en cours par compte
+_lents: Dict[str, float] = {}  # « compte:12 » ou « source:<adresse> » -> fin de la pénalité (time.monotonic)
 
 
-class _TropRecu(Exception):
+class _Interrompu(Exception):
     pass
 
 
@@ -261,8 +322,9 @@ async def _refus(statut: int, motif: str, scope, receive, send, entetes: Optiona
 class TailleCorps:
     """Corps de requête limité à MAX_CORPS, ou au plafond de ENVOIS pour un fichier. Une taille annoncée trop grande
     est refusée (413) avant toute lecture ; les octets reçus sont aussi comptés (envoi par morceaux, Content-Length
-    mensonger). Un fichier n'est lu que si sa taille est annoncée (411), avec un jeton valide (401) et hors urlencoded (415) :
-    sans compte, rien n'est chargé en mémoire."""
+    mensonger). Un fichier n'est lu que si sa taille est annoncée (411), avec un jeton valide (401), hors urlencoded (415)
+    et s'il reste une place parmi les envois en cours (429) : sans compte, rien n'est chargé en mémoire. Sa place est
+    rendue (408) quand il n'avance plus assez (voir ATTENTE_ENVOI)."""
 
     def __init__(self, app):
         self.app = app
@@ -275,41 +337,119 @@ class TailleCorps:
         maximum, trop_gros = envoi or (MAX_CORPS, TROP_GROS)
         taille = _entete(scope, b"content-length")
         morceaux = bool(_entete(scope, b"transfer-encoding"))
+        place, lents, limite = None, (), math.inf
         if envoi:
             # Avec Transfer-Encoding, le serveur ignore Content-Length : la taille réelle est inconnue
             if morceaux or not taille.isdigit():
                 return await _refus(411, INCONNUE, scope, receive, send)
             if int(taille) > maximum:
                 return await _refus(413, trop_gros, scope, receive, send)
-            if _compte(scope) is None:
+            compte = _compte(scope)
+            if compte is not None and securite.version(compte[0]) is None:
+                # Serveur redémarré : version de session relue (un SELECT) avant d'accorder une place, ainsi rangée par
+                # compte ; un jeton révoqué ou d'un compte supprimé est refusé
+                await run_in_threadpool(securite.relire_version, compte[0])
+                compte = _compte(scope)
+            if compte is None:
                 return await _refus(401, "Connexion requise.", scope, receive, send, {"WWW-Authenticate": "Bearer"})
             # Le parseur urlencoded de Starlette 0.50 est vulnérable (GHSA-82w8-qh3p-5jfq) et l'app n'envoie que du multipart
             if _entete(scope, b"content-type").lower().startswith(b"application/x-www-form-urlencoded"):
                 return await _refus(415, FORMULAIRE, scope, receive, send)
+            ip, reseau = securite.cles_ip(securite.adresse_ip(Request(scope)))
+            cle, lents, t = compte[1], (f"compte:{compte[0]}", f"source:{reseau or ip}"), time.monotonic()
+            libres = ENVOIS_SIMULTANES - sum(_envois.values())
+            if _envois[cle] >= ENVOIS_PAR_COMPTE or libres < (2 if any(_lents.get(c, 0) > t for c in lents) else 1):
+                motif = EN_COURS if _envois[cle] else securite.OCCUPE
+                # Serveur occupé par les envois des autres : usage normal (après une rencontre), sans alerte aux admins
+                if motif == EN_COURS:
+                    await run_in_threadpool(securite.journaliser, "limite_debit", Request(scope),
+                                            utilisateur_id=compte[0], detail="envois simultanés")
+                return await _refus(429, motif, scope, receive, send, {"Retry-After": str(PAUSE_ENVOI)})
+            # Sans attente entre le contrôle et la prise : la boucle d'événements ne traite pas d'autre requête entre-temps
+            _envois[cle] += 1
+            place = cle
+            if libres == 1:
+                limite = t + DERNIERE_PLACE
         elif taille.isdigit() and not morceaux and int(taille) > maximum:
             return await _refus(413, trop_gros, scope, receive, send)
-        recu, trop, repondu = 0, False, False
+        recu, refus, repondu, fini = 0, None, False, place is None
+        debut = time.monotonic()
 
         async def recevoir():
-            nonlocal recu, trop
-            message = await receive()
+            nonlocal recu, refus, fini
+            if fini:
+                message = await receive()
+            else:
+                fin = min(limite, debut + ATTENTE_ENVOI + recu / DEBIT_ENVOI)
+                try:
+                    message = await asyncio.wait_for(receive(), max(0.0, min(ATTENTE_ENVOI, fin - time.monotonic())))
+                except asyncio.TimeoutError:
+                    refus = (408, LENT)
+                    raise _Interrompu
+                fini = not message.get("more_body", False)
             recu += len(message.get("body", b""))
             if recu > maximum:
-                trop = True
-                raise _TropRecu
+                refus = (413, trop_gros)
+                raise _Interrompu
             return message
 
         async def envoyer(message):
-            # FastAPI répond 400 à la lecture interrompue : remplacé par le 413
+            # FastAPI répond 400 à une lecture interrompue : remplacé par son vrai motif
             nonlocal repondu
-            if not trop:
+            if refus is None:
                 await send(message)
             elif not repondu:
                 repondu = True
-                await _refus(413, trop_gros, scope, receive, send)
+                await _refus(*refus, scope, receive, send)
 
         try:
             await self.app(scope, recevoir, envoyer)
-        except _TropRecu:
+        except _Interrompu:
             if not repondu:
-                await _refus(413, trop_gros, scope, receive, send)
+                await _refus(*refus, scope, receive, send)
+        finally:
+            if place is not None:
+                _envois[place] -= 1
+                if not _envois[place]:
+                    del _envois[place]
+            if refus and refus[0] == 408:
+                # Un arrêt survient 30 s au plus tôt après la prise d'une place : la table reste petite
+                t = time.monotonic()
+                for c in [c for c, f in _lents.items() if f <= t]:
+                    del _lents[c]
+                _lents.update(dict.fromkeys(lents, t + PENALITE))
+
+
+# ---------------------------------------------------------------------------
+# Erreurs imprévues
+# ---------------------------------------------------------------------------
+INTERNE = "Erreur interne du serveur."
+
+
+class ErreurInterne:
+    """Erreur imprévue : 500 générique, qui repasse par CORS et EnTetes (le gestionnaire d'exceptions de Starlette
+    répond en dehors de tous les middlewares). Le journal ne garde que le type de l'erreur (un message SQL peut contenir
+    des données personnelles) ; l'erreur est ensuite relancée pour la trace du serveur."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        commence = False
+
+        async def envoyer(message):
+            nonlocal commence
+            commence = commence or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, envoyer)
+        except Exception as e:
+            print(f"[api] erreur interne {type(e).__name__} : {scope['method']} {scope['path']}")
+            await run_in_threadpool(securite.journaliser, "erreur_interne", Request(scope), detail=type(e).__name__)
+            if not commence:
+                await JSONResponse({"detail": INTERNE}, status_code=500)(scope, receive, send)
+            raise

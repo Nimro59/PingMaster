@@ -18,9 +18,11 @@ from datetime import date, datetime, timezone
 from itertools import islice
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-import openpyxl
 from openpyxl import DEFUSEDXML
+from openpyxl.reader.excel import ExcelReader
+from openpyxl.styles.stylesheet import apply_stylesheet
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
 from fftt import (arrondi, categorie_age, cle, clt, normaliser_categorie, normaliser_sexe, normaliser_type, plat,
                   saison_de)
@@ -29,7 +31,8 @@ MAX_OCTETS = 1_000_000
 MAX_LIGNES = 2000
 MAX_COLONNES = 60
 MAX_CARACTERES = 100
-MAX_DECOMPRESSE = 20_000_000
+MAX_DECOMPRESSE = 1_000_000
+MAX_STYLES = 250_000
 MAX_ELEMENTS_ZIP = 200
 MAX_RANGEES = 50 * MAX_LIGNES  # lignes d'une feuille parcourues, vides comprises
 COMPRESSIONS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)  # les seules qu'emploie Excel
@@ -42,7 +45,7 @@ XLS = ("Ancien format Excel (.xls) ou classeur protégé : ouvre-le dans Excel e
 ILLISIBLE = "Fichier illisible : enregistre-le de nouveau en .xlsx ou en CSV."
 TROP_LONG = f"Fichier trop long ({MAX_LIGNES} lignes au maximum)."
 TROP_GROS = "Fichier trop volumineux (1 Mo au maximum)."
-DECOMPRESSE = "Classeur Excel refusé : contenu décompressé trop volumineux."
+DECOMPRESSE = "Classeur Excel trop volumineux une fois décompressé (1 Mo au maximum) : enregistre-le en CSV."
 RANGEES = (f"Feuille trop longue ({MAX_RANGEES} lignes au maximum, vides comprises) : supprime les lignes "
            "inutiles sous le tableau, puis enregistre de nouveau.")
 ENTETE = "Ligne d'en-tête introuvable : il faut au moins les colonnes numéro de licence, nom et prénom."
@@ -195,13 +198,13 @@ def _grille(lignes) -> List[Tuple[int, list]]:
     return grille
 
 
-# Plafond par partie : openpyxl construit en mémoire tout l'arbre XML des styles, des textes partagés et des feuilles
-PARTIES = {"xl/styles.xml": 1_000_000, "xl/sharedStrings.xml": 4_000_000}
-MAX_FEUILLE, MAX_PARTIE = 8_000_000, 2_000_000
+# openpyxl garde en mémoire jusqu'à 80 fois la taille d'une partie XML, et 120 fois celle des styles : plafond sur le
+# total décompressé, quel que soit le nom des parties, et plafond propre aux styles (chemin fixe chez openpyxl)
+STYLES = "xl/styles.xml"
 
 
 def _plafond(nom: str) -> int:
-    return PARTIES.get(nom) or (MAX_FEUILLE if nom.startswith("xl/worksheets/") else MAX_PARTIE)
+    return MAX_STYLES if nom == STYLES else MAX_DECOMPRESSE
 
 
 def _extraire(contenu: bytes) -> io.BytesIO:
@@ -237,15 +240,28 @@ def _extraire(contenu: bytes) -> io.BytesIO:
     return copie
 
 
+def _premiere_feuille(lecteur: ExcelReader) -> ReadOnlyWorksheet:
+    """Première feuille de calcul du classeur, seule ouverte : load_workbook ouvrirait chaque feuille déclarée,
+    autant de fois qu'elle l'est, et chaque graphique cité par une feuille graphique."""
+    lecteur.read_manifest()
+    lecteur.read_strings()
+    lecteur.read_workbook()
+    apply_stylesheet(lecteur.archive, lecteur.wb)
+    for feuille, lien in lecteur.parser.find_sheets():
+        if lien.target in lecteur.valid_files and "chartsheet" not in lien.Type:
+            return ReadOnlyWorksheet(lecteur.wb, feuille.name, lien.target, lecteur.shared_strings)
+    raise FichierInvalide(ILLISIBLE)
+
+
 def _xlsx(contenu: bytes) -> List[Tuple[int, list]]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         copie = _extraire(contenu)
         if not DEFUSEDXML:
             raise FichierInvalide("Lecture des fichiers Excel indisponible sur le serveur : envoie un CSV.")
-        classeur = openpyxl.load_workbook(copie, read_only=True, data_only=True)
+        lecteur = ExcelReader(copie, read_only=True, data_only=True, keep_links=False)
         try:
-            feuille = classeur.worksheets[0]
+            feuille = _premiere_feuille(lecteur)
             # En lecture seule, openpyxl s'arrête à la dimension déclarée, parfois fausse
             feuille.reset_dimensions()
             # Bornes explicites : sinon une seule case en colonne XFD donne des lignes de 16 384 cases,
@@ -256,7 +272,7 @@ def _xlsx(contenu: bytes) -> List[Tuple[int, list]]:
                 raise FichierInvalide(RANGEES)
             return grille
         finally:
-            classeur.close()
+            lecteur.archive.close()
 
 
 def _decoder(contenu: bytes) -> Tuple[str, str]:

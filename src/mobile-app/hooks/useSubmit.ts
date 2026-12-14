@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { errMsg } from '@/hooks/useApi';
 import { tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
@@ -19,8 +19,12 @@ export async function act<T>(job: () => Promise<T>, title: string): Promise<T | 
 export function useSubmit() {
   const [isLoad, setLoad] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // A run asked while another is under way (Enter key during a retried login) is ignored.
+  const busy = useRef(false);
 
   const run = useCallback(async (fn: () => Promise<string | void>) => {
+    if (busy.current) return false;
+    busy.current = true;
     setLoad(true);
     setErr(null);
     try {
@@ -37,6 +41,7 @@ export function useSubmit() {
       setErr(errMsg(e));
       return false;
     } finally {
+      busy.current = false;
       setLoad(false);
     }
   }, []);

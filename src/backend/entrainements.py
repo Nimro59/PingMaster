@@ -215,10 +215,11 @@ def pointages(cursor, club_id: int, du: date, t: Optional[datetime] = None) -> L
     return res
 
 
-def taux(lignes: Iterable[Pointage]) -> Optional[dict]:
-    """{total, present, pourcentage} ; None sans séance comptée (hors blessures)."""
+def taux(lignes: Iterable[Pointage], blesses: bool = False) -> Optional[dict]:
+    """{total, present, pourcentage} ; None sans séance comptée. Les blessures sont hors du taux, sauf avec `blesses`
+    (export : comptées comme des absences prévenues)."""
     c = Counter(p.statut for p in lignes)
-    total = sum(c.values()) - c["blesse"]
+    total = sum(c.values()) - (0 if blesses else c["blesse"])
     if total <= 0:
         return None
     return {"total": total, "present": c["present"], "pourcentage": round(c["present"] / total * 100)}

@@ -64,7 +64,7 @@ export function MembresTab({ m, q, onQ }: Props) {
         c={sel}
         isMe={!!sel && sel.id === m.meId}
         isBusy={m.isBusy}
-        tmp={sel && m.tmp?.id === sel.id ? m.tmp.mdp : null}
+        tmp={sel && m.tmp?.id === sel.id ? m.tmp : null}
         onRole={m.setRole}
         onActif={m.setActif}
         onMdp={m.resetMdp}

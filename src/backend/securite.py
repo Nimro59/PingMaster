@@ -7,12 +7,16 @@ Variables d'environnement :
 - IP_ENTETES    : en-têtes qui portent l'adresse du client, par ordre de confiance (par défaut
                   « cf-connecting-ip,true-client-ip » : Render est derrière Cloudflare, qui réécrit CF-Connecting-IP).
 """
+import hashlib
 import ipaddress
+import itertools
 import os
 import secrets
+import sys
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Deque, Dict, List, Optional, Tuple
 
@@ -51,17 +55,72 @@ def est_admin_email(email: str) -> bool:
 # ---------------------------------------------------------------------------
 # Mots de passe (bcrypt n'utilise que les 72 premiers octets)
 # ---------------------------------------------------------------------------
+BCRYPT_SIMULTANES, BCRYPT_ANONYMES = 3, 2
+OCCUPE = "Serveur occupé : réessaie dans quelques secondes."
+OCCUPEE = "pingmaster.occupe"  # marque, dans le scope ASGI, d'une requête refusée faute de place (protections.Debit)
+_calculs = threading.BoundedSemaphore(BCRYPT_SIMULTANES)
+_tenus: Dict[str, str] = {}  # places prises : « compte:12 » ou « ip:<source>#<n> » -> compte, discrete ou active
+_numeros = itertools.count()
+_fil = threading.local()
+
+
+@contextmanager
+def calcul(request: Optional[Request] = None, compte: Optional[int] = None):
+    """Une place parmi les calculs bcrypt simultanés, sinon 429 immédiat, sans compter d'échec ni rien prélever sur le
+    débit de la route (que l'app renvoie) : un afflux de mots de passe n'occupe que BCRYPT_SIMULTANES fils de l'API.
+    `compte` : compte déjà prouvé (jeton d'appareil, session), qui prend une place à la fois et rejoint les anonymes
+    au-delà de SEUILS["calcul"] calculs en 15 minutes.
+    Une requête anonyme (inscription, connexion sans jeton d'appareil) n'a droit qu'à BCRYPT_ANONYMES places, et les
+    sources actives (SEUILS["source"] calculs anonymes en 15 minutes, réussis ou non, d'une adresse IPv4 ou d'un réseau
+    IPv6 /48) n'en prennent qu'une à elles toutes : un afflux, même venu de nombreuses sources, laisse une place aux
+    comptes prouvés et une aux sources discrètes (nouveau membre, appareil neuf), qui peuvent aussi prendre les deux
+    (inscriptions groupées au gymnase).
+    Le fil qui tient déjà une place la garde : une route la prend avant de compter une tentative, qu'un refus ici ne
+    doit pas compter, et pour tous ses calculs."""
+    if getattr(_fil, "tenu", False):
+        yield
+        return
+    with _verrou:
+        t = time.monotonic()
+        connu = compte is not None and not _depasse([("calcul", str(compte))], t)
+        source = _source(request)
+        cle = f"compte:{compte}" if connu else f"ip:{source}#{next(_numeros)}"
+        sorte = "compte" if connu else "active" if _depasse([("source", source)], t) else "discrete"
+        prises = Counter(_tenus.values())
+        libre = connu or (prises["discrete"] + prises["active"] < BCRYPT_ANONYMES
+                          and (sorte == "discrete" or not prises["active"]))
+        pris = cle not in _tenus and libre and _calculs.acquire(blocking=False)
+        if pris:
+            _tenus[cle] = sorte
+            _ajouter([("calcul", str(compte))] if connu else [("source", source)], t)
+    if not pris:
+        if request is not None:
+            request.scope[OCCUPEE] = True
+        journaliser("limite_debit", request, detail="calculs de mots de passe")
+        raise HTTPException(status_code=429, detail=OCCUPE, headers={"Retry-After": "2"})
+    _fil.tenu = True
+    try:
+        yield
+    finally:
+        _fil.tenu = False
+        with _verrou:
+            del _tenus[cle]
+        _calculs.release()
+
+
 def hacher(mdp: str) -> str:
-    return bcrypt.hashpw(mdp.encode()[:72], bcrypt.gensalt(BCRYPT_ROUNDS)).decode()
+    with calcul():
+        return bcrypt.hashpw(mdp.encode()[:72], bcrypt.gensalt(BCRYPT_ROUNDS)).decode()
 
 
 def verifier(mdp: str, mdp_hash: Optional[str]) -> bool:
     if not mdp_hash:
         return False
-    try:
-        return bcrypt.checkpw(mdp.encode()[:72], mdp_hash.encode())
-    except ValueError:
-        return False
+    with calcul():
+        try:
+            return bcrypt.checkpw(mdp.encode()[:72], mdp_hash.encode())
+        except ValueError:
+            return False
 
 
 _faux_hash: Optional[str] = None
@@ -101,22 +160,99 @@ def mdp_temp_expire(u: dict) -> bool:
 # ---------------------------------------------------------------------------
 # Jetons
 # ---------------------------------------------------------------------------
+# Dernière version de jeton vue par compte (base relue, jeton émis) : sujet() écarte sans SQL un jeton révoqué. Un compte
+# supprimé reçoit SUPPRIME, qu'aucun jeton n'atteint.
+_versions: Dict[int, int] = {}
+SUPPRIME = sys.maxsize
+
+
 def creer_jeton(utilisateur_id: int, version: int) -> str:
+    _versions[utilisateur_id] = version
     maintenant = datetime.now(timezone.utc)
     payload = {"sub": str(utilisateur_id), "ver": version, "iat": maintenant, "exp": maintenant + DUREE_JETON}
     return jwt.encode(payload, JWT_SECRET, algorithm=ALGO)
 
 
-def sujet(jeton: str) -> Optional[int]:
-    """Compte d'un jeton signé et non expiré, sans requête SQL (limitation du débit), sinon None."""
+def sujet(jeton: str) -> Optional[Tuple[int, str]]:
+    """(compte, clé de ses compteurs de débit) d'un jeton signé et non expiré, sans requête SQL, sinon None. Un jeton
+    plus ancien que la dernière version vue pour son compte (révoqué) ne donne rien : il retombe sur l'adresse IP et
+    n'épuise pas les compteurs du titulaire. Tant qu'aucune version du compte n'a été vue (redémarrage), la clé porte
+    celle du jeton : un jeton révoqué n'atteint pas les compteurs du jeton en cours, même sur une route qui ne relit
+    pas la base."""
     try:
-        return int(jwt.decode(jeton, JWT_SECRET, algorithms=[ALGO], options={"require": ["exp", "sub"]})["sub"])
+        p = jwt.decode(jeton, JWT_SECRET, algorithms=[ALGO], options={"require": ["exp", "sub"]})
+        uid, ver = int(p["sub"]), p.get("ver")
     except (jwt.PyJWTError, ValueError, TypeError, KeyError):
         return None
+    if not isinstance(ver, int):
+        return None
+    connue = _versions.get(uid)
+    if connue is None:
+        return uid, f"{uid}:{ver}"
+    return (uid, str(uid)) if ver >= connue else None
 
 
 def _refus(detail: str) -> HTTPException:
     return HTTPException(status_code=401, detail=detail, headers={"WWW-Authenticate": "Bearer"})
+
+
+def fermer_sessions(cursor, u: dict) -> int:
+    """Ferme toutes les sessions du compte (jeton_version + 1, en SQL) et renvoie la nouvelle version, relue dans la
+    même transaction. Si une autre action l'a déjà changée depuis l'authentification de la requête, rien n'est écrit
+    et la session est refusée (401) : sinon, le jeton renouvelé ici survivrait à cette action."""
+    cursor.execute("UPDATE utilisateurs SET jeton_version = jeton_version + 1 WHERE id = ? AND jeton_version = ?",
+                   (u["id"], u["jeton_version"]))
+    if cursor.rowcount != 1:
+        raise _refus("Session expirée : reconnecte-toi.")
+    cursor.execute("SELECT jeton_version FROM utilisateurs WHERE id = ?", (u["id"],))
+    return cursor.fetchone()[0]
+
+
+def retenir_version(cursor, utilisateur_id: int):
+    """Version de session relue en base, après des sessions fermées par un admin (désactivation, mot de passe
+    temporaire) ou avant d'accorder une place d'envoi : sujet() écarte aussitôt les anciens jetons du compte, même s'il
+    n'a fait aucune requête depuis le démarrage du serveur."""
+    cursor.execute("SELECT jeton_version FROM utilisateurs WHERE id = ?", (utilisateur_id,))
+    ligne = cursor.fetchone()
+    _versions[utilisateur_id] = ligne[0] if ligne else SUPPRIME
+
+
+def version(utilisateur_id: int) -> Optional[int]:
+    """Dernière version de session vue pour ce compte, None tant que le serveur (redémarré) ne la connaît pas."""
+    return _versions.get(utilisateur_id)
+
+
+def relire_version(utilisateur_id: int):
+    conn = get_db_connection()
+    try:
+        retenir_version(conn.cursor(), utilisateur_id)
+    finally:
+        conn.close()
+
+
+# Jeton d'appareil (« device cookie » de l'OWASP), remis à chaque connexion réussie et présenté à la suivante : il
+# soustrait l'appareil aux plafonds d'échecs par e-mail, par adresse et par réseau (reserver). Signé par une clé
+# dérivée : il n'ouvre aucune session, et un jeton de session n'en est pas un. Rien n'est stocké, ni adresse IP ni liste
+# d'appareils.
+DUREE_APPAREIL = timedelta(days=365)
+_CLE_APPAREIL = hashlib.sha256(f"appareil:{JWT_SECRET}".encode()).hexdigest()
+
+
+def jeton_appareil(utilisateur_id: int) -> str:
+    payload = {"sub": str(utilisateur_id), "jti": secrets.token_urlsafe(12),
+               "exp": datetime.now(timezone.utc) + DUREE_APPAREIL}
+    return jwt.encode(payload, _CLE_APPAREIL, algorithm=ALGO)
+
+
+def appareil_connu(jeton: Optional[str], utilisateur_id: Optional[int]) -> Optional[str]:
+    """Identifiant d'un jeton d'appareil valide pour ce compte (clé de son compteur d'échecs), sinon None."""
+    if not jeton or utilisateur_id is None:
+        return None
+    try:
+        p = jwt.decode(jeton, _CLE_APPAREIL, algorithms=[ALGO], options={"require": ["exp", "sub", "jti"]})
+    except jwt.PyJWTError:
+        return None
+    return p["jti"] if p["sub"] == str(utilisateur_id) else None
 
 
 _bearer = HTTPBearer(auto_error=False)
@@ -145,6 +281,8 @@ def utilisateur_courant(
         u = one(cursor)
     finally:
         conn.close()
+    if u:
+        _versions[u["id"]] = u["jeton_version"]
     if not u or not u["actif"]:
         raise _refus("Compte introuvable ou désactivé.")
     if payload.get("ver") != u["jeton_version"]:
@@ -195,18 +333,24 @@ def adresse_ip(request: Request) -> str:
 
 
 def journaliser(type_: str, request: Optional[Request] = None, **kw):
-    journal.noter(type_, adresse_ip(request) if request is not None else None, **kw)
+    """kw : utilisateur_id (le compte qui agit, absent pour une requête anonyme), cible_id, detail (journal.noter)."""
+    ip = adresse_ip(request) if request is not None else None
+    journal.noter(type_, ip, reseau=cles_ip(ip)[0] if ip else None, **kw)
 
 
 # ---------------------------------------------------------------------------
 # Limitation des tentatives (en mémoire, une instance) : échecs des 15 dernières minutes, par sorte de clé.
-# Connexion : 10 par couple (e-mail, adresse), 50 par e-mail, 60 par adresse ; un tiers ne bloque donc plus le
-# titulaire d'un compte avec dix mauvais mots de passe, et le Wi-Fi du gymnase garde de la marge.
+# Connexion : 10 par couple (e-mail, adresse), 50 par e-mail, 60 par adresse et 100 par réseau /48 en IPv6, sauf avec
+# un jeton d'appareil valide pour le compte, qui n'a que son propre compteur (10) : un tiers ne bloque pas le titulaire
+# sur un appareil déjà connecté, et le Wi-Fi du gymnase garde de la marge. Les sortes « calcul » et « source » comptent,
+# elles, les calculs bcrypt (réussis ou non) d'un compte prouvé et d'une source anonyme (voir calcul()).
 # ---------------------------------------------------------------------------
 FENETRE = 15 * 60
 MAX_CLES = 5000
-SEUILS = {"couple": 10, "email": 50, "ip": 60, "code": 10, "tache": 10, "compte": 10}
-FAMILLES = {"connexion": ("couple", "email", "ip"), "code": ("code",), "tache": ("tache",), "compte": ("compte",)}
+SEUILS = {"couple": 10, "email": 50, "ip": 60, "reseau": 100, "code": 10, "tache": 10, "compte": 10, "appareil": 10,
+          "calcul": 20, "source": 5}
+FAMILLES = {"connexion": ("couple", "email", "ip", "reseau"), "code": ("code", "reseau"), "tache": ("tache",),
+            "compte": ("compte",)}
 TROP = "Trop de tentatives. Réessaie dans quelques minutes."
 _echecs: Dict[str, Dict[str, Deque[float]]] = {sorte: {} for sorte in SEUILS}
 _verrou = threading.Lock()
@@ -214,19 +358,32 @@ _verrou = threading.Lock()
 Cles = List[Tuple[str, str]]
 
 
-def _ip_cle(request: Request) -> str:
-    """Une adresse IPv6 compte pour son préfixe /64 : un seul client en possède des milliards."""
-    ip = adresse_ip(request)
+def cles_ip(ip: str) -> Tuple[str, str]:
+    """(adresse, réseau) : une adresse IPv6 compte pour son /64, qu'un seul client possède, et pour son /48, qu'une box
+    ou un tunnel gratuit fournit aussi ; une adresse IPv4 n'a pas de réseau."""
     try:
         a = ipaddress.ip_address(ip)
     except ValueError:
-        return ip
-    return str(ipaddress.ip_network(f"{a}/64", strict=False)) if a.version == 6 else ip
+        return ip, ""
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if a.version == 4:
+        return str(a), ""
+    return str(ipaddress.ip_network(f"{a}/64", strict=False)), str(ipaddress.ip_network(f"{a}/48", strict=False))
+
+
+def _source(request: Optional[Request]) -> str:
+    """Ce qu'un seul client possède : le réseau /48 d'une adresse IPv6, l'adresse IPv4."""
+    if request is None:
+        return ""
+    ip, reseau = cles_ip(adresse_ip(request))
+    return reseau or ip
 
 
 def _cles(request: Request, famille: str, cle: str) -> Cles:
-    ip = _ip_cle(request)
-    valeurs = {"couple": f"{cle}|{ip}", "email": cle, "ip": ip, "code": ip, "tache": ip, "compte": cle}
+    ip, reseau = cles_ip(adresse_ip(request))
+    valeurs = {"couple": f"{cle}|{ip}", "email": cle, "ip": ip, "reseau": reseau, "code": ip, "tache": ip,
+               "compte": cle}
     return [(sorte, valeurs[sorte]) for sorte in FAMILLES[famille] if valeurs[sorte]]
 
 
@@ -270,12 +427,15 @@ def noter_echec(request: Request, cle: str = "", famille: str = "connexion"):
         _ajouter(_cles(request, famille, cle), time.monotonic())
 
 
-def reserver(request: Request, cle: str = "", famille: str = "connexion") -> Cles:
+def reserver(request: Request, cle: str = "", famille: str = "connexion", appareil: Optional[str] = None) -> Cles:
     """Vérifie et compte d'avance une tentative, d'un seul geste : des requêtes simultanées ne passent pas toutes
-    sous le seuil. liberer() retire la tentative quand elle réussit."""
+    sous le seuil. liberer() retire la tentative quand elle réussit. `appareil` (appareil_connu) : la tentative ne
+    relève que du compteur de ce jeton d'appareil, tant qu'il reste sous son seuil."""
     cles = _cles(request, famille, cle)
     with _verrou:
         t = time.monotonic()
+        if appareil and not _depasse([("appareil", appareil)], t):
+            cles = [("appareil", appareil)]
         trop = _depasse(cles, t)
         if not trop:
             _ajouter(cles, t)

@@ -21,12 +21,19 @@ export const setOnDeny = (cb: (() => void) | null) => {
   onDeny = cb;
 };
 
-export const fail = (msg: string, status: number) => Object.assign(new Error(msg), { isApi: true, status });
+export const fail = (msg: string, status: number, retry: number | null = null) =>
+  Object.assign(new Error(msg), { isApi: true, status, retry });
 
 const detailOf = (data: unknown, status: number) => {
   const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null;
   if (typeof detail === 'string') return detail;
   return status === 422 ? 'Données invalides.' : `Erreur ${status}`;
+};
+
+// Seconds to wait given by a 429 (Retry-After), when it is a number.
+const retryOf = (res: Response) => {
+  const s = Number(res.headers.get('Retry-After') || NaN);
+  return Number.isFinite(s) && s >= 0 ? s : null;
 };
 
 // fetch only says "Network request failed" on Android; a bare XHR keeps the native cause in responseText.
@@ -65,7 +72,7 @@ export async function req<T>(path: string, { method = 'GET', body, isText }: Opt
     if (res.status === 401 && isCur && !path.startsWith('/auth/')) onExpire?.();
     // A 403 means the role, the links or the forced password change are out of date on this side.
     if (res.status === 403 && isCur && path !== '/moi') onDeny?.();
-    throw fail(detailOf(data, res.status), res.status);
+    throw fail(detailOf(data, res.status), res.status, retryOf(res));
   }
   return data as T;
 }
@@ -87,6 +94,26 @@ export const errMsg = (e: unknown, fallback = 'Problème de connexion.') => {
 
 export const errStatus = (e: unknown) =>
   e instanceof Error && 'status' in e && typeof e.status === 'number' ? e.status : null;
+
+const errRetry = (e: unknown) =>
+  e instanceof Error && 'retry' in e && typeof e.retry === 'number' ? e.retry : null;
+
+// Server busy (429 with a short Retry-After: password checks or file uploads under way): the same request is sent
+// again after Retry-After, then after twice as long, for `max` seconds at most. Each wait is drawn up to half longer:
+// phones turned away together (a team signing up in the gym) come back one after the other, not all at once.
+export async function retrying<T>(send: () => Promise<T>, max: number): Promise<T> {
+  for (let waited = 0, n = 0; ; n++) {
+    try {
+      return await send();
+    } catch (e) {
+      const s = Math.max(1, errRetry(e) ?? Infinity);
+      const d = (n ? 2 * s : s) * (1 + Math.random() / 2);
+      if (errStatus(e) !== 429 || s > 10 || waited + d > max) throw e;
+      await new Promise<void>(ok => setTimeout(ok, d * 1000));
+      waited += d;
+    }
+  }
+}
 
 export function useApi<T>(path: string | null, init: T) {
   const [data, setData] = useState<T>(init);

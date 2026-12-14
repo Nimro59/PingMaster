@@ -35,8 +35,9 @@ export default function SecuriteScreen() {
           <View style={s.head}>
             <Text style={[txt.sub, txt.para, s.intro]}>
               Connexions refusées, rôles et mots de passe modifiés, requêtes trop nombreuses : chaque événement sensible est
-              gardé 90 jours, avec l’adresse IP. Les alertes arrivent aussi en notification, une par heure au plus pour
-              chaque type.
+              gardé 90 jours, avec l’adresse IP. Au-delà d’un plafond par heure, une ligne compte les événements non
+              inscrits. Les alertes arrivent aussi en notification, au plus une par heure pour chaque type (une par jour
+              quand l’auteur n’est pas connecté) ; elles se coupent dans Réglages › Notifications.
             </Text>
             <Text style={[txt.caption, s.intro]}>Dernières 24 heures</Text>
             <Chips>

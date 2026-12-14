@@ -415,7 +415,8 @@ def supprimer_seance(seance_id: int, u: dict = Depends(exiger("entraineur"))):
 # ---------------------------------------------------------------------------
 # Statistiques
 # ---------------------------------------------------------------------------
-def _bilan(u: dict, periode: str, groupe_id: Optional[int]) -> dict:
+def _bilan(u: dict, periode: str, groupe_id: Optional[int], export: bool = False) -> dict:
+    """export : taux des joueurs avec les blessures comptées comme des absences prévenues (export_presences)."""
     t = ent.maintenant()
     jour = t.date()
     j30 = jour - dt.timedelta(days=30)
@@ -447,8 +448,8 @@ def _bilan(u: dict, periode: str, groupe_id: Optional[int]) -> dict:
         liste.append({"joueur_id": jid, "nom": j["nom"], "prenom": j["prenom"], "categorie": j["categorie"],
                       "groupes": sorted(groupes_de.get(jid, [])), "seances": len(ps),
                       **{k: c[k] for k in (*ent.STATUTS, ent.SANS_REPONSE)},
-                      "pourcentage": (ent.taux(ps) or {}).get("pourcentage"),
-                      "pourcentage_30j": (ent.taux(recents) or {}).get("pourcentage")})
+                      "pourcentage": (ent.taux(ps, export) or {}).get("pourcentage"),
+                      "pourcentage_30j": (ent.taux(recents, export) or {}).get("pourcentage")})
     liste.sort(key=lambda x: (-(x["pourcentage"] if x["pourcentage"] is not None else -1), x["nom"].lower(),
                               x["prenom"].lower(), x["joueur_id"]))
     par_mois, par_groupe = defaultdict(list), defaultdict(list)
@@ -479,7 +480,8 @@ def stats_presences(periode: Periode = "saison", groupe_id: Optional[int] = None
     return _bilan(u, periode, groupe_id)
 
 
-# Une blessure est une donnée de santé : comptée avec les absences prévenues, jamais nommée dans l'export
+# Une blessure est une donnée de santé : comptée avec les absences prévenues, jamais nommée dans l'export, taux compris
+# (un taux qui l'écarte la redonnerait : blessures = séances − présents × 100 / taux)
 EXPORT = ("present", "absent_prevenu", "absent", ent.SANS_REPONSE)
 
 
@@ -493,7 +495,7 @@ def _cellule(v) -> str:
 def export_presences(periode: Periode = "saison", groupe_id: Optional[int] = None,
                      u: dict = Depends(exiger("bureau"))):
     """Export pour le bureau : une ligne par joueur, séparateur « ; », UTF-8 avec BOM (Excel). Sans motif."""
-    b = _bilan(u, periode, groupe_id)
+    b = _bilan(u, periode, groupe_id, export=True)
     sortie = io.StringIO()
     w = csv.writer(sortie, delimiter=";", lineterminator="\r\n")
     w.writerow(["Nom", "Prénom", "Catégorie", "Groupes", "Séances", *(LIBELLES[k] for k in EXPORT), "Taux (%)",

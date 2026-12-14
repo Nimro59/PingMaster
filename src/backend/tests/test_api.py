@@ -451,7 +451,7 @@ with TestClient(api.app) as anon:
     ok(r.status_code == 200, f"bootstrap admin sans code {r.text}")
     s = r.json()
     moi = s["utilisateur"]
-    ok(set(s) == {"jeton", "utilisateur"} and set(moi) == CHAMPS_MOI, f"forme Session {s}")
+    ok(set(s) == {"jeton", "appareil", "utilisateur"} and set(moi) == CHAMPS_MOI, f"forme Session {s}")
     ok(moi["role"] == "admin" and moi["email"] == ADMIN, "ADMIN_EMAIL devient admin (e-mail normalisé)")
     ok(moi["doit_changer_mdp"] is False and moi["joueurs"] == [] and moi["equipes"] == [], "profil initial")
     ok(set(moi["club"]) == CHAMPS_CLUB and moi["club"]["id"] == 1 and moi["club"]["nom"] == "Mon club", "club par défaut")
@@ -497,7 +497,7 @@ with TestClient(api.app) as anon:
     ok(r.status_code == 401 and r.json()["detail"] == "E-mail ou mot de passe incorrect.", "mauvais mot de passe : 401")
     ok(connexion("personne@test.fr").status_code == 401, "e-mail inconnu : 401")
     r = connexion(" MEM@test.fr ")
-    ok(r.status_code == 200 and set(r.json()) == {"jeton", "utilisateur"}, f"connexion {r.text}")
+    ok(r.status_code == 200 and set(r.json()) == {"jeton", "appareil", "utilisateur"}, f"connexion {r.text}")
     ok(get("/moi", r.json()["jeton"]).json()["id"] == U["mem"]["id"], "jeton de connexion valide")
     ok(sql("SELECT derniere_connexion FROM utilisateurs WHERE id = ?", (U["mem"]["id"],))[0][0] is not None,
        "derniere_connexion renseignée")
@@ -979,7 +979,7 @@ with TestClient(api.app) as anon:
     # =================================================================
     vieux = tok("autre")
     r = post(f"/admin/utilisateurs/{U['autre']['id']}/mdp-temporaire", tok("chef"))
-    ok(r.status_code == 200 and set(r.json()) == {"mdp_temporaire"}, f"mot de passe temporaire {r.text}")
+    ok(r.status_code == 200 and set(r.json()) == {"mdp_temporaire", "expire_le"}, f"mot de passe temporaire {r.text}")
     temp = r.json()["mdp_temporaire"]
     ok(len(temp) == 10 and temp.isalnum() and not set(temp) & set("0O1lI"), f"format du mot de passe temporaire {temp}")
     ok(any(ch.isdigit() for ch in temp) and any(ch.isalpha() for ch in temp), "lettres et chiffres")
@@ -1201,7 +1201,9 @@ with TestClient(api.app) as anon:
     ok(len(securite._echecs["couple"]) == 6 and "vise@test.fr" in securite._echecs["email"], "par sorte de compteur")
     securite.MAX_CLES = max_cles
     securite.reinitialiser_limite()
-    ok(connexion("mem@test.fr", ip=ip1).status_code == 200 and not any(securite._echecs.values()), "limite réinitialisée")
+    ok(connexion("mem@test.fr", ip=ip1).status_code == 200
+       and not any(v for sorte, v in securite._echecs.items() if sorte != "source"),
+       "limite réinitialisée (seul le calcul anonyme est compté, pour sa source)")
 
 # =====================================================================
 # S. Réserve de connexions PostgreSQL : connexion coupée par le serveur
@@ -2471,8 +2473,11 @@ with TestClient(api.app) as anon:
         ("agenda", "Mes inscriptions à l'agenda", True, "high", 86400), ("sondages", "Sondages", True, "normal", 259200),
         ("evenements", "Événements", False, "high", 259200),
         ("mentions", "Mentions", False, "high", 86400),
-        ("messages", "Messages des canaux suivis", True, "normal", 86400)],
+        ("messages", "Messages des canaux suivis", True, "normal", 86400),
+        ("securite", "Alertes de sécurité", True, "high", 86400)],
        "catégories : libellés, défauts, priorité, durée")
+    ok([c.code for c in push.CATEGORIES if c.role != "membre"] == ["securite"] and push.PAR_CODE["securite"].role == "admin",
+       "alertes de sécurité : catégorie des admins seulement")
     ok((push.GENERAL.code, push.GENERAL.priorite, push.GENERAL.ttl) == ("general", "high", 3600), "notification d'essai")
     ok(push.nom_court(" Jean  Paul ", " de la Tour") == "Jean Paul D." and push.nom_court("Ana", " ") == "Ana",
        "« Prénom N. »")
@@ -3917,9 +3922,12 @@ with TestClient(api.app) as anon:
     lignes_csv = r.content.decode("utf-8").splitlines()
     ok(r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and lignes_csv[0].startswith("﻿Nom;Prénom")
        and 'filename="presences-2026-07-01-2026-11-28.csv"' in r.headers["content-disposition"], f"export {lignes_csv[:1]}")
-    ok(lignes_csv[1] == "SEANCE;Adam;S;Adultes compétition;3;2;1;0;0;100;100" and len(lignes_csv) == 5
-       and "Blessé" not in lignes_csv[0],  # donnée de santé : comptée avec les absences prévenues
-       f"ligne de l'export {lignes_csv[1]}")
+    # Blessure (donnée de santé) comptée avec les absences prévenues, taux compris : Adam (blessé) = Alice (prévenue)
+    ok(lignes_csv[1:] == ["SEANCE;Arthur;S;Adultes compétition;1;1;0;0;0;100;100",
+                          "DUPONT;Alice;S;Adultes compétition;3;2;1;0;0;67;67",
+                          "SEANCE;Adam;S;Adultes compétition;3;2;1;0;0;67;67",
+                          "SIMON;Alice;S;Adultes compétition;3;1;0;1;1;33;33"] and "Blessé" not in lignes_csv[0],
+       f"lignes de l'export {lignes_csv[1:]}")
     ok(rseances._cellule("=1+1") == "'=1+1" and rseances._cellule("@x") == "'@x" and rseances._cellule("Ana") == "Ana",
        "cellule commençant par = ou @ neutralisée")
 
@@ -6175,7 +6183,7 @@ print(json.dumps(sortie))
     temp = post(f"/admin/utilisateurs/{U['secu3']['id']}/mdp-temporaire", tok("chef")).json()["mdp_temporaire"]
     tt = connexion(U["secu3"]["email"], temp).json()["jeton"]
     for nouveau, motif in ((temp, "Choisis un mot de passe différent"), ("azerty123", politique.COURANT),
-                           ("Simone-Courant-71", "Le mot de passe ne doit contenir ni")):
+                           ("Simone-Courant-71", politique.PERSO)):
         r = post("/moi/mdp", tt, json={"ancien": temp, "nouveau": nouveau})
         ok(r.status_code == 400 and r.json()["detail"].startswith(motif), f"nouveau mot de passe {nouveau!r} refusé {r.text}")
     r = post("/moi/mdp", tt, json={"ancien": temp, "nouveau": "Kx7-Wq2-Pz9-Lm5"})
@@ -6223,7 +6231,7 @@ print(json.dumps(sortie))
     ok(all(e["id"] < r[0]["id"] for e in r2) and len(r2) == len(r) - 1, "page suivante : événements plus anciens")
     ok(get("/admin/journal?type=inconnu", tok("chef")).status_code == 400, "type inconnu : 400")
 
-    # --- AI10. Alertes aux admins : une par type et par heure au plus
+    # --- AI10. Alertes aux admins : une par type et par heure au plus (par jour pour une requête anonyme)
     alertes = []
     diffuser_vrai, threading_vrai = push.diffuser, jsec.threading
 
@@ -6241,11 +6249,11 @@ print(json.dumps(sortie))
         securite.reinitialiser_limite()
         ok(post("/taches/quotidiennes", entetes={"X-Tasks-Token": "faux"}).status_code == 401, "tâche : jeton refusé")
         admins = {r[0] for r in sql("SELECT id FROM utilisateurs WHERE role = 'admin' AND actif = 1")}
-        ok(len(alertes) == 1 and alertes[0][0] == (1, "general", "Alerte de sécurité", jsec.TYPES["tache_refusee"].libelle,
+        ok(len(alertes) == 1 and alertes[0][0] == (1, "securite", "Alerte de sécurité", jsec.TYPES["tache_refusee"].libelle,
                                                    "/securite") and set(alertes[0][1]["comptes"]) == admins,
            f"alerte aux admins actifs {alertes}")
         post("/taches/quotidiennes", ip="198.18.9.9", entetes={"X-Tasks-Token": "faux2"})
-        ok(len(alertes) == 1, "une alerte par type et par heure au plus")
+        ok(len(alertes) == 1, "une alerte par type au plus (une par jour pour une requête anonyme)")
         ok(patch(f"/admin/utilisateurs/{U['secu1']['id']}", tok("chef"), json={"role": "admin"}).status_code == 200
            and len(alertes) == 2 and alertes[1][0][3] == jsec.TYPES["admin_nomme"].libelle, "nouvel admin : alerte")
         ok(patch(f"/admin/utilisateurs/{U['secu1']['id']}", tok("chef"), json={"role": "membre"}).status_code == 200
@@ -6276,17 +6284,1423 @@ print(json.dumps(sortie))
     tampon = io.BytesIO()
     with zipfile.ZipFile(tampon, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("xl/workbook.xml", "<workbook/>")
         z.writestr("xl/styles.xml", "<styleSheet>" + " " * 1_100_000 + "</styleSheet>")
     try:
         import_licencies._extraire(tampon.getvalue())
         ok(False, "styles.xml de plus de 1 Mo : refusé")
-    except import_licencies.FichierInvalide:
-        ok(True, "styles.xml de plus de 1 Mo : refusé")
+    except import_licencies.FichierInvalide as e:
+        ok(e.motif == import_licencies.DECOMPRESSE, "styles.xml de plus de 1 Mo : refusé")
 
     # --- AI13. Rétention : journal de plus de 90 jours effacé par la tâche quotidienne
     vieux = push.horodatage(push.maintenant() - timedelta(days=91))
     sql("INSERT INTO journal_securite (club_id, le, type) VALUES (1, ?, 'inscription')", (vieux,))
     ok(jsec.purger() >= 1 and sql("SELECT COUNT(*) FROM journal_securite WHERE le < ?", (push.horodatage(push.maintenant() - jsec.GARDE),)) == [(0,)],
        "journal : lignes de plus de 90 jours effacées")
+
+# =====================================================================
+# AJ — relecture comptes (13/12/2026) : jeton d'appareil, calculs bcrypt bornés et réseau /48, version de session
+#      écrite en SQL, réinscription aux notifications, prénom ou nom dans une phrase de passe
+# =====================================================================
+import threading  # noqa: E402
+
+import bcrypt  # noqa: E402
+import routers.auth as rauth  # noqa: E402
+import routers.club as rclub  # noqa: E402
+
+with TestClient(api.app) as anon:
+    push.reinitialiser()
+    securite.reinitialiser_limite()
+    U["chef"]["tok"] = connexion(ADMIN, ip="198.18.0.1").json()["jeton"]
+    nouveau_compte("cpt1", "Lou", "Titulaire")
+    nouveau_compte("cpt2", "Noé", "Voisin")
+    nouveau_compte("cpt3", "Inès", "Version")
+    E1, E2 = U["cpt1"]["email"], U["cpt2"]["email"]
+
+    def connexion_app(email, appareil, mdp=MDP, ip=None):
+        return post("/auth/connexion", ip=ip, json={"email": email, "mdp": mdp, "appareil": appareil})
+
+    def ver(cle):
+        return sql("SELECT jeton_version FROM utilisateurs WHERE id = ?", (U[cle]["id"],))[0][0]
+
+    # --- auth-4. Jeton d'appareil (« device cookie » de l'OWASP) : signé, lié au compte, sans adresse IP ni stockage
+    s = connexion(E1, ip="203.0.113.77").json()
+    app1, charge = s["appareil"], jwt.decode(s["appareil"], options={"verify_signature": False})
+    ok(set(charge) == {"sub", "jti", "exp"} and charge["sub"] == str(U["cpt1"]["id"])
+       and charge["exp"] - time.time() > 300 * 86400, f"jeton d'appareil : compte, identifiant et échéance seulement {charge}")
+    ok(securite.appareil_connu(app1, U["cpt1"]["id"]) == charge["jti"], "jeton d'appareil reconnu pour son compte")
+    ok(securite.appareil_connu(app1, U["cpt2"]["id"]) is None and securite.appareil_connu(app1, None) is None
+       and securite.appareil_connu(s["jeton"], U["cpt1"]["id"]) is None
+       and securite.appareil_connu("x.y.z", U["cpt1"]["id"]) is None,
+       "autre compte, e-mail inconnu, jeton de session ou illisible : pas un jeton d'appareil")
+    ok(get("/moi", app1).status_code == 401, "jeton d'appareil : n'ouvre aucune session")
+    r = inscrire("cpt4@test.fr", "Léo", "Nouveau")
+    ok(r.status_code == 200 and securite.appareil_connu(r.json()["appareil"], r.json()["utilisateur"]["id"]),
+       "inscription : jeton d'appareil remis")
+
+    # Constat : 50 échecs sur l'e-mail, de 5 adresses (un /64 chacune), bloquaient le titulaire partout
+    securite.reinitialiser_limite()
+    for i in range(5):
+        for _ in range(10):
+            connexion(E1, "mauvais", ip=f"2001:db8:0:{i}::1")
+    r = connexion(E1, ip="203.0.113.77")
+    ok(r.status_code == 429 and r.json()["detail"] == securite.TROP, "sans jeton d'appareil : plafond par e-mail inchangé")
+    r = connexion_app(E1, app1, ip="203.0.113.77")
+    ok(r.status_code == 200 and r.json()["appareil"] != app1,
+       f"avec son jeton d'appareil, le titulaire se connecte et en reçoit un nouveau ({r.status_code})")
+    app1 = r.json()["appareil"]
+    app2 = connexion(E2, ip="203.0.113.78").json()["appareil"]
+    perime = jwt.encode({"sub": str(U["cpt1"]["id"]), "jti": "perime", "exp": datetime.now(timezone.utc) - timedelta(minutes=1)},
+                        securite._CLE_APPAREIL, algorithm="HS256")
+    forge = jwt.encode({"sub": str(U["cpt1"]["id"]), "jti": "forge", "exp": datetime.now(timezone.utc) + timedelta(days=1)},
+                       SECRET, algorithm="HS256")
+    for faux, quoi in ((app2, "d'un autre compte"), (perime, "expiré"), (forge, "signé avec la clé des sessions"),
+                       (s["jeton"], "de session"), ("n'importe quoi", "illisible")):
+        ok(connexion_app(E1, faux, ip="203.0.113.77").status_code == 429, f"jeton {quoi} : pas d'exemption")
+
+    # Échecs avec le jeton d'appareil : sur son propre compteur (10), ni sur l'e-mail ni sur l'adresse
+    securite.reinitialiser_limite()
+    for i in range(50):
+        connexion(E1, "mauvais", ip=f"198.51.100.{i}")
+    ok(connexion(E1, ip="203.0.113.79").status_code == 429, "e-mail bloqué par 50 échecs")
+    for i in range(10):
+        ok(connexion_app(E1, app1, "mauvais", ip="203.0.113.79").status_code == 401, f"échec n°{i + 1} avec le jeton d'appareil")
+    ok(len(securite._echecs["email"][E1]) == 50 and "203.0.113.79" not in securite._echecs["ip"]
+       and len(securite._echecs["appareil"]) == 1, "échecs avec le jeton d'appareil : comptés sur lui seul")
+    ok(connexion_app(E1, app1, ip="203.0.113.79").status_code == 429, "après 10 échecs, le jeton d'appareil n'exempte plus")
+
+    # --- auth-5. IPv6 : 100 échecs par réseau /48, quel que soit le /64 ; calculs bcrypt simultanés bornés
+    ok(securite.cles_ip("2001:db8:7:1:2:3:4:5") == ("2001:db8:7:1::/64", "2001:db8:7::/48")
+       and securite.cles_ip("203.0.113.5") == ("203.0.113.5", "") and securite.cles_ip("::ffff:203.0.113.5") == ("203.0.113.5", "")
+       and securite.cles_ip("inconnue") == ("inconnue", ""), "clés d'adresse : /64 et /48 en IPv6, IPv4 seule (même écrite en IPv6)")
+    securite.reinitialiser_limite()
+    for i in range(100):
+        connexion(f"rotation{i}@test.fr", "mauvais", ip=f"2001:db8:7:{i:x}::1")
+    ok(connexion(E2, ip="2001:db8:7:ffff::1").status_code == 429, "100 échecs d'un /48, un /64 neuf à chaque fois : réseau bloqué")
+    ok(connexion(E2, ip="2001:db8:8::1").status_code == 200 and connexion(E2, ip="203.0.113.81").status_code == 200,
+       "autre /48 et IPv4 : non concernés")
+    r = connexion_app(E2, app2, ip="2001:db8:7:ffff::1")
+    ok(r.status_code == 200, f"jeton d'appareil : le titulaire passe malgré le réseau bloqué ({r.status_code})")
+    app2 = r.json()["appareil"]
+    ok(inscrire("reseau-aj@test.fr", code="faux-code", ip="2001:db8:7:fffe::1").status_code == 429,
+       "inscription : même plafond par réseau")
+
+    def places():
+        n = 0
+        while securite._calculs.acquire(blocking=False):
+            n += 1
+        for _ in range(n):
+            securite._calculs.release()
+        return n
+
+    ok(places() == securite.BCRYPT_SIMULTANES, f"{securite.BCRYPT_SIMULTANES} calculs bcrypt simultanés au plus")
+    with securite.calcul():
+        autres = [securite._calculs.acquire(blocking=False) for _ in range(securite.BCRYPT_SIMULTANES - 1)]
+        try:
+            ok(all(autres) and securite.verifier(MDP, securite.hacher(MDP)), "le fil qui tient une place la réutilise")
+        finally:
+            for _ in autres:
+                securite._calculs.release()
+    try:
+        with securite.calcul():
+            raise RuntimeError("panne")
+    except RuntimeError:
+        pass
+    ok(places() == securite.BCRYPT_SIMULTANES and not getattr(securite._fil, "tenu", False),
+       "erreur pendant un calcul : place rendue, fil libéré")
+
+    securite.reinitialiser_limite()
+    pris = 0
+    try:
+        while securite._calculs.acquire(blocking=False):
+            pris += 1
+        appels = (("connexion", lambda: connexion(E2, ip="203.0.113.83")),
+                  ("e-mail inconnu", lambda: connexion("inconnu-aj@test.fr", ip="203.0.113.83")),
+                  ("inscription", lambda: inscrire("occupe-aj@test.fr", ip="203.0.113.83")),
+                  ("changement de mot de passe",
+                   lambda: post("/moi/mdp", tok("cpt2"), json={"ancien": MDP, "nouveau": "Volant-Rouge-Lift-9"})),
+                  ("suppression du compte", lambda: req("DELETE", "/moi", tok("cpt2"), json={"mdp": MDP})),
+                  ("mot de passe temporaire", lambda: post(f"/admin/utilisateurs/{U['cpt3']['id']}/mdp-temporaire", tok("chef"))),
+                  ("code du club", lambda: post("/admin/club/code", tok("chef"), json={"code": "Autre-Code-2027"})))
+        for quoi, appel in appels:
+            r = appel()
+            ok(r.status_code == 429 and r.json()["detail"] == securite.OCCUPE and r.headers.get("retry-after") == "2",
+               f"{quoi} : 429 immédiat, toutes les places de calcul prises ({r.status_code})")
+        ok(not any(securite._echecs.values()), "refus faute de place : aucun échec compté")
+        ok(get("/moi", tok("cpt2")).status_code == 200, "routes sans mot de passe : non concernées")
+        ok(sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'limite_debit' AND detail = ?",
+               ("calculs de mots de passe",))[0][0] >= 1, "refus faute de place : journalisé")
+        securite._calculs.release()
+        pris -= 1
+        ok(connexion(E2, ip="203.0.113.83").status_code == 200 and connexion("inconnu-aj@test.fr", ip="203.0.113.83").status_code == 401,
+           "une seule place libre : la vérification (même factice) se fait sur la place prise par la requête")
+    finally:
+        for _ in range(pris):
+            securite._calculs.release()
+    ok(sql("SELECT COUNT(*) FROM utilisateurs WHERE email = ?", ("occupe-aj@test.fr",)) == [(0,)]
+       and get("/moi", tok("cpt2")).status_code == 200, "rien d'écrit par les requêtes refusées")
+
+    # Connexions simultanées, bcrypt ralenti : jamais plus de BCRYPT_SIMULTANES calculs à la fois, les autres refusées
+    checkpw_vrai, compte_t, verrou_t = bcrypt.checkpw, {"en_cours": 0, "pic": 0}, threading.Lock()
+
+    def lent(*a):
+        with verrou_t:
+            compte_t["en_cours"] += 1
+            compte_t["pic"] = max(compte_t["pic"], compte_t["en_cours"])
+        time.sleep(0.3)
+        with verrou_t:
+            compte_t["en_cours"] -= 1
+        return checkpw_vrai(*a)
+
+    statuts, depart = [], threading.Barrier(8)
+
+    def essai(i):
+        depart.wait()
+        statuts.append(connexion(E2, ip=f"203.0.113.{100 + i}").status_code)
+
+    bcrypt.checkpw = lent
+    try:
+        fils = [threading.Thread(target=essai, args=(i,)) for i in range(8)]
+        for f in fils:
+            f.start()
+        for f in fils:
+            f.join(60)
+    finally:
+        bcrypt.checkpw = checkpw_vrai
+    ok(len(statuts) == 8 and set(statuts) == {200, 429} and compte_t["pic"] <= securite.BCRYPT_SIMULTANES,
+       f"8 connexions simultanées : {compte_t['pic']} calculs à la fois au plus, le reste refusé {sorted(statuts)}")
+    ok(places() == securite.BCRYPT_SIMULTANES, "toutes les places rendues")
+
+    def panne(*a):
+        raise RuntimeError("panne de bcrypt")
+
+    bcrypt.checkpw = panne
+    try:
+        r = TestClient(api.app, raise_server_exceptions=False).post("/auth/connexion", json={"email": E2, "mdp": MDP})
+    finally:
+        bcrypt.checkpw = checkpw_vrai
+    ok(r.status_code == 500 and places() == securite.BCRYPT_SIMULTANES, f"erreur pendant une connexion : place rendue ({r.status_code})")
+
+    # --- auth-7. Version de session : toujours un incrément en SQL, jamais une valeur relue puis réécrite
+    admins_vrai, sortie = rclub.admins_actifs, []
+
+    def modifier_pendant(cle, corps, action):
+        """PATCH /admin/utilisateurs, avec `action` (une autre requête) passée entre sa lecture du compte et son écriture."""
+        attente = [action]
+
+        def crochet(*a, **k):
+            if attente:
+                sortie.append(attente.pop()())
+            return admins_vrai(*a, **k)
+
+        sortie.clear()
+        rclub.admins_actifs = crochet
+        try:
+            return patch(f"/admin/utilisateurs/{U[cle]['id']}", tok("chef"), json=corps)
+        finally:
+            rclub.admins_actifs = admins_vrai
+
+    securite.reinitialiser_limite()
+    v0, t_ancien = ver("cpt3"), tok("cpt3")
+    r = modifier_pendant("cpt3", {"role": "bureau"}, lambda: post("/moi/deconnexion", t_ancien))
+    t_nouveau = sortie[0].json()["jeton"]
+    ok(r.status_code == 200 and r.json()["role"] == "bureau" and sortie[0].status_code == 200 and ver("cpt3") == v0 + 1
+       and get("/moi", t_ancien).status_code == 401 and get("/moi", t_nouveau).status_code == 200,
+       "rôle changé pendant « Déconnecter mes autres appareils » : la déconnexion n'est pas annulée")
+    r = modifier_pendant("cpt3", {"actif": False}, lambda: post("/moi/deconnexion", t_nouveau))
+    ok(r.status_code == 200 and sortie[0].status_code == 200 and ver("cpt3") == v0 + 3,
+       f"désactivation pendant une déconnexion : les deux incréments comptent ({ver('cpt3') - v0})")
+    ok(patch(f"/admin/utilisateurs/{U['cpt3']['id']}", tok("chef"), json={"actif": True}).status_code == 200
+       and ver("cpt3") == v0 + 3, "réactivation : version inchangée")
+    t4 = connexion(U["cpt3"]["email"]).json()["jeton"]
+    r = modifier_pendant("cpt3", {"role": "membre"},
+                         lambda: patch(f"/admin/utilisateurs/{U['cpt3']['id']}", tok("chef"), json={"actif": False}))
+    ok(r.status_code == 200 and sortie[0].status_code == 200
+       and sql("SELECT role, actif FROM utilisateurs WHERE id = ?", (U["cpt3"]["id"],)) == [("membre", 0)]
+       and ver("cpt3") == v0 + 4 and get("/moi", t4).status_code == 401,
+       "rôle seul : une désactivation simultanée n'est pas annulée, ses sessions restent fermées")
+    ok(patch(f"/admin/utilisateurs/{U['cpt3']['id']}", tok("chef"), json={"actif": True}).status_code == 200, "compte réactivé")
+    U["cpt3"]["tok"] = connexion(U["cpt3"]["email"]).json()["jeton"]
+
+    hacher_vrai, conn_vraie = rauth.hacher, rauth.get_db_connection
+
+    def couper():
+        sql("UPDATE utilisateurs SET jeton_version = jeton_version + 1 WHERE id = ?", (U["cpt2"]["id"],))
+
+    v = ver("cpt2")
+    rauth.hacher = lambda m: (couper(), hacher_vrai(m))[1]
+    try:
+        r = post("/moi/mdp", tok("cpt2"), json={"ancien": MDP, "nouveau": "Volant-Rouge-Lift-9"})
+    finally:
+        rauth.hacher = hacher_vrai
+    ok(r.status_code == 401 and ver("cpt2") == v + 1 and connexion(E2).status_code == 200,
+       f"sessions fermées pendant un changement de mot de passe : refusé, mot de passe inchangé ({r.status_code})")
+    t = connexion(E2).json()["jeton"]
+    v = ver("cpt2")
+    rauth.get_db_connection = lambda: (couper(), conn_vraie())[1]
+    try:
+        r = post("/moi/deconnexion", t)
+    finally:
+        rauth.get_db_connection = conn_vraie
+    ok(r.status_code == 401 and ver("cpt2") == v + 1,
+       f"sessions fermées juste avant « Déconnecter mes autres appareils » : aucun jeton renouvelé ({r.status_code})")
+    U["cpt2"]["tok"] = connexion(E2).json()["jeton"]
+
+    # Écriture de jeton_version autre que « jeton_version = jeton_version + 1 » (la comparaison d'un WHERE est permise)
+    ECRITURE = re.compile(r"(?<!AND )(?<!WHERE )\bjeton_version\s*=(?!=)\s*(?!\s|jeton_version \+ 1\b)\S*")
+    ok(ECRITURE.findall("UPDATE utilisateurs SET role = ?, actif = ?, jeton_version = ? WHERE id = ?") == ["jeton_version = ?"]
+       and not ECRITURE.findall("SET jeton_version = jeton_version + 1 WHERE id = ? AND jeton_version = ?"),
+       "repérage des écritures de jeton_version")
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sources = [os.path.join(d, f) for d in (racine, os.path.join(racine, "routers")) for f in os.listdir(d) if f.endswith(".py")]
+    trouvees = []
+    for chemin in sources:
+        with open(chemin, encoding="utf-8") as f:
+            trouvees += [(os.path.basename(chemin), e) for e in ECRITURE.findall(f.read())]
+    ok(len(sources) > 20 and not trouvees, f"jeton_version : jamais écrite avec une valeur calculée en Python {trouvees}")
+
+    # --- auth-1. « Déconnecter mes autres appareils » : l'appareil courant se réinscrit avec son nouveau jeton (ce que fait
+    #     désormais l'application, comme après un changement de mot de passe), sinon il ne reçoit plus rien
+    J_AJ = "ExponentPushToken[test-aj-courant]"
+
+    def vises():
+        expo.appels.clear()
+        push.diffuser(1, "annonces", "Titre AJ", "Corps AJ", "/", comptes=(U["cpt1"]["id"],))
+        return {m["to"] for m in expo.messages()}
+
+    securite.reinitialiser_limite()
+    t = connexion(E1).json()["jeton"]
+    ok(post("/moi/appareils", t, json={"token": J_AJ, "plateforme": "android"}).status_code == 200 and vises() == {J_AJ},
+       "appareil inscrit : visé par les notifications")
+    t = post("/moi/deconnexion", t).json()["jeton"]
+    ok(vises() == set(), "après la déconnexion des autres appareils : l'inscription de l'ancienne session ne vaut plus")
+    ok(post("/moi/appareils", t, json={"token": J_AJ, "plateforme": "android"}).status_code == 200 and vises() == {J_AJ},
+       "réinscrit avec le nouveau jeton : de nouveau visé")
+    U["cpt1"]["tok"] = t
+
+    # --- auth-8. Politique : une phrase de passe solide peut contenir un prénom ou un nom court, mais un mot de passe
+    #     construit sur l'e-mail, le prénom ou le nom reste refusé
+    for m, e, p, n in (("Aléatoire-Cerise-Hublot-42", "lea.martin@x.fr", "Léa", "Martin"),
+                       ("Cheval-Brioche-Tonnerre-8", "eva.durand@x.fr", "Eva", "Durand"),
+                       ("Royaume-Fougère-Tilleul-5", "p.roy@x.fr", "Pierre", "Roy"),
+                       ("Climax-Orage-Pivoine-3", "max.l@x.fr", "Max", "Leroux"),
+                       ("Léa-Volant-Rouge-Lift", "lea.martin@x.fr", "Léa", "Martin"),
+                       ("Camille-Volant-Rouge-Lift", "camille.durand@x.fr", "Camille", "Durand"),
+                       ("Cheval-Brioche-Tonnerre-71", "jdupont71@x.fr", "Jean", "Dupont")):
+        ok(politique.refus(m, e, p, n) is None, f"phrase de passe acceptée malgré {p} {n} : {m!r}")
+    for m, e, p, n in (("Camille.Durand-1", "camille.durand@x.fr", "Camille", "Durand"),
+                       ("Lea-Martin-2010", "lea.martin@x.fr", "Léa", "Martin"),
+                       ("MartinLea!2026", "lm71@x.fr", "Léa", "Martin"),
+                       ("LeaMartinTennis", "lm71@x.fr", "Léa", "Martin"),
+                       ("Lea20102010", "lm71@x.fr", "Léa", "Martin"),
+                       ("camille.durand@x.fr", "camille.durand@x.fr", "Camille", "Durand"),
+                       ("Jdupont71-Volant", "jdupont71@x.fr", "Jean", "Dupont"),
+                       ("Tennis-Durand-2026", "cd@x.fr", "Camille", "Durand"),
+                       ("LeaLeaLea1", "lm71@x.fr", "Léa", "Martin"),
+                       ("Supercamille1", "cd@x.fr", "Camille", "Durand")):
+        ok(politique.refus(m, e, p, n) == politique.PERSO, f"mot de passe construit sur l'e-mail, le prénom ou le nom : {m!r}")
+    debut = time.perf_counter()
+    politique.refus("a" * 127 + "b", "aa.aaa@x.fr", "aa", "aaa")
+    ok(time.perf_counter() - debut < 0.5, "prénom et nom choisis pour piéger le découpage : réponse immédiate")
+    ok(inscrire("lea.phrase@test.fr", "Léa", "Phrase", mdp="Aléatoire-Cerise-Hublot-42").status_code == 200,
+       "inscription : phrase de passe contenant « léa » acceptée")
+    r = inscrire("lea.perso@test.fr", "Léa", "Perso", mdp="Lea-Perso-2010")
+    ok(r.status_code == 400 and r.json()["detail"] == politique.PERSO, "inscription : prénom, nom et année refusés")
+    securite.reinitialiser_limite()
+
+# =====================================================================
+# AJ — relecture protections (13/12/2026) : débit sans prélèvement quand une règle refuse, quota d'inscriptions
+#      décompté à la création, IPv6 par /64, jeton révoqué hors des compteurs du compte, envois simultanés bornés,
+#      classeurs (plafond total, styles, première feuille seule), erreur 500 avec en-têtes CORS et de sécurité
+# =====================================================================
+from openpyxl.chart import BarChart, Reference  # noqa: E402
+
+with TestClient(api.app) as anon:
+    push.reinitialiser()
+    securite.reinitialiser_limite()
+    U["chef"]["tok"] = connexion(ADMIN, ip="198.18.0.1").json()["jeton"]
+    nouveau_compte("pro1", "Paul", "Débit")
+    nouveau_compte("pro2", "Rose", "Révoquée")
+    nouveau_compte("pro3", "Hugo", "Envoi")
+    panne = TestClient(api.app, raise_server_exceptions=False)
+
+    def signaler(t, ip=None):
+        return post("/signalements", t, ip=ip, json={})
+
+    horloge_pro, quota_pro = push.maintenant, protections.INSCRIPTIONS
+    T = [datetime(2027, 4, 1, 12, 0, tzinfo=timezone.utc)]
+    push.maintenant = lambda: T[0]
+    protections.vider_debit()
+    protections.DEBIT_ACTIF = True
+    try:
+        # --- protections-1. Une règle qui refuse ne prélève rien dans les autres seaux
+        statuts = [signaler(tok("pro1")).status_code for _ in range(105)]
+        ok(statuts[:5] == [422] * 5 and set(statuts[5:]) == {429}, "signalements : 5 par heure, puis 429")
+        statuts = [post("/nexiste-pas", tok("pro1")).status_code for _ in range(56)]
+        ok(statuts[:55] == [404] * 55 and statuts[55] == 429,
+           f"100 signalements refusés n'ont rien pris aux 60 écritures du compte ({statuts.count(404)} passées)")
+
+        # --- protections-1. Quota du club : seuls les comptes créés (code club valide) le décomptent
+        statuts = [post("/auth/inscription", ip="203.0.113.5", json={}).status_code for _ in range(200)]
+        ok(statuts.count(422) == 20 and statuts.count(429) == 180 and len(protections.INSCRIPTIONS) == 0,
+           "constat : 200 inscriptions au corps vide d'une adresse (20 × 422, 180 × 429) ne touchent pas au quota du club")
+        statuts = {inscrire(f"pro-code{i}@test.fr", code="Mauvais-Code", ip=f"198.19.{i // 200}.{i % 200 + 1}").status_code
+                   for i in range(250)}
+        ok(statuts == {400}, f"250 inscriptions sans le bon code (250 adresses) : jamais 429 {statuts}")
+        ok(inscrire("pro-vrai@test.fr", ip="198.19.8.1").status_code == 200, "une vraie inscription passe ensuite")
+        protections.INSCRIPTIONS = protections.Seau(2, 1 / 1440)
+        ok(inscrire("pro-q1@test.fr", ip="198.19.9.1").status_code == 200
+           and inscrire(U["pro1"]["email"], ip="198.19.9.2").status_code == 409
+           and inscrire("pro-q2@test.fr", ip="198.19.9.3").status_code == 200, "quota de 2 : un e-mail déjà inscrit ne compte pas")
+        r = inscrire("pro-q3@test.fr", ip="198.19.9.4")
+        ok(r.status_code == 429 and r.json()["detail"] == protections.TROP and r.headers.get("retry-after") == "86400"
+           and sql("SELECT COUNT(*) FROM utilisateurs WHERE email = 'pro-q3@test.fr'") == [(0,)],
+           f"quota atteint : 429 avec Retry-After, aucun compte créé ({r.status_code}, {r.headers.get('retry-after')})")
+        ok(sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'limite_debit' AND detail = 'inscriptions'")[0][0] == 1,
+           "quota atteint : journalisé")
+        protections.INSCRIPTIONS = quota_pro
+
+        # --- protections-3. Débit par adresse : un /64 en IPv6, une adresse IPv4 écrite en IPv6 est la même
+        statuts = [inscrire(f"pro-v6{i}@test.fr", consentement=False, ip=f"2001:db8:7:1::{i + 1:x}").status_code
+                   for i in range(21)]
+        ok(statuts == [400] * 20 + [429], f"21 inscriptions d'un même /64, une adresse chacune : la 21e refusée {statuts[-2:]}")
+        ok(inscrire("pro-v6x@test.fr", consentement=False, ip="2001:db8:7:2::1").status_code == 400, "un autre /64 passe")
+        statuts = [inscrire("pro-v4@test.fr", consentement=False, ip="198.18.77.7").status_code for _ in range(20)]
+        ok(statuts == [400] * 20 and inscrire("pro-v4@test.fr", consentement=False, ip="::ffff:198.18.77.7").status_code == 429,
+           "::ffff:198.18.77.7 compte comme 198.18.77.7")
+
+        # --- auth-2. Un jeton révoqué retombe sur son adresse IP : il n'épuise pas les compteurs du titulaire
+        uid2, ancien = U["pro2"]["id"], tok("pro2")
+        nouveau = post("/moi/deconnexion", ancien, ip="198.18.70.1").json()["jeton"]
+        statuts = [req(m, p, ancien, ip="198.18.70.2").status_code
+                   for m, p in [("GET", "/moi")] * 245 + [("POST", "/moi/deconnexion")] * 62]
+        ok(statuts.count(401) == 300 and statuts.count(429) == 7,
+           "jeton révoqué : 401, puis 429 au-delà des 240 lectures et des 60 écritures de sa propre adresse")
+        ok(get("/moi", nouveau, ip="198.18.70.3").status_code == 200
+           and patch("/moi", nouveau, ip="198.18.70.3", json={"annuaire": False}).status_code == 200,
+           "le titulaire, lui, n'est pas bloqué (lecture et écriture)")
+        # Redémarrage : versions oubliées, et le jeton révoqué vise des routes qui ne relisent pas la base (404)
+        securite._versions.pop(uid2)
+        ok(securite.sujet(ancien)[1] != securite.sujet(nouveau)[1], "version inconnue : chaque jeton a ses propres compteurs")
+        statuts = [req(m, "/nexiste-pas", ancien, ip="198.18.70.4").status_code for m in ["GET"] * 250 + ["POST"] * 70]
+        ok(statuts.count(404) == 300 and statuts.count(429) == 20, f"jeton révoqué inconnu : 240 lectures, 60 écritures {statuts[-3:]}")
+        ok(get("/moi", nouveau, ip="198.18.70.6").status_code == 200
+           and patch("/moi", nouveau, ip="198.18.70.6", json={"annuaire": False}).status_code == 200,
+           "après un redémarrage non plus, le titulaire n'est pas bloqué")
+        ok(securite.sujet(ancien) is None and securite.sujet(nouveau) == (uid2, str(uid2)),
+           "une requête du titulaire suffit à réapprendre la version : le jeton révoqué retombe sur l'adresse")
+        statuts = [signaler(nouveau, ip="198.18.70.5").status_code for _ in range(6)]
+        r = post("/moi/deconnexion", nouveau, ip="198.18.70.5")
+        U["pro2"]["tok"] = r.json()["jeton"]
+        ok(statuts == [422] * 5 + [429] and signaler(tok("pro2"), ip="198.18.70.5").status_code == 429,
+           "fermer ses sessions ne remet pas ses compteurs à zéro (version connue : clé sans version)")
+        r = post("/photos", ancien, content=b"x" * 100, entetes={"Content-Type": "multipart/form-data; boundary=x"})
+        ok(r.status_code == 401 and r.json()["detail"] == "Connexion requise.", "jeton révoqué : fichier refusé avant lecture")
+
+        # --- protections-6. Photos : 60 envoyées à la suite passent (album de rencontre), puis 2 par minute ; les essais
+        #     refusés faute de place, que l'app renvoie après Retry-After, n'entament pas ce débit
+        protections._envois.update({-1: 1, -2: 1, -3: 1})
+        try:
+            statuts = [photo("pro3", "post", 1).status_code for _ in range(100)]
+        finally:
+            protections._envois.clear()
+        reponses = [photo("pro3", "post", 1) for _ in range(61)]
+        ok(statuts == [429] * 100 and {x.status_code for x in reponses[:60]} == {503} and reponses[60].status_code == 429
+           and reponses[60].headers.get("retry-after") == "30",
+           "100 essais refusés faute de place, puis 60 photos d'affilée (album de rencontre), puis 2 par minute")
+    finally:
+        protections.DEBIT_ACTIF = False
+        protections.INSCRIPTIONS = quota_pro
+        protections.vider_debit()
+        push.maintenant = horloge_pro
+    securite.reinitialiser_limite()
+
+    # --- protections-2. Envois simultanés bornés (par compte, dans tout le club) : refus immédiat, place toujours rendue
+    push.reinitialiser()
+    occupes = protections._envois
+
+    def refus_journal():
+        return sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'limite_debit' AND detail = 'envois simultanés'")[0][0]
+
+    avant = refus_journal()
+    occupes[securite.sujet(tok("pro3"))[1]] += 1
+    r = photo("pro3", "post", 1)
+    ok(r.status_code == 429 and r.json()["detail"] == protections.EN_COURS and r.headers.get("retry-after") == "3"
+       and refus_journal() == avant + 1, "un envoi déjà en cours pour ce compte : 429 immédiat, journalisé")
+    ok(photo("pro1", "post", 1).status_code == 503, "un autre compte passe")
+    occupes.update({-1: 1, -2: 1})
+    r = photo("pro1", "post", 1)
+    ok(r.status_code == 429 and r.json()["detail"] == securite.OCCUPE, "3 envois en cours dans le club : 429 immédiat")
+    r = post("/admin/licencies/import", tok("chef"), files={"fichier": ("l.csv", b"a;b", "text/csv")})
+    ok(r.status_code == 429 and r.json()["detail"] == securite.OCCUPE, "imports comptés avec les photos")
+    ok(refus_journal() == avant + 1, "serveur occupé par les envois des autres (usage normal) : ni ligne au journal ni alerte")
+    occupes.clear()
+    ok(photo("pro1", "post", 1).status_code == 503 and not occupes, "place rendue après un refus de la route")
+    actif_reel = nuage.actif
+    nuage.actif = lambda: 1 / 0
+    try:
+        r = panne.post("/photos", headers={"Authorization": f"Bearer {tok('pro1')}"},
+                       data={"cible": "post", "cible_id": "1", "accord": "true"}, files={"fichier": ("p.jpg", JPEG, "image/jpeg")})
+    finally:
+        nuage.actif = actif_reel
+    ok(r.status_code == 500 and not occupes, "place rendue après une erreur imprévue")
+
+    # Envois réellement simultanés, stockage ralenti : 3 en cours, le 4e et un 2e du même compte refusés sans attendre
+    porte, entres, statuts = threading.Event(), [], {}
+
+    def stockage_lent():
+        entres.append(1)
+        porte.wait(30)
+        return False
+
+    def envoi_lent(cle):
+        statuts[cle] = photo(cle, "post", 1).status_code
+
+    nuage.actif = stockage_lent
+    fils = [threading.Thread(target=envoi_lent, args=(cle,)) for cle in ("pro1", "pro2", "pro3")]
+    try:
+        for f in fils:
+            f.start()
+        fin = time.monotonic() + 30
+        while len(entres) < 3 and time.monotonic() < fin:
+            time.sleep(0.01)
+        debut = time.perf_counter()
+        r1, r2 = photo("chef", "post", 1), photo("pro1", "post", 1)
+        duree = time.perf_counter() - debut
+    finally:
+        porte.set()
+        for f in fils:
+            f.join(30)
+        nuage.actif = actif_reel
+    ok(len(entres) == 3 and r1.status_code == 429 and r1.json()["detail"] == securite.OCCUPE
+       and r2.status_code == 429 and r2.json()["detail"] == protections.EN_COURS and duree < 5,
+       f"3 envois en cours : le 4e et un 2e du même compte refusés aussitôt ({r1.status_code}, {r2.status_code}, {duree:.1f} s)")
+    ok(statuts == {"pro1": 503, "pro2": 503, "pro3": 503} and not occupes, f"les 3 envois aboutissent, places rendues {statuts}")
+
+    # --- protections-7. Erreur 500 : en-têtes CORS et de sécurité, même corps générique, même ligne de journal
+    api.app.add_api_route("/test-panne-pro", lambda: 1 / 0)
+    try:
+        avant = sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'erreur_interne'")[0][0]
+        sortie = io.StringIO()
+        with contextlib.redirect_stdout(sortie):
+            r = panne.get("/test-panne-pro", headers={"Origin": protections.ORIGINE_WEB, "True-Client-IP": "198.18.71.1"})
+        ok(r.status_code == 500 and r.json() == {"detail": "Erreur interne du serveur."}, f"500 générique {r.text}")
+        ok(r.headers.get("access-control-allow-origin") == protections.ORIGINE_WEB
+           and r.headers.get("access-control-expose-headers") == "Retry-After",
+           f"500 : en-têtes CORS (le site web lit l'erreur) {dict(r.headers)}")
+        ok(r.headers.get("x-content-type-options") == "nosniff" and r.headers.get("content-security-policy") == protections.CSP
+           and r.headers.get("cache-control") == "no-store", "500 : en-têtes de sécurité")
+        ok("[api] erreur interne ZeroDivisionError : GET /test-panne-pro" in sortie.getvalue()
+           and sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'erreur_interne'")[0][0] == avant + 1
+           and sql("SELECT detail FROM journal_securite WHERE type = 'erreur_interne' ORDER BY id DESC LIMIT 1")
+           == [("ZeroDivisionError",)], "500 : même ligne de console, une seule ligne au journal (classe seule)")
+    finally:
+        api.app.router.routes.pop()
+
+# --- protections-5. Classeurs : plafond sur le total décompressé, quel que soit le nom des parties ; styles à part ;
+#     seule la première feuille est ouverte ; un export de 150 licenciés sur 60 colonnes passe
+lu_ = zipfile.ZipFile(io.BytesIO(en_xlsx([CLUB] + FICTIFS)))
+base = {i.filename: lu_.read(i.filename) for i in lu_.infolist()}
+vide = b"<a/>" * 300_000
+e = refus(zip_de({**base, feuille: base[feuille].replace(b"<sheetData>", vide + b"<sheetData>")}))
+ok(e.motif == import_licencies.DECOMPRESSE and "CSV" in e.motif, "1,2 Mo de vide dans la vraie feuille : refusé (CSV conseillé)")
+types = base["[Content_Types].xml"].replace(b'PartName="/xl/workbook.xml"', b'PartName="/xl/worksheets/wb.xml"')
+piege = {**base, "[Content_Types].xml": types,
+         "xl/worksheets/wb.xml": base["xl/workbook.xml"].replace(b"<sheets>", vide + b"<sheets>")}
+pic = pic_memoire(lambda: ok(refus(zip_de(piege)).motif == import_licencies.DECOMPRESSE,
+                             "classeur déclaré sous xl/worksheets/ : le plafond ne dépend plus du nom"))
+ok(pic < 10_000_000, f"refusé pendant la copie, jamais lu ({pic} octets)")
+styles = base["xl/styles.xml"].replace(b"</styleSheet>", b"<xf/>" * 52_000 + b"</styleSheet>")
+ok(len(styles) > import_licencies.MAX_STYLES
+   and refus(zip_de({**base, "xl/styles.xml": styles})).motif == import_licencies.DECOMPRESSE,
+   "styles de plus de 250 Ko (120 fois leur taille en mémoire) : refusés")
+geant = zip_de({**base, feuille: base[feuille].replace(b"</sheetData>", b'<row r="20">' + b"<c/>" * 240_000 + b"</row></sheetData>")})
+lus = []
+pic = pic_memoire(lambda: lus.append(lu(geant)))
+ok(champs(lus[0]) == ATTENDU and pic < 100_000_000,
+   f"rangée de 240 000 cases, pire cas mesuré sous le plafond : lue, mémoire bornée ({pic} octets)")
+classeur_ = base["xl/workbook.xml"].replace(b"</sheets>", b'<sheet name="F" sheetId="9" r:id="rId1"/>' * 2000 + b"</sheets>")
+lent = base[feuille].replace(b"<dimension", b"<a/>" * 50_000 + b"<dimension")
+t0 = time.perf_counter()
+x = lu(zip_de({**base, "xl/workbook.xml": classeur_, feuille: lent}))
+ok(champs(x) == ATTENDU and time.perf_counter() - t0 < 5, "2 000 feuilles déclarées sur la même partie : seule la première est ouverte")
+cg = openpyxl.Workbook()
+for ligne in [CLUB] + FICTIFS:
+    cg.active.append(ligne)
+graphique = BarChart()
+for _ in range(300):
+    graphique.add_data(Reference(cg.active, min_col=4, min_row=1, max_row=14), titles_from_data=True)
+cg.create_chartsheet().add_chart(graphique)
+tampon = io.BytesIO()
+cg.save(tampon)
+cz = zipfile.ZipFile(io.BytesIO(tampon.getvalue()))
+cparts = {i.filename: cz.read(i.filename) for i in cz.infolist()}
+ancre = re.search(rb"<(\w+:)?absoluteAnchor.*?</(\w+:)?absoluteAnchor>", cparts["xl/drawings/drawing1.xml"], re.S).group(0)
+cparts["xl/drawings/drawing1.xml"] = cparts["xl/drawings/drawing1.xml"].replace(ancre, ancre * 1000)
+lus = []
+pic = pic_memoire(lambda: lus.append(lu(zip_de(cparts))))
+ok(champs(lus[0]) == ATTENDU and pic < 20_000_000,
+   f"feuille graphique citant 1 000 fois un graphique : jamais lue ({pic} octets)")
+ENTETE_SPID = ["N° licence", "Nom", "Prénom", "Sexe", "Catégorie", "Points mensuels", "Type licence"] + [f"Rubrique {i}" for i in range(8, 61)]
+SPID = [[7100000 + i, f"NOMINVENTÉ-{i:03}", f"Prénom-Composé-{i:03}", "MF"[i % 2], "Vétéran 45", 500 + i, "Compétition"]
+        + [f"Valeur inventée {i:03}-{j:02}" for j in range(8, 61)] for i in range(150)]
+export = en_xlsx([ENTETE_SPID] + SPID)
+taille = sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(export)).infolist())
+lus = []
+pic = pic_memoire(lambda: lus.append(lu(export)))
+ok(len(lus[0].lignes) == 150 and not lus[0].erreurs and 500_000 < taille < import_licencies.MAX_DECOMPRESSE and pic < 20_000_000,
+   f"export de 150 licenciés sur 60 colonnes ({taille} octets décompressés) : lu ({pic} octets en mémoire)")
+
+
+# =====================================================================
+# AJ — relecture journal (13/12/2026) : plafonds séparés (anonymes par adresse et pour le club, par compte, types
+#      d'alerte sans compte) avec ligne de synthèse, alertes anonymes une fois par jour dans une catégorie « securite »
+#      que les admins coupent, caractères refusés par la base, taux de l'export sans blessure déductible, fin de
+#      validité du mot de passe temporaire
+# =====================================================================
+from starlette.requests import Request  # noqa: E402
+
+
+def evt(type_, ip, **kw):
+    """Événement journalisé comme par une route appelée depuis cette adresse (en-tête True-Client-IP)."""
+    securite.journaliser(type_, Request({"type": "http", "headers": [(b"true-client-ip", ip.encode())]}), **kw)
+
+
+def dernier_j():
+    return sql("SELECT COALESCE(MAX(id), 0) FROM journal_securite")[0][0]
+
+
+def lignes_j(apres, type_):
+    """(compte, cible, adresse, précision) des lignes de ce type écrites après l'identifiant `apres`."""
+    return sql("SELECT utilisateur_id, cible_id, ip, detail FROM journal_securite WHERE id > ? AND type = ? ORDER BY id",
+               (apres, type_))
+
+
+def admins_j():
+    return tuple(sorted(r[0] for r in sql("SELECT id FROM utilisateurs WHERE role = 'admin' AND actif = 1")))
+
+
+with TestClient(api.app) as anon:
+    push.reinitialiser()
+    securite.reinitialiser_limite()
+    jsec._coupes.clear()
+    horloge_jo, diffuser_jo, threading_jo = push.maintenant, push.diffuser, jsec.threading
+    T = [datetime(2027, 6, 7, 9, 0, tzinfo=timezone.utc)]
+    push.maintenant = lambda: T[0]
+
+    def avancer_j(**duree):
+        T[0] += timedelta(**duree)
+
+    try:
+        U["chef"]["tok"] = connexion(ADMIN, ip="198.18.0.1").json()["jeton"]
+        for cle, prenom in (("jo1", "Jules"), ("jo2", "Inès"), ("jo3", "Noé")):
+            nouveau_compte(cle, prenom, "Journal")
+        CHEF, JO1, JO2, JO3 = (U[k]["id"] for k in ("chef", "jo1", "jo2", "jo3"))
+
+        # --- journal-3. NUL ou demi-caractère UTF-16 isolé : remplacé par « \ufffd » avant la base, sur les deux moteurs ;
+        #     un texte valide ne change pas
+        ok(database.nettoyer(("a\x00b", "c\ud800d", 3, None, b"\x00", ["e\x00", 2.5], "Zoé 😀 \t")) ==
+           ("a\ufffdb", "c\ufffdd", 3, None, b"\x00", ["e\ufffd", 2.5], "Zoé 😀 \t"),
+           "paramètres : NUL et demi-caractère remplacés, nombres, octets et texte valide identiques")
+        a0 = dernier_j()
+        r = patch("/admin/utilisateurs/1%00", tok("jo2"), ip="198.51.170.1", json={"role": "admin"})
+        ok(r.status_code == 403
+           and lignes_j(a0, "refus_droits") == [(JO2, None, "198.51.170.1", "PATCH /admin/utilisateurs/1\ufffd")],
+           f"constat : refus avec un NUL dans le chemin, la ligne du journal est écrite {lignes_j(a0, 'refus_droits')}")
+        def profil_j(echappe):
+            return req("PATCH", "/moi", tok("jo3"), entetes={"content-type": "application/json"},
+                       content=f'{{"prenom": "No{echappe}é"}}'.encode())
+
+        r = profil_j("\\u0000")
+        ok(r.status_code == 200 and sql("SELECT prenom FROM utilisateurs WHERE id = ?", (JO3,)) == [("No\ufffdé",)],
+           f"profil : NUL remplacé, plus d'erreur 500 sous PostgreSQL ({r.status_code})")
+        ok(profil_j("\\ud800").status_code == 422, "profil : demi-caractère UTF-16 refusé par la validation (422)")
+        patch("/moi", tok("jo3"), json={"prenom": "Noé"})
+        if database.psycopg2:
+            def cite(v):
+                q_ = database.psycopg2.extensions.QuotedString(v)
+                q_.encoding = "utf8"
+                return q_.getquoted()
+
+            try:
+                cite("a\x00b")
+                refuse = False
+            except ValueError:
+                refuse = True
+            ok(refuse and cite(database.nettoyer("a\x00b")) == "'a\ufffdb'".encode(),
+               "psycopg2 refuse le NUL et accepte « \ufffd »")
+
+            class FauxPg:
+                closed = False
+
+                def __init__(self):
+                    self.vus = []
+
+                def cursor(self, cursor_factory=None):
+                    return SimpleNamespace(connection=self, execute=lambda q_, v=None: self.vus.append((q_, v)))
+
+            fpg, lot_vrai = FauxPg(), database.execute_batch
+            database.execute_batch = lambda c_, q_, suite, page_size: fpg.vus.append((q_, suite))
+            try:
+                cur_pg = database.PostgresWrapper(fpg).cursor()
+                cur_pg.execute("UPDATE t SET a = ? WHERE b = ?", ("x\x00y", 2))
+                cur_pg.executemany("INSERT INTO t (a) VALUES (?)", [("\ud800",), ("ok",)])
+            finally:
+                database.execute_batch = lot_vrai
+            ok(fpg.vus == [("UPDATE t SET a = %s WHERE b = %s", ("x\ufffdy", 2)),
+                           ("INSERT INTO t (a) VALUES (%s)", [("\ufffd",), ("ok",)])],
+               f"PostgreSQL : paramètres nettoyés avant psycopg2 (execute et executemany) {fpg.vus}")
+
+        # --- journal-5. Export : blessure comptée comme absence prévenue dans les taux aussi (ni la colonne ni le taux ne
+        #     la trahissent) ; les écrans de l'encadrement gardent la blessure hors du taux
+        def taux_de(*statuts, blesses=False):
+            return entrainements.taux([entrainements.Pointage(1, i, None, "2026-11-02", s, None)
+                                       for i, s in enumerate(statuts)], blesses)
+
+        ok(all(taux_de(*["present"] * p_, *["absent_prevenu"] * a_, *["blesse"] * b_, blesses=True)
+               == taux_de(*["present"] * p_, *["absent_prevenu"] * (a_ + b_), blesses=True)
+               for p_ in range(5) for a_ in range(4) for b_ in range(4) if p_ + a_ + b_),
+           "export : une blessure donne le même taux qu'une absence prévenue")
+        ok(taux_de("blesse", "blesse", blesses=True) == {"total": 2, "present": 0, "pourcentage": 0}
+           and taux_de("blesse", "blesse") is None, "blessé à toutes les séances : 0 % dans l'export, pas de case vide")
+        ok(taux_de("present", "present", "blesse") == {"total": 2, "present": 2, "pourcentage": 100},
+           "écrans de l'encadrement : blessure toujours hors du taux")
+
+        # --- auth-9. Mot de passe temporaire : sa fin de validité (72 h) est renvoyée à l'admin, que l'app la montre
+        r = post(f"/admin/utilisateurs/{JO3}/mdp-temporaire", tok("chef"))
+        ok(r.status_code == 200 and r.json()["expire_le"] == push.horodatage(T[0] + timedelta(hours=72))
+           == sql("SELECT mdp_temp_expire FROM utilisateurs WHERE id = ?", (JO3,))[0][0], f"fin de validité renvoyée {r.text}")
+
+        alertes = []
+        push.diffuser = lambda *a, **k: alertes.append((a[1], a[3], tuple(sorted(k["comptes"]))))
+        jsec.threading, jsec.ALERTES = SimpleNamespace(Thread=Direct), True
+
+        # --- journal-1. Constat : 400 faux jetons de 400 adresses n'écartent que des anonymes ; un admin nommé, le code
+        #     du club changé, une session fermée et une tâche refusée sont journalisés, les alertes partent
+        a1 = dernier_j()
+        statuts = {get("/moi", "abc.def.ghi", ip=f"198.51.{100 + i // 200}.{i % 200 + 1}").status_code for i in range(400)}
+        ok(statuts == {401} and len(lignes_j(a1, "jeton_invalide")) == 300,
+           "400 faux jetons, une adresse chacun : les 300 premiers journalisés (plafond des anonymes du club)")
+        ok(lignes_j(a1, "journal_plafond") == [(None, None, None, "1 événement anonyme non journalisé : plus de 300 par heure "
+                                                                  "pour le club.")],
+           f"ligne de synthèse écrite dès le premier écarté {lignes_j(a1, 'journal_plafond')}")
+        ok(patch(f"/admin/utilisateurs/{JO1}", tok("chef"), json={"role": "admin"}).status_code == 200
+           and post("/admin/club/code", tok("chef"), json={"code": "Code-Journal-2027"}).status_code == 200
+           and post("/taches/quotidiennes", ip="198.51.120.1", entetes={"X-Tasks-Token": "faux"}).status_code == 401,
+           "après le flot : admin nommé, code du club changé, tâche refusée")
+        r = post("/moi/deconnexion", tok("jo2"), ip="198.51.120.2")
+        U["jo2"]["tok"] = r.json()["jeton"]
+        ok([len(lignes_j(a1, t_)) for t_ in ("admin_nomme", "code_club_change", "tache_refusee", "deconnexion_partout")]
+           == [1, 1, 1, 1], "événements des comptes et alertes journalisés malgré le plafond des anonymes atteint")
+        ADM = admins_j()
+        ok(JO1 in ADM and alertes == [("securite", jsec.TYPES["admin_nomme"].libelle, ADM),
+                                      ("securite", jsec.TYPES["code_club_change"].libelle, ADM),
+                                      ("securite", jsec.TYPES["tache_refusee"].libelle, ADM)],
+           f"alertes envoyées aux admins actifs, catégorie « securite » {alertes}")
+        ok(post("/admin/club/code", tok("chef"), json={"code": CODE}).status_code == 200 and len(alertes) == 3,
+           "code du club rétabli : journalisé, pas de seconde alerte dans l'heure")
+        get("/moi", "abc.def.ghi", ip="198.51.121.1")
+        r = get("/admin/journal", tok("chef")).json()["evenements"]
+        e = next(e for e in r if e["type"] == "journal_plafond")
+        ok(e["detail"] == "101 événements anonymes non journalisés : plus de 300 par heure pour le club."
+           and e["libelle"] == "Événements non journalisés (trop nombreux)" and not e["alerte"] and e["compte"] is None,
+           f"lecture du journal : ligne de synthèse à jour {e}")
+
+        # --- journal-1. Par adresse : 60 événements anonymes par heure et par /64 ; les autres adresses, les comptes et les
+        #     types d'alerte continuent
+        avancer_j(hours=2)
+        a2 = dernier_j()
+        ok([get("/moi", "abc.def.ghi", ip=f"2001:db8:5:6::{i + 1}").status_code for i in range(2)] == [401, 401]
+           and lignes_j(a2, "jeton_invalide") == [(None, None, "2001:db8:5:6::1", None)],
+           "deux adresses du même /64 dans la minute : une ligne (rafale par /64), avec l'adresse exacte")
+        for k in range(70):
+            evt("connexion_echec", f"2001:db8:5:6::{k + 10:x}", cible_id=k + 1)
+        ok(len(lignes_j(a2, "connexion_echec")) == 59
+           and lignes_j(a2, "journal_plafond") == [(None, None, "2001:db8:5:6::/64", "1 événement anonyme non journalisé : "
+                                                                                    "plus de 60 par heure pour cette adresse.")],
+           f"un /64 : 60 événements par heure, puis une ligne de synthèse à son nom {lignes_j(a2, 'journal_plafond')}")
+        a3 = dernier_j()
+        evt("connexion_echec", "198.51.130.1", cible_id=1)
+        evt("refus_droits", "2001:db8:5:6::99", utilisateur_id=JO2, detail="GET /admin/journal")
+        evt("connexion_bloquee", "2001:db8:5:6::98", detail="connexion")
+        ok([len(lignes_j(a3, t_)) for t_ in ("connexion_echec", "refus_droits", "connexion_bloquee")] == [1, 1, 1],
+           "même heure : une autre adresse, un compte du même /64, un type d'alerte du même /64 journalisés")
+
+        # --- journal-1. Par compte : 100 événements par heure et par type ; ses autres types et les autres comptes
+        #     continuent. Ligne de synthèse mise à jour au plus une fois par minute pendant le flot
+        a4 = dernier_j()
+        for k in range(105):
+            evt("refus_droits", f"198.51.140.{k + 1}", utilisateur_id=JO3, detail="PATCH /admin/club")
+        SYN = "« Action refusée : droits insuffisants » non journalisé{} : plus de 100 par heure pour ce compte."
+        ok(len(lignes_j(a4, "refus_droits")) == 100
+           and lignes_j(a4, "journal_plafond") == [(JO3, None, None, "1 événement " + SYN.format(""))],
+           f"un compte : 100 par heure et par type, puis une ligne de synthèse à son nom {lignes_j(a4, 'journal_plafond')}")
+        avancer_j(seconds=61)
+        evt("refus_droits", "198.51.141.1", utilisateur_id=JO3, detail="PATCH /admin/club")
+        ok(lignes_j(a4, "journal_plafond")[0][3] == "6 événements " + SYN.format("s"),
+           "une minute plus tard : la ligne de synthèse compte les 6 écartés")
+        a5 = dernier_j()
+        evt("mdp_change", "198.51.141.2", utilisateur_id=JO3)
+        evt("refus_droits", "198.51.141.3", utilisateur_id=JO2, detail="PATCH /admin/club")
+        ok(len(lignes_j(a5, "mdp_change")) == 1 and len(lignes_j(a5, "refus_droits")) == 1,
+           "même compte, autre type ; autre compte, même type : journalisés")
+        r = get("/admin/journal?type=journal_plafond", tok("chef")).json()["evenements"]
+        ok([(e["compte"], e["ip"], e["detail"]) for e in r[:2]] == [
+            ("Noé Journal", None, "6 événements " + SYN.format("s")),
+            (None, "2001:db8:5:6::/64", "11 événements anonymes non journalisés : plus de 60 par heure pour cette adresse.")],
+           f"lecture du journal : lignes de synthèse à jour, le compte ou l'adresse nommés {r[:2]}")
+
+        # --- journal-1. Type d'alerte sans compte : 60 par heure pour ce type ; la ligne de synthèse de l'heure finie est
+        #     complétée quand la suivante commence
+        a6 = dernier_j()
+        for k in range(63):
+            evt("tache_refusee", f"198.51.150.{k + 1}")
+        ok(len(lignes_j(a6, "tache_refusee")) == 60 and [x[3] for x in lignes_j(a6, "journal_plafond")]
+           == ["1 événement « Jeton de la tâche quotidienne refusé » non journalisé : plus de 60 par heure sans compte."],
+           f"type d'alerte sans compte : 60 par heure {lignes_j(a6, 'journal_plafond')}")
+        avancer_j(hours=1, minutes=1)
+        a7 = dernier_j()
+        for k in range(61):
+            evt("tache_refusee", f"198.51.151.{k + 1}")
+        ok(len(lignes_j(a7, "tache_refusee")) == 60 and len(lignes_j(a7, "journal_plafond")) == 1
+           and lignes_j(a6, "journal_plafond")[0][3] == "3 événements « Jeton de la tâche quotidienne refusé » non "
+                                                          "journalisés : plus de 60 par heure sans compte.",
+           "heure suivante : nouvelle ligne, celle de l'heure finie complétée (3 écartés)")
+        get("/admin/journal", tok("chef"))
+        ok([c_.plafond for c_ in jsec._coupes.values()] == [jsec.ANONYME], "épisodes de plus d'une heure oubliés")
+        ok([x[1] for x in alertes].count(jsec.TYPES["tache_refusee"].libelle) == 1,
+           "tâche refusée 124 fois de plus dans la journée : toujours une seule alerte (requêtes anonymes)")
+
+        # --- journal-2. Alertes : une par jour et par type pour une requête anonyme, une par heure pour un compte
+        avancer_j(hours=2)
+        push.reinitialiser()
+        alertes.clear()
+        for ip in ("198.51.160.1", "198.51.160.2"):
+            post("/taches/quotidiennes", ip=ip, entetes={"X-Tasks-Token": "faux"})
+        avancer_j(hours=2)
+        post("/taches/quotidiennes", ip="198.51.160.3", entetes={"X-Tasks-Token": "faux"})
+        ok([x[1] for x in alertes] == [jsec.TYPES["tache_refusee"].libelle],
+           f"tâche refusée trois fois en deux heures : une alerte {alertes}")
+        avancer_j(hours=22)
+        post("/taches/quotidiennes", ip="198.51.160.4", entetes={"X-Tasks-Token": "faux"})
+        ok(len(alertes) == 2 and alertes[1] == alertes[0], "le lendemain : une nouvelle alerte")
+        alertes.clear()
+        evt("limite_debit", "198.51.161.1", utilisateur_id=JO2, detail="lecture")
+        evt("limite_debit", "198.51.161.2", utilisateur_id=JO3, detail="lecture")
+        evt("limite_debit", "198.51.161.3", detail="lecture")
+        evt("limite_debit", "198.51.161.4", detail="lecture")
+        ok(len(alertes) == 2, "trop de requêtes : une alerte pour les comptes, une pour les anonymes")
+        avancer_j(hours=1)
+        evt("limite_debit", "198.51.161.5", utilisateur_id=JO2, detail="lecture")
+        evt("limite_debit", "198.51.161.6", detail="lecture")
+        ok(len(alertes) == 3, "une heure après : de nouveau pour un compte, pas pour un anonyme")
+
+        # --- journal-2. Catégorie « Alertes de sécurité » : admins seulement ; coupée, elle n'arrête que ces alertes
+        SECU = {"categorie": "securite", "libelle": "Alertes de sécurité", "active": True}
+        avant = get("/moi/notifications", tok("chef")).json()
+        ok(avant[-1] == SECU, f"admin : catégorie listée en dernier, active par défaut {avant[-1]}")
+        ok("securite" not in {x["categorie"] for x in get("/moi/notifications", tok("jo2")).json()}
+           and req("PUT", "/moi/notifications/securite", tok("jo2"), json={"active": False}).status_code == 404,
+           "membre : ni listée ni réglable")
+        r = req("PUT", "/moi/notifications/securite", tok("chef"), json={"active": False})
+        ok(r.status_code == 200 and r.json() == {**SECU, "active": False}
+           and get("/moi/notifications", tok("chef")).json() == [*avant[:-1], {**SECU, "active": False}],
+           "admin : alertes coupées, ses autres choix inchangés")
+        req("PUT", "/moi/notifications/annonces", tok("chef"), json={"active": True})
+        ok(enregistrer("chef", jeton_w("jo-chef")).status_code == 200 and enregistrer("jo1", jeton_w("jo-1")).status_code == 200,
+           "appareils des deux admins")
+        push.diffuser = diffuser_jo
+        expo.vider()
+        jsec._alerter(1, "admin_nomme")
+        vers = {m["to"]: m["channelId"] for m in expo.messages()}
+        ok(vers.get(jeton_w("jo-1")) == "securite" and jeton_w("jo-chef") not in vers,
+           f"alerte : canal « securite », plus envoyée à l'admin qui l'a coupée {vers}")
+        expo.vider()
+        push.diffuser(1, "annonces", "Annonce", "Texte", "/", comptes=(CHEF,))
+        ok([m["to"] for m in expo.messages()] == [jeton_w("jo-chef")], "ses annonces continuent d'arriver")
+    finally:
+        push.maintenant, push.diffuser, jsec.threading, jsec.ALERTES = horloge_jo, diffuser_jo, threading_jo, False
+        push.reinitialiser()
+        securite.reinitialiser_limite()
+
+# =====================================================================
+# AJ — relecture reprise (14/12/2026) : places de calcul bcrypt (anonymes bornés, une seule pour les sources actives,
+#      place gardée aux comptes connus), débit par réseau /48, envoi de fichier qui n'avance plus arrêté, version relue
+#      ou retenue (redémarrage, action d'admin), chiffres autour du reste d'un mot de passe construit sur le prénom
+# =====================================================================
+DEBUT_PHOTO = (b'--xyz\r\nContent-Disposition: form-data; name="fichier"; filename="a.jpg"\r\n'
+               b"Content-Type: image/jpeg\r\n\r\n" + JPEG)
+
+
+def envoi_suspendu(jeton_, pause=None, ip="198.18.92.1", corps=None):
+    """POST /photos à travers toute l'API (ASGI, dans un fil à part), depuis l'adresse `ip`. Sans `corps` : un début de
+    photo, puis plus rien (pause None : connexion ouverte et muette, comme un téléphone passé du Wi-Fi à la 4G) ou un
+    octet toutes les `pause` secondes ; avec `corps` : envoyé en entier, 1 000 octets toutes les `pause` secondes.
+    Renvoie le fil et la liste où arrive (statut, détail, durée)."""
+    resultat = []
+    parts = [corps[i:i + 1000] for i in range(0, len(corps), 1000)] if corps else None
+
+    async def scenario():
+        recus, reponse = [], []
+
+        async def recevoir():
+            recus.append(1)
+            if len(recus) > 1:
+                if pause is None or (parts and len(recus) > len(parts)):
+                    await asyncio.Event().wait()
+                await asyncio.sleep(pause)
+            if parts:
+                return {"type": "http.request", "body": parts[len(recus) - 1], "more_body": len(recus) < len(parts)}
+            return {"type": "http.request", "body": DEBUT_PHOTO if len(recus) == 1 else b"\x00", "more_body": True}
+
+        async def envoyer(message):
+            reponse.append(message)
+
+        entetes = [(b"host", b"testserver"), (b"authorization", f"Bearer {jeton_}".encode()),
+                   (b"content-type", b"multipart/form-data; boundary=xyz"),
+                   (b"content-length", str(len(corps)).encode() if corps else b"5000000")]
+        debut = time.monotonic()
+        await api.app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+                       "path": "/photos", "raw_path": b"/photos", "query_string": b"", "root_path": "", "headers": entetes,
+                       "client": (ip, 50000), "server": ("testserver", 80)}, recevoir, envoyer)
+        brut = b"".join(m.get("body", b"") for m in reponse if m["type"] == "http.response.body")
+        resultat.append((reponse[0]["status"], json.loads(brut)["detail"], time.monotonic() - debut))
+
+    fil = threading.Thread(target=lambda: asyncio.run(scenario()))
+    fil.start()
+    return fil, resultat
+
+
+def attendre_que(condition, delai=10.0):
+    fin = time.monotonic() + delai
+    while not condition() and time.monotonic() < fin:
+        time.sleep(0.01)
+    return condition()
+
+
+with TestClient(api.app) as anon:
+    push.reinitialiser()
+    securite.reinitialiser_limite()
+    U["chef"]["tok"] = connexion(ADMIN, ip="198.18.0.1").json()["jeton"]
+    for cle, prenom in (("rep1", "Lina"), ("rep2", "Yanis"), ("rep3", "Sacha"), ("rep4", "Tom")):
+        nouveau_compte(cle, prenom, "Reprise")
+    R1, R2, R3 = (U[k]["email"] for k in ("rep1", "rep2", "rep3"))
+    a1 = connexion(R1, ip="203.0.113.160").json()["appareil"]
+    a2 = connexion(R2, ip="203.0.113.161").json()["appareil"]
+
+    def occuper(*cles, sorte="discrete"):
+        """Places prises comme par des calculs en cours : clés de securite._tenus (« ip:… » anonyme, « compte:… »)."""
+        for c in cles:
+            ok(securite._calculs.acquire(blocking=False), f"place libre pour {c}")
+            securite._tenus[c] = "compte" if c.startswith("compte:") else sorte
+
+    def rendre():
+        for c in list(securite._tenus):
+            del securite._tenus[c]
+            securite._calculs.release()
+
+    def anonymes():
+        return sum(1 for s in list(securite._tenus.values()) if s != "compte")
+
+    # --- auth-5. Requêtes anonymes : 2 places au plus ; la 3e reste aux comptes connus
+    occuper("ip:2001:db8:77::/48", "ip:198.51.100.7")
+    try:
+        for quoi, r in (("connexion sans jeton d'appareil", connexion(R1, ip="203.0.113.162")),
+                        ("e-mail inconnu", connexion("inconnu-rep@test.fr", ip="203.0.113.162")),
+                        ("inscription", inscrire("rep-occupe@test.fr", ip="203.0.113.163"))):
+            ok(r.status_code == 429 and r.json()["detail"] == securite.OCCUPE,
+               f"places anonymes prises : {quoi} refusée ({r.status_code})")
+        r = connexion_app(R1, a1, ip="203.0.113.162")
+        ok(r.status_code == 200, f"jeton d'appareil : la place des comptes connus ({r.status_code})")
+        a1 = r.json()["appareil"]
+        r = req("DELETE", "/moi", tok("rep3"), json={"mdp": "pas-le-bon"})
+        ok(r.status_code == 400 and r.json()["detail"] == "Mot de passe incorrect.", "session (suppression du compte) : aussi")
+        ok(post("/admin/club/code", tok("chef"), json={"code": "Code-Reprise-2027"}).status_code == 200
+           and post("/admin/club/code", tok("chef"), json={"code": CODE}).status_code == 200, "admin (code du club) : aussi")
+        ok(anonymes() == 2 and "compte" not in securite._tenus.values(), "places des comptes rendues")
+    finally:
+        rendre()
+    occuper("ip:2001:db8:77::/48#1")
+    try:
+        r = connexion("inconnu-rep@test.fr", ip="2001:db8:77:5::1")
+        ok(r.status_code == 401, "source discrète : la seconde place anonyme aussi, même quand elle tient la première "
+                                 f"(inscriptions groupées au gymnase, reprise 2) ({r.status_code})")
+    finally:
+        rendre()
+    occuper(f"compte:{U['rep1']['id']}")
+    try:
+        ok(connexion_app(R1, a1, ip="203.0.113.164").status_code == 429, "compte connu : un calcul à la fois")
+        r = connexion_app(R2, a2, ip="203.0.113.164")
+        ok(r.status_code == 200, f"un autre compte connu passe ({r.status_code})")
+        a2 = r.json()["appareil"]
+    finally:
+        rendre()
+
+    # Budget des comptes connus : 20 calculs par 15 minutes, puis le compte rejoint les anonymes (et leurs places)
+    securite.reinitialiser_limite()
+    statuts = []
+    for _ in range(securite.SEUILS["calcul"]):
+        r = connexion_app(R2, a2, ip="203.0.113.165")
+        statuts.append(r.status_code)
+        a2 = r.json().get("appareil", a2)
+    ok(statuts == [200] * 20 and len(securite._echecs["calcul"][str(U["rep2"]["id"])]) == 20,
+       f"20 connexions réussies avec le jeton d'appareil : 20 calculs comptés {statuts[-3:]}")
+    occuper("ip:198.51.100.9", "ip:198.51.100.10")
+    try:
+        r = connexion_app(R2, a2, ip="203.0.113.165")
+        ok(r.status_code == 429 and r.json()["detail"] == securite.OCCUPE,
+           "21e calcul en 15 minutes : le compte rejoint les anonymes, dont les places sont prises")
+        r = connexion_app(R1, a1, ip="203.0.113.166")
+        ok(r.status_code == 200, "les autres comptes connus gardent leur place")
+        a1 = r.json()["appareil"]
+    finally:
+        rendre()
+    r = connexion_app(R2, a2, ip="203.0.113.165")
+    ok(r.status_code == 200, "places anonymes libres : ce compte se connecte toujours")
+    a2 = r.json()["appareil"]
+
+    # Constat rejoué, bcrypt ralenti : un afflux sans compte depuis 8 adresses, puis des connexions réussies d'un compte
+    # sans jeton d'appareil, un /64 neuf à chaque essai ; le membre muni de son jeton d'appareil passe à chaque fois
+    checkpw_vrai, pic_r, verrou_r = bcrypt.checkpw, [0, 0], threading.Lock()  # places anonymes, places des sources actives
+
+    def lent_r(*a):
+        with verrou_r:
+            pic_r[0] = max(pic_r[0], anonymes())
+            pic_r[1] = max(pic_r[1], list(securite._tenus.values()).count("active"))
+        time.sleep(0.03)
+        return checkpw_vrai(*a)
+
+    def afflux(essai, fils=8, essais=6):
+        """`fils` fils qui enchaînent essai(i, k) tant que le membre rep1 n'a pas fait `essais` connexions avec son jeton
+        d'appareil, une toutes les 0,1 s. Renvoie (statuts de l'afflux, statuts du membre)."""
+        global a1
+        arret, vus, membre = threading.Event(), [], []
+
+        def boucle(i):
+            k = 0
+            while not arret.is_set():
+                k += 1
+                vus.append(essai(i, k).status_code)
+
+        tous = [threading.Thread(target=boucle, args=(i,)) for i in range(fils)]
+        for f in tous:
+            f.start()
+        try:
+            time.sleep(0.1)
+            while len(membre) < essais:
+                r = connexion_app(R1, a1, ip="203.0.113.170")
+                membre.append(r.status_code)
+                a1 = r.json().get("appareil", a1)
+                time.sleep(0.1)
+        finally:
+            arret.set()
+            for f in tous:
+                f.join(30)
+        return vus, membre
+
+    securite.reinitialiser_limite()
+    bcrypt.checkpw = lent_r
+    try:
+        vus, membre = afflux(lambda i, k: connexion(f"pirate{i}-{k}@test.fr", "mauvais", ip=f"198.51.110.{i + 1}"))
+        pic_a = pic_r[0]
+        pic_r[:] = [0, 0]
+        vus_b, membre_b = afflux(lambda i, k: connexion(R3, ip=f"2001:db8:56:{(i * 37 + k) % 256:x}::{k % 30 + 1:x}"), fils=6)
+    finally:
+        bcrypt.checkpw = checkpw_vrai
+    ok(membre == [200] * 6 and 401 in vus and 429 in vus and pic_a <= securite.BCRYPT_ANONYMES,
+       f"afflux sans compte (8 adresses) : membre servi {membre}, {pic_a} places anonymes au plus, afflux {sorted(set(vus))}")
+    ok(membre_b == [200] * 6 and 200 in vus_b and 429 in vus_b and pic_r[1] <= 1
+       and len(securite._echecs["source"].get("2001:db8:56::/48", ())) >= securite.SEUILS["source"],
+       f"connexions réussies en boucle depuis un /48, devenu source active : une place au plus ({pic_r[1]}), "
+       f"membre servi {membre_b}")
+    ok(places() == securite.BCRYPT_SIMULTANES and not securite._tenus, "toutes les places rendues")
+
+    # Sources actives (5 calculs anonymes en 15 minutes, réussis ou non) : une seule place à elles toutes, l'autre place
+    # anonyme reste aux sources discrètes (nouveau membre, appareil neuf)
+    securite.reinitialiser_limite()
+    for _ in range(securite.SEUILS["source"]):
+        connexion("inconnu-rep@test.fr", "mauvais", ip="198.51.100.21")
+    ok(len(securite._echecs["source"]["198.51.100.21"]) == 5, "5 calculs anonymes comptés pour la source")
+    occuper("ip:198.51.100.20", sorte="active")
+    try:
+        r = connexion("inconnu-rep@test.fr", "mauvais", ip="198.51.100.21")
+        ok(r.status_code == 429 and r.json()["detail"] == securite.OCCUPE and len(securite._echecs["source"]["198.51.100.21"]) == 5,
+           "source active, une autre source active calcule déjà : refusée, rien de compté")
+        ok(connexion("inconnu-rep@test.fr", "mauvais", ip="198.51.100.22").status_code == 401
+           and inscrire("rep-discrete@test.fr", ip="2001:db8:5e::1").status_code == 200,
+           "source discrète (connexion, inscription) : la place laissée libre")
+        occuper("ip:198.51.100.23")
+        ok(connexion("inconnu-rep@test.fr", "mauvais", ip="198.51.100.24").status_code == 429,
+           "les deux places anonymes prises : une autre source discrète attend aussi")
+        r = connexion_app(R1, a1, ip="198.51.100.21")
+        ok(r.status_code == 200, "le jeton d'appareil garde sa place")
+        a1 = r.json()["appareil"]
+    finally:
+        rendre()
+
+    # Constat rejoué, bcrypt ralenti : afflux sans compte de 5 réseaux /48 (un /64 neuf à chaque essai) et connexions
+    # réussies en boucle d'un membre depuis 2 autres /48. Une fois ces 7 sources actives, une connexion sans jeton
+    # d'appareil et une inscription venues d'ailleurs passent à chaque fois, comme le membre muni de son jeton.
+    securite.reinitialiser_limite()
+    arret, vus_f, verrou_f = threading.Event(), [], threading.Lock()
+    sources_f = [f"2001:db8:{0x60 + i:x}::/48" for i in range(7)]
+
+    def pirate(i):
+        k = 0
+        while not arret.is_set():
+            k += 1
+            ip = f"2001:db8:{0x60 + i:x}:{k:x}::1"
+            r = connexion(R3, ip=ip) if i >= 5 else connexion(f"pirate{i}-{k}@test.fr", "mauvais", ip=ip)
+            with verrou_f:
+                vus_f.append(r.status_code)
+
+    fils_f = [threading.Thread(target=pirate, args=(i,)) for i in range(7)]
+    legit = []
+    bcrypt.checkpw = lent_r
+    try:
+        for f in fils_f:
+            f.start()
+        actives = attendre_que(lambda: all(len(securite._echecs["source"].get(s, ())) >= 5 for s in sources_f)
+                               and "discrete" not in list(securite._tenus.values()))
+        for j in range(1, 9):
+            r1 = connexion(R2, ip=f"198.18.95.{j}")
+            r2 = inscrire(f"rep-flot{j}@test.fr", ip=f"198.18.96.{j}")
+            r3 = connexion_app(R1, a1, ip="198.18.97.1")
+            a1 = r3.json().get("appareil", a1)
+            legit.append((r1.status_code, r2.status_code, r3.status_code))
+            time.sleep(0.03)
+    finally:
+        arret.set()
+        for f in fils_f:
+            f.join(30)
+        bcrypt.checkpw = checkpw_vrai
+    ok(actives and {200, 401, 429} <= set(vus_f), f"afflux de 7 sources, toutes actives {sorted(set(vus_f))}")
+    ok(legit == [(200, 200, 200)] * 8,
+       f"connexion sans jeton d'appareil, inscription, jeton d'appareil : servis à chaque fois {legit}")
+    ok(places() == securite.BCRYPT_SIMULTANES and not securite._tenus, "toutes les places rendues")
+    securite.reinitialiser_limite()
+
+    # --- protections-3. Débit : plafond par réseau /48 en plus de celui du /64 (changer de /64 ne donne plus de compteurs
+    #     neufs), plus large que celui d'une adresse ; une adresse IPv4 n'a pas de réseau
+    horloge_rep = push.maintenant
+    T = [datetime(2027, 8, 2, 12, 0, tzinfo=timezone.utc)]
+    push.maintenant = lambda: T[0]
+    protections.vider_debit()
+    protections.DEBIT_ACTIF = True
+    try:
+        statuts = [inscrire(f"rep-v6-{i}@test.fr", consentement=False, ip=f"2001:db8:48:{i:x}::1").status_code
+                   for i in range(40)]
+        ok(statuts == [400] * 30 + [429] * 10,
+           f"constat : 40 inscriptions de 40 /64 d'un même /48, les 30 premières passent (20 par /64) {statuts[28:32]}")
+        ok(sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'limite_debit' AND detail = 'inscription (réseau)'")[0][0]
+           >= 1, "refus par réseau journalisé")
+        ok(inscrire("rep-v6x@test.fr", consentement=False, ip="2001:db8:49::1").status_code == 400
+           and inscrire("rep-v4@test.fr", consentement=False, ip="198.18.93.1").status_code == 400,
+           "un autre /48 et une adresse IPv4 passent")
+        statuts = [connexion(f"rep-c{i}@test.fr", "mauvais", ip=f"2001:db8:4a:{i:x}::1").status_code for i in range(81)]
+        r = connexion(R2, ip="2001:db8:4a:ffff::1")
+        ok(statuts[:80] == [401] * 80 and statuts[80] == 429 and r.status_code == 429 and r.json()["detail"] == protections.TROP,
+           f"connexion : 80 essais par /48, quel que soit le /64, puis 429 du débit {statuts[78:]}")
+        T[0] += timedelta(seconds=8)
+        ok(connexion(R2, ip="2001:db8:4a:1234::1").status_code == 200, "8 secondes plus tard : un essai de plus pour le /48")
+    finally:
+        protections.DEBIT_ACTIF = False
+        protections.vider_debit()
+        push.maintenant = horloge_rep
+    securite.reinitialiser_limite()
+
+    # --- Envoi de fichier qui n'avance plus : place rendue (408) après ATTENTE_ENVOI sans octet, ou ATTENTE_ENVOI de retard
+    #     sur DEBIT_ENVOI ; place rangée par compte, version relue après un redémarrage : un jeton révoqué est refusé
+    reglages_rep = protections.ATTENTE_ENVOI, protections.DEBIT_ENVOI
+    protections.ATTENTE_ENVOI, protections.DEBIT_ENVOI = 0.8, 2000
+    try:
+        cle1 = securite.sujet(tok("rep1"))[1]
+        fil, res = envoi_suspendu(tok("rep1"))
+        ok(attendre_que(lambda: protections._envois.get(cle1)), "envoi suspendu : il tient sa place")
+        r = photo("rep1", "post", 1)
+        ok(r.status_code == 429 and r.json()["detail"] == protections.EN_COURS, "pendant ce temps : « envoi déjà en cours »")
+        fil.join(10)
+        ok(res and res[0][:2] == (408, protections.LENT) and 0.7 < res[0][2] < 2 and not protections._envois,
+           f"connexion muette : 408 après ATTENTE_ENVOI, place rendue {res}")
+        ok(photo("rep1", "post", 1).status_code == 503, "le membre envoie de nouveau")
+        fil, res = envoi_suspendu(tok("rep1"), pause=0.2)
+        fil.join(10)
+        ok(res and res[0][:2] == (408, protections.LENT) and 0.7 < res[0][2] < 2 and not protections._envois,
+           f"envoi au goutte-à-goutte : 408 dès ATTENTE_ENVOI de retard sur DEBIT_ENVOI, place rendue {res}")
+
+        ancien = tok("rep2")
+        U["rep2"]["tok"] = post("/moi/deconnexion", ancien).json()["jeton"]
+        securite._versions.pop(U["rep2"]["id"])
+        fil, res = envoi_suspendu(ancien)
+        fil.join(10)
+        ok(res and res[0][0] == 401 and not protections._envois,
+           f"redémarrage : version relue avant d'accorder une place, le jeton révoqué est refusé {res}")
+        r = photo("rep2", "post", 1)
+        ok(r.status_code == 503, f"le titulaire, avec son jeton en cours, envoie ({r.status_code})")
+    finally:
+        protections.ATTENTE_ENVOI, protections.DEBIT_ENVOI = reglages_rep
+        protections._lents.clear()
+
+    # --- Désactivation et mot de passe temporaire (admin) : la version est retenue aussitôt, sans attendre une requête du
+    #     compte : l'ancien jeton est écarté du débit du compte et de ses envois
+    t4, uid4 = tok("rep4"), U["rep4"]["id"]
+    ok(securite.sujet(t4) == (uid4, str(uid4)), "jeton en cours reconnu")
+    ok(post(f"/admin/utilisateurs/{uid4}/mdp-temporaire", tok("chef")).status_code == 200 and securite.sujet(t4) is None,
+       "mot de passe temporaire : l'ancien jeton aussitôt écarté")
+    r = post("/photos", t4, content=b"x" * 100, entetes={"Content-Type": "multipart/form-data; boundary=x"})
+    ok(r.status_code == 401, "son envoi de fichier : refusé avant lecture")
+    t1 = tok("rep1")
+    securite._versions.pop(U["rep1"]["id"])
+    ok(securite.sujet(t1) is not None, "redémarrage : version inconnue, jeton accepté sans SQL")
+    ok(patch(f"/admin/utilisateurs/{U['rep1']['id']}", tok("chef"), json={"actif": False}).status_code == 200
+       and securite.sujet(t1) is None, "désactivation : l'ancien jeton aussitôt écarté")
+    ok(patch(f"/admin/utilisateurs/{U['rep1']['id']}", tok("chef"), json={"actif": True}).status_code == 200,
+       "compte réactivé")
+
+    # --- auth-8. Prénom + mot + année : le reste se mesure sans les chiffres placés autour
+    for m, e, p, n in (("Lea-Chat-2010", "lea.martin@x.fr", "Léa", "Martin"),
+                       ("SuperCamille2024", "cb@x.fr", "Camille", "Bernard"),
+                       ("Emma-Chien-2011", "emma.p@x.fr", "Emma", "Petit"),
+                       ("Nathan-Basket-2012", "nathan.r@x.fr", "Nathan", "Roux"),
+                       ("Mart1n-Lea-2010", "lea.martin@x.fr", "Léa", "Martin")):
+        ok(politique.refus(m, e, p, n) == politique.PERSO, f"prénom ou nom, un mot et des chiffres : refusé {m!r}")
+    for m, e, p, n in (("Lea-Kx7Wq2Pz9t", "lea.martin@x.fr", "Léa", "Martin"),
+                       ("Lea-Chat-Tilleul-2010", "lea.martin@x.fr", "Léa", "Martin"),
+                       ("Léa-Volant-Rouge-Lift", "lea.martin@x.fr", "Léa", "Martin"),
+                       ("Cheval-Brioche-Tonnerre-71", "jdupont71@x.fr", "Jean", "Dupont"),
+                       ("Aléatoire-Cerise-Hublot-42", "lea.martin@x.fr", "Léa", "Martin")):
+        ok(politique.refus(m, e, p, n) is None, f"phrase de passe toujours acceptée : {m!r}")
+    r = inscrire("lea.chat@test.fr", "Léa", "Reprise", mdp="Lea-Chat-2010")
+    ok(r.status_code == 400 and r.json()["detail"] == politique.PERSO, "inscription : « Lea-Chat-2010 » refusé")
+    securite.reinitialiser_limite()
+
+# =====================================================================
+# AJ — relecture reprise 2 (14/12/2026) : prénom accolé à un mot ou lettre après l'année, inscriptions groupées d'une
+#      même adresse (refus « occupé » rendus au débit, seconde place anonyme, renvois de l'app), envois de fichier jugés
+#      sur leur débit (dernière place bornée, pénalité après un arrêt), version de session relue avant un envoi
+# =====================================================================
+ECH = 20  # bcrypt ralenti à 2 s le calcul, temps divisé par ECH
+
+
+def lent_g(vrai, verrou_):
+    def f(*a):
+        with verrou_:  # un seul processeur : les calculs passent un à un
+            time.sleep(2 / ECH)
+            return vrai(*a)
+    return f
+
+
+def comme_app(envoi, alea):
+    """L'envoi, renvoyé comme le fait l'app (retrying) tant que le serveur répond « occupé » : après Retry-After, puis
+    le double, chaque attente tirée jusqu'à moitié plus longue, une minute au plus. Renvoie (réponse, renvois)."""
+    attendu, n = 0.0, 0
+    while True:
+        r = envoi()
+        if r.status_code != 429 or r.json()["detail"] != securite.OCCUPE:
+            return r, n
+        s = int(r.headers["retry-after"])
+        d = (2 * s if n else s) * (1 + alea.random() / 2)
+        if attendu + d > 60:
+            return r, n
+        time.sleep(d / ECH)
+        attendu, n = attendu + d, n + 1
+
+
+def groupe(departs, envoi):
+    """Un membre par départ (secondes, à l'échelle) ; renvoie [(statut, renvois, fin à l'échelle)]."""
+    res, debut = [None] * len(departs), time.monotonic()
+
+    def membre(i):
+        time.sleep(departs[i] / ECH)
+        r, n = comme_app(lambda: envoi(i), random.Random(i))
+        res[i] = (r.status_code, n, round((time.monotonic() - debut) * ECH))
+
+    fils = [threading.Thread(target=membre, args=(i,)) for i in range(len(departs))]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join(60)
+    return res
+
+
+with TestClient(api.app) as anon:
+    securite.reinitialiser_limite()
+    protections.vider_debit()
+    for cle, prenom in (("rp1", "Lina"), ("rp2", "Yanis"), ("rp3", "Sacha"), ("rp4", "Tom"), ("rp5", "Inès")):
+        nouveau_compte(cle, prenom, "Reprise")
+
+    # --- auth-8 (reprise 2). Prénom accolé à un mot (« LeaChat »), lettre après l'année : refusés comme leurs voisins
+    LEA = ("lea.martin@x.fr", "Léa", "Martin")
+    for m, perso in (("LeaChat2010", LEA), ("TomChat2012!", ("tom.r@x.fr", "Tom", "Roux")),
+                     ("Lucas-Chat-2012a", ("lucas.b@x.fr", "Lucas", "Blanc")),
+                     ("SuperCamille2024x", ("cb@x.fr", "Camille", "Bernard")), ("ChatLea2010", LEA), ("2010LeaChat", LEA),
+                     ("XLeaChat2010", LEA), ("LEACHAT2010", LEA), ("Lea.Chat.10", LEA),
+                     ("Lu-cas-Chat-2012", ("lucas.b@x.fr", "Lucas", "Blanc")),
+                     ("EmmaLeChien11", ("emma.p@x.fr", "Emma", "Petit"))):
+        ok(politique.refus(m, *perso) == politique.PERSO, f"prénom accolé à un mot, lettre après l'année : refusé {m!r}")
+    for m, perso in (("AléatoireCeriseHublot42", LEA), ("ChevalBriocheTonnerre8", ("eva.d@x.fr", "Eva", "Durand")),
+                     ("TomEtLesChatsNoirs", ("tom.r@x.fr", "Tom", "Roux")),
+                     ("Tomate-Cerise-Hublot-42", ("tom.r@x.fr", "Tom", "Roux")),
+                     ("Maximilien-Cerise-Hublot", ("max.p@x.fr", "Max", "Petit")),
+                     ("Diane-Cerise-Hublot-42", ("ian.ng@x.fr", "Ian", "Ng")), ("Kx7Wq2Pz9t-Lea", LEA),
+                     ("Lea aime 3 chats et 2 chiens", LEA)):
+        ok(politique.refus(m, *perso) is None, f"phrase de passe, mots accolés compris : acceptée {m!r}")
+    r = inscrire("leachat@test.fr", "Léa", "Reprise", mdp="LeaChat2010")
+    ok(r.status_code == 400 and r.json()["detail"] == politique.PERSO, "inscription : « LeaChat2010 » refusé")
+
+    # --- Refus « occupé » (places de calcul prises) : rien n'est prélevé sur le débit de la route, que l'app renvoie,
+    #     seul le plafond général par adresse les compte
+    horloge_g, hashpw_vrai, checkpw_vrai = push.maintenant, bcrypt.hashpw, bcrypt.checkpw
+    T = [datetime(2027, 9, 4, 18, 0, tzinfo=timezone.utc)]
+    push.maintenant = lambda: T[0]
+    protections.vider_debit()
+    protections.DEBIT_ACTIF = True
+    try:
+        occuper("ip:198.51.100.90#1", "ip:198.51.100.91#2")
+        try:
+            rs = [inscrire(f"occ{i}@test.fr", ip="198.18.140.1") for i in range(25)]
+            ok(all(r.status_code == 429 and r.json()["detail"] == securite.OCCUPE for r in rs),
+               "25 inscriptions sans place de calcul : « Serveur occupé » à chaque fois, jamais « Trop de requêtes »")
+        finally:
+            rendre()
+        ok(inscrire("occ-fin@test.fr", ip="198.18.140.1").status_code == 200, "places rendues : l'inscription passe")
+        niveaux = {r.nom: r.seau._niveau(f"{r.nom}:ip:198.18.140.1", T[0].timestamp())
+                   for r in protections.REGLES if r.nom in ("ip", "ecriture", "inscription")}
+        ok(niveaux == {"ip": 1000 - 26, "ecriture": 60 - 1, "inscription": 20 - 1},
+           f"seul le plafond général compte les 25 refus {niveaux}")
+
+        # Inscriptions groupées au gymnase, un seul processeur : toutes passent, sans « Trop de requêtes »
+        verrou_g = threading.Lock()
+        bcrypt.hashpw, bcrypt.checkpw = lent_g(hashpw_vrai, verrou_g), lent_g(checkpw_vrai, verrou_g)
+        for k, (quoi, departs) in enumerate((("en 40 s", [i * 40 / 11 for i in range(12)]), ("au même instant", [0] * 12))):
+            securite.reinitialiser_limite()
+            protections.vider_debit()
+            ip_g = f"198.18.141.{k + 1}"
+            res = groupe(departs, lambda i: inscrire(f"gym{k}-{i}@test.fr", ip=ip_g))
+            ok([s for s, _, _ in res] == [200] * 12 and sum(n for _, n, _ in res) > 0,
+               f"12 inscriptions depuis une même adresse {quoi}, bcrypt à 2 s : toutes servies, certaines renvoyées "
+               f"(statut, renvois, fin) {res}")
+            statuts = [inscrire(f"gym{k}-x{j}@test.fr", consentement=False, ip=ip_g).status_code for j in range(9)]
+            ok(statuts == [400] * 8 + [429], f"{quoi} : les renvois n'ont rien prélevé, 20 - 12 = 8 inscriptions restent {statuts}")
+        securite.reinitialiser_limite()
+        protections.vider_debit()
+        res = groupe([0] * 10, lambda i: connexion(f"rp{i % 5 + 1}@test.fr", ip="198.18.141.9"))
+        ok([s for s, _, _ in res] == [200] * 10, f"10 connexions sans jeton d'appareil au même instant, d'une même adresse : "
+                                                  f"toutes servies (statut, renvois, fin) {res}")
+    finally:
+        protections.DEBIT_ACTIF = False
+        protections.vider_debit()
+        push.maintenant = horloge_g
+        bcrypt.hashpw, bcrypt.checkpw = hashpw_vrai, checkpw_vrai
+        securite.reinitialiser_limite()
+
+    # --- Envois de fichier jugés sur leur débit : lent mais régulier, l'envoi aboutit ; en dessous de DEBIT_ENVOI, il
+    #     s'arrête (408). Celui qui prend la dernière place finit en DERNIERE_PLACE. Après un arrêt, ni le compte ni sa
+    #     source (adresse IPv4, réseau /48) ne prennent la dernière place pendant PENALITE
+    reglages_g = protections.ATTENTE_ENVOI, protections.DEBIT_ENVOI, protections.DERNIERE_PLACE, protections.PENALITE
+    protections.ATTENTE_ENVOI, protections.DEBIT_ENVOI, protections.DERNIERE_PLACE, protections.PENALITE = 0.8, 2000, 2.0, 60
+
+    def photo_de(qui, ip, jeton_=None):
+        return post("/photos", jeton_ or tok(qui), ip=ip, data={"cible": "post", "cible_id": "1", "accord": "true"},
+                    files={"fichier": ("p.jpg", JPEG, "image/jpeg")})
+
+    champs = b"".join(f'--xyz\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                      for k, v in (("cible", "post"), ("cible_id", "1"), ("accord", "true")))
+    lente = champs + DEBUT_PHOTO + b"\x00" * 11000 + b"\r\n--xyz--\r\n"  # 12 morceaux de 1 000 octets
+    try:
+        fil, res = envoi_suspendu(tok("rp1"), pause=0.25, ip="198.18.150.1", corps=lente)
+        fil.join(20)
+        ok(res and res[0][0] == 503 and res[0][2] > 2.5 and not protections._envois and not protections._lents,
+           f"4 Ko/s, au-dessus de DEBIT_ENVOI : reçu en entier, bien après ATTENTE_ENVOI {res}")
+        fil, res = envoi_suspendu(tok("rp2"), pause=0.8, ip="2001:db8:99:1::1", corps=lente)
+        fil.join(20)
+        ok(res and res[0][:2] == (408, protections.LENT) and res[0][2] < 4 and not protections._envois,
+           f"1,25 Ko/s, en dessous de DEBIT_ENVOI : 408 avant la fin, place rendue {res}")
+        ok(set(protections._lents) == {f"compte:{U['rp2']['id']}", "source:2001:db8:99::/48"},
+           f"compte et réseau /48 pénalisés {sorted(protections._lents)}")
+        protections._envois.update({"-1": 1, "-2": 1})
+        try:
+            for quoi, r in (("le compte, d'une autre adresse", photo_de("rp2", "198.18.150.2")),
+                            ("un autre compte du même /48", photo_de("rp3", "2001:db8:99:2::1"))):
+                ok(r.status_code == 429 and r.json()["detail"] == securite.OCCUPE and r.headers.get("retry-after") == "3",
+                   f"pénalité : {quoi} ne prend pas la dernière place ({r.status_code})")
+            r = photo_de("rp3", "198.18.150.3")
+            ok(r.status_code == 503, f"un autre membre la prend ({r.status_code})")
+        finally:
+            for c in ("-1", "-2"):
+                del protections._envois[c]
+        ok(photo_de("rp2", "2001:db8:99:1::1").status_code == 503, "pénalité : les autres places restent ouvertes au compte")
+
+        protections._lents.clear()
+        protections._envois.update({"-1": 1, "-2": 1})
+        try:
+            fil, res = envoi_suspendu(tok("rp4"), pause=0.25, ip="198.18.150.4", corps=lente)
+            fil.join(20)
+        finally:
+            for c in ("-1", "-2"):
+                del protections._envois[c]
+        ok(res and res[0][:2] == (408, protections.LENT) and 1.9 < res[0][2] < 2.7 and not protections._envois,
+           f"dernière place : le même envoi lent mais régulier s'arrête après DERNIERE_PLACE {res}")
+
+        # Constat rejoué : 3 comptes envoient au goutte-à-goutte, chacun de son adresse, et relancent aussitôt après
+        # chaque arrêt ; un 4e membre, qui réessaie toutes les 0,15 s, est servi dès le premier arrêt, puis à chaque fois
+        protections._lents.clear()
+        arret, vus_g = threading.Event(), []
+
+        def goutte(cle, ip):
+            while not arret.is_set():
+                f, rg = envoi_suspendu(tok(cle), pause=0.2, ip=ip)
+                f.join(10)
+                vus_g.append(rg[0][0] if rg else None)
+                time.sleep(0.05)
+
+        fils_g = [threading.Thread(target=goutte, args=(f"rp{i}", f"198.18.151.{i}")) for i in (1, 2, 3)]
+        for f in fils_g:
+            f.start()
+        try:
+            ok(attendre_que(lambda: sum(protections._envois.values()) == 3), "les 3 places prises au goutte-à-goutte")
+            essais, debut_g = [], time.monotonic()
+            while time.monotonic() - debut_g < 3:
+                essais.append((round(time.monotonic() - debut_g, 2), photo_de("rp4", "198.18.151.4").status_code))
+                time.sleep(0.15)
+        finally:
+            arret.set()
+            for f in fils_g:
+                f.join(20)
+        servis = [t for t, s in essais if s == 503]
+        ok(servis and servis[0] < 2.5 and all(s == 503 for t, s in essais if t >= servis[0]),
+           f"4e membre servi dès le premier arrêt, puis à chaque essai (instant, statut) {essais}")
+        ok(408 in vus_g and not protections._envois, f"envois au goutte-à-goutte arrêtés, places rendues {sorted(set(vus_g))}")
+
+        # --- Redémarrage (versions oubliées) : version de session relue avant d'accorder une place, rangée par compte ;
+        #     seul le jeton en cours l'obtient, un jeton révoqué ou d'un compte supprimé reçoit 401 avant lecture
+        protections._lents.clear()
+        uid5, t_a = U["rp5"]["id"], tok("rp5")
+        t_b = post("/moi/deconnexion", t_a).json()["jeton"]
+        U["rp5"]["tok"] = t_c = post("/moi/deconnexion", t_b).json()["jeton"]
+        securite._versions.pop(uid5)
+        for quoi, t in (("le plus ancien", t_a), ("le précédent", t_b)):
+            fil, res = envoi_suspendu(t, ip="198.18.152.1")
+            fil.join(10)
+            ok(res and res[0][0] == 401 and not protections._envois,
+               f"redémarrage : jeton révoqué ({quoi}) refusé avant lecture {res}")
+        fil, res = envoi_suspendu(t_c, ip="198.18.152.1")
+        ok(attendre_que(lambda: protections._envois.get(str(uid5))) and len(protections._envois) == 1,
+           f"le jeton en cours prend une place, rangée par compte {dict(protections._envois)}")
+        r = photo_de("rp5", "198.18.152.2")
+        ok(r.status_code == 429 and r.json()["detail"] == protections.EN_COURS, "une place par compte après un redémarrage")
+        fil.join(10)
+        ok(res and res[0][0] == 408 and not protections._envois, f"place rendue {res}")
+        r = inscrire("rp-sup@test.fr", "Zoé", "Reprise")
+        t_s, uid_s = r.json()["jeton"], r.json()["utilisateur"]["id"]
+        ok(req("DELETE", "/moi", t_s, json={"mdp": MDP}).status_code == 200, "compte supprimé")
+        securite._versions.pop(uid_s)
+        r = photo_de(None, "198.18.152.3", t_s)
+        ok(r.status_code == 401 and securite.version(uid_s) == securite.SUPPRIME,
+           f"redémarrage : jeton d'un compte supprimé refusé avant lecture, retenu sans nouvelle requête SQL ({r.status_code})")
+    finally:
+        protections.ATTENTE_ENVOI, protections.DEBIT_ENVOI, protections.DERNIERE_PLACE, protections.PENALITE = reglages_g
+        protections._lents.clear()
+    securite.reinitialiser_limite()
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

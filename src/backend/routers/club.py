@@ -8,7 +8,8 @@ from pydantic import BaseModel, StringConstraints
 from championnat import phase_courante
 from comptes import admins_actifs, club_public, horodatage, liens
 from database import get_db_connection, one, rows
-from securite import exiger, fin_mdp_temporaire, hacher, journaliser, mdp_temporaire, normaliser_code, utilisateur_courant
+from securite import (calcul, exiger, fin_mdp_temporaire, hacher, journaliser, mdp_temporaire, normaliser_code,
+                      retenir_version, utilisateur_courant)
 
 router = APIRouter()
 
@@ -100,7 +101,9 @@ def lister_utilisateurs(u: dict = Depends(exiger("admin"))):
 @router.patch("/admin/utilisateurs/{utilisateur_id}")
 def modifier_utilisateur(utilisateur_id: int, data: UtilisateurModif, request: Request,
                          u: dict = Depends(exiger("admin"))):
-    """Change le rôle ou désactive un compte ; il reste toujours au moins un admin actif."""
+    """Change le rôle ou désactive un compte ; il reste toujours au moins un admin actif. Seuls les champs envoyés sont
+    écrits, et la désactivation ferme les sessions par un incrément en SQL : une déconnexion ou un changement de mot de
+    passe du membre au même instant n'est pas annulé."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -112,12 +115,15 @@ def modifier_utilisateur(utilisateur_id: int, data: UtilisateurModif, request: R
         actif = int(data.actif) if data.actif is not None else cible["actif"]
         if (role != "admin" or not actif) and admins_actifs(cursor, u["club_id"], sauf=cible["id"]) == 0:
             raise HTTPException(status_code=409, detail="Il doit rester au moins un administrateur actif.")
-        version = cible["jeton_version"] + (1 if cible["actif"] and not actif else 0)
-        cursor.execute(
-            "UPDATE utilisateurs SET role = ?, actif = ?, jeton_version = ? WHERE id = ?",
-            (role, actif, version, cible["id"]),
-        )
-        conn.commit()
+        champs = {"role": data.role, "actif": None if data.actif is None else actif}
+        champs = {k: v for k, v in champs.items() if v is not None}
+        if champs:
+            fermer = ", jeton_version = jeton_version + 1" if data.actif is False else ""
+            cursor.execute(f"UPDATE utilisateurs SET {', '.join(f'{k} = ?' for k in champs)}{fermer} WHERE id = ?",
+                           (*champs.values(), cible["id"]))
+            conn.commit()
+            if fermer:
+                retenir_version(cursor, cible["id"])
         _tracer(request, u, cible, role, actif)
         return _utilisateurs(cursor, u["club_id"], cible["id"])[0]
     finally:
@@ -137,8 +143,9 @@ def _tracer(request: Request, u: dict, cible: dict, role: str, actif: int):
 
 @router.post("/admin/utilisateurs/{utilisateur_id}/mdp-temporaire")
 def reinitialiser_mdp(utilisateur_id: int, request: Request, u: dict = Depends(exiger("admin"))):
-    """Mot de passe oublié : l'admin transmet ce mot de passe, valable 72 heures, à changer à la prochaine connexion."""
-    mdp = mdp_temporaire()
+    """Mot de passe oublié : l'admin transmet ce mot de passe, valable 72 heures (expire_le, que l'app lui montre), à
+    changer à la prochaine connexion."""
+    mdp, fin = mdp_temporaire(), fin_mdp_temporaire()
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -146,19 +153,22 @@ def reinitialiser_mdp(utilisateur_id: int, request: Request, u: dict = Depends(e
         cible = cursor.fetchone()
         if cible is None:
             raise HTTPException(status_code=404, detail="Compte introuvable.")
+        with calcul(request, u["id"]):
+            mdp_hash = hacher(mdp)
         cursor.execute(
             "UPDATE utilisateurs SET mdp_hash = ?, doit_changer_mdp = 1, mdp_temp_expire = ?, "
             "jeton_version = jeton_version + 1 WHERE id = ?",
-            (hacher(mdp), fin_mdp_temporaire(), utilisateur_id),
+            (mdp_hash, fin, utilisateur_id),
         )
         conn.commit()
+        retenir_version(cursor, utilisateur_id)
     finally:
         conn.close()
     journaliser("mdp_temporaire", request, utilisateur_id=u["id"], cible_id=utilisateur_id)
     if cible[0] == "admin" and utilisateur_id != u["id"]:
         journaliser("compte_admin_modifie", request, utilisateur_id=u["id"], cible_id=utilisateur_id,
                     detail="mot de passe temporaire")
-    return {"mdp_temporaire": mdp}
+    return {"mdp_temporaire": mdp, "expire_le": fin}
 
 
 @router.get("/admin/rattachements")
@@ -265,11 +275,11 @@ def modifier_club(data: ClubModel, u: dict = Depends(exiger("admin"))):
 @router.post("/admin/club/code")
 def changer_code(data: CodeModel, request: Request, u: dict = Depends(exiger("admin"))):
     """Nouveau code d'invitation, stocké haché : l'ancien code ne fonctionne plus."""
+    with calcul(request, u["id"]):
+        code_hash = hacher(normaliser_code(data.code))
     conn = get_db_connection()
     try:
-        conn.cursor().execute(
-            "UPDATE club SET code_invitation_hash = ? WHERE id = ?", (hacher(normaliser_code(data.code)), u["club_id"])
-        )
+        conn.cursor().execute("UPDATE club SET code_invitation_hash = ? WHERE id = ?", (code_hash, u["club_id"]))
         conn.commit()
     finally:
         conn.close()

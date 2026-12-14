@@ -30,6 +30,34 @@ SQLITE_PATH = os.getenv(
 # Erreurs d'intégrité (contrainte UNIQUE, clé étrangère...) des deux moteurs
 INTEGRITY_ERRORS = (sqlite3.IntegrityError,) + ((psycopg2.IntegrityError,) if psycopg2 else ())
 
+# Caractères qu'une base refuse dans un texte : NUL (PostgreSQL) et demi-caractère UTF-16 isolé (les deux moteurs)
+REFUSES = re.compile("[\x00\ud800-\udfff]")
+
+
+def nettoyer(v):
+    """Paramètre de requête sans caractère refusé (remplacé par U+FFFD) : l'écriture aboutit au lieu de lever une
+    erreur (ligne du journal perdue, erreur 500). Un texte valide n'en contient pas et reste identique."""
+    if isinstance(v, str):
+        return REFUSES.sub("\ufffd", v)
+    if isinstance(v, tuple):
+        return tuple(nettoyer(x) for x in v)
+    if isinstance(v, list):
+        return [nettoyer(x) for x in v]
+    return v
+
+
+class _CurseurSqlite(sqlite3.Cursor):
+    def execute(self, sql, parametres=()):
+        return super().execute(sql, nettoyer(parametres))
+
+    def executemany(self, sql, suite):
+        return super().executemany(sql, (nettoyer(p) for p in suite))
+
+
+class _Sqlite(sqlite3.Connection):
+    def cursor(self, factory=_CurseurSqlite):
+        return super().cursor(factory)
+
 
 class PostgresWrapper:
     """Rend une connexion psycopg2 compatible avec le code écrit pour sqlite3.
@@ -74,11 +102,12 @@ class _Curseur:
         self._c = wrapper.conn.cursor(cursor_factory=DictCursor)
 
     def execute(self, query, vars=None):
+        vars = nettoyer(vars)
         self._lancer(query, lambda c, q: c.execute(q, vars))
 
     def executemany(self, query, seq):
         """Envoi groupé : jusqu'à 1 000 instructions par aller-retour réseau."""
-        seq = list(seq)
+        seq = [nettoyer(p) for p in seq]
         self._lancer(query, lambda c, q: execute_batch(c, q, seq, page_size=1000))
 
     def _lancer(self, query, envoyer):
@@ -159,7 +188,7 @@ def get_db_connection():
         if psycopg2 is None:
             raise RuntimeError("DATABASE_URL est définie mais psycopg2 n'est pas installé.")
         return PostgresWrapper(*_prendre())
-    conn = sqlite3.connect(SQLITE_PATH)
+    conn = sqlite3.connect(SQLITE_PATH, factory=_Sqlite)
     conn.row_factory = sqlite3.Row
     return conn
 

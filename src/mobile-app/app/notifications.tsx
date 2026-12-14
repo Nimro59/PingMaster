@@ -21,6 +21,7 @@ const ICON: Record<string, [IconName, Tone]> = {
   evenements: ['calendar-outline', 'primary'],
   mentions: ['at-outline', 'accent'],
   messages: ['chatbubbles-outline', 'muted'],
+  securite: ['shield-outline', 'danger'],
 };
 
 export default function NotificationsScreen() {

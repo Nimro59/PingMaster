@@ -24,6 +24,7 @@ export function usePush() {
   const { moi, isAuth } = useSession();
   const uid = moi?.id ?? null;
   const isMdp = !!moi?.doit_changer_mdp;
+  const isAdmin = moi?.role === 'admin';
   const [lien, setLien] = useState<string | null>(null);
   const seen = useRef<string | null>(null);
   const perm = useRef<Perm | null>(null);
@@ -31,9 +32,12 @@ export function usePush() {
   useEffect(() => setScreen(path), [path]);
 
   useEffect(() => {
-    setupChannels();
     flushPending();
   }, []);
+
+  useEffect(() => {
+    setupChannels(isAdmin);
+  }, [isAdmin]);
 
   // At most once a day per account (the queue skips a fresh cache); a revoked permission removes the phone.
   useEffect(() => {

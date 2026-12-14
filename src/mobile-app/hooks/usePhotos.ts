@@ -1,6 +1,6 @@
 import { getDocumentAsync } from 'expo-document-picker';
 import { useState } from 'react';
-import { api, errMsg, useFocused } from '@/hooks/useApi';
+import { api, errMsg, retrying, useFocused } from '@/hooks/useApi';
 import { act } from '@/hooks/useSubmit';
 import type { Photo, Salle, SansAccord } from '@/types';
 import { ask, tell } from '@/utils/ask';
@@ -33,6 +33,10 @@ const formOf = (a: Fichier, cible: Cible, cibleId: number) => {
   return form;
 };
 
+// Server busy with other uploads: the same photo is sent again, for a minute at most.
+const sendOne = (a: Fichier, cible: Cible, cibleId: number) =>
+  retrying(() => api.send<Photo>('/photos', formOf(a, cible, cibleId)), 60);
+
 // Sends one by one (a slow connection uploads them in turn); the local copies are removed afterwards.
 export async function sendPhotos(list: Fichier[], cible: Cible, cibleId: number, onStep?: (n: number) => void) {
   let sent = 0;
@@ -40,7 +44,7 @@ export async function sendPhotos(list: Fichier[], cible: Cible, cibleId: number,
   for (const a of list) {
     onStep?.(sent + 1);
     try {
-      await api.send<Photo>('/photos', formOf(a, cible, cibleId));
+      await sendOne(a, cible, cibleId);
       sent += 1;
     } catch (e) {
       err = errMsg(e, 'Envoi impossible');
