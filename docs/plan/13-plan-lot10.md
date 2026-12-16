@@ -90,8 +90,11 @@ Faits avant le commit (16/12/2026) :
 4. Admin › Club → « Données de la FFTT » : couper (Stats affiche « momentanément indisponibles »), puis rétablir.
 5. Licenciés → import d'un fichier avec une colonne de points : avertissement « ignorés », aucun point modifié.
 
-## 7. Questions ouvertes
+## 7. Questions tranchées le 16/12/2026
 
-- Type de licence `A` dans `xml_licence_b` (ni `T` ni `P`) : sens à confirmer ; traité comme type inconnu (classé).
-- Points des compositions (R10) et des têtes de série : situation mensuelle (`pointm`) ou points officiels de la
-  phase (`point`) ? Mensuels aujourd'hui, à confirmer par Gabriel (JA1).
+- **Licences de la liste du club** : 68 licences renvoyées par la FFTT, dont 52 validées cette saison (le compte de
+  Gabriel) : 37 de type `T`, 12 `P` et 3 `A`. Les 16 autres, non validées, n'ont ni type ni points mensuels : elles
+  sont écartées des pages publiques et n'ont pas de fiche FFTT.
+- **Type `A`** : sens non documenté ; les 3 licences `A` sont validées, d'adultes, avec de vrais points. Gabriel
+  (« fais ce qui te semble le plus juste ») : gardées comme **type inconnu**, donc classées par points.
+- **Points des compositions (R10) et des têtes de série** : **situation mensuelle** (`pointm`), confirmée par Gabriel.
