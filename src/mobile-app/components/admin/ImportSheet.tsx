@@ -11,7 +11,7 @@ import { Toggle } from '@/components/ui/Toggle';
 import { C, gs, sp, txt, type Tone } from '@/constants/theme';
 import { inactifsLabel, isLost, type useImport } from '@/hooks/useLicencies';
 import type { Changements, ChampLu, IconName, ImportApercu, ImportFichier, ImportMaj, ImportResume } from '@/types';
-import { catLabel, dmy, plural, ptsLabel, TYPE_LABEL } from '@/utils/fmt';
+import { catLabel, dmy, plural, TYPE_LABEL } from '@/utils/fmt';
 
 type Imp = ReturnType<typeof useImport>;
 type Props = Imp & { visible: boolean; onClose: () => void };
@@ -27,7 +27,6 @@ const CHAMP: Record<keyof Changements, string> = {
   sexe: 'Sexe',
   categorie: 'Catégorie',
   type_licence: 'Type',
-  points: 'Points',
   actif: 'État',
 };
 
@@ -40,7 +39,6 @@ const SHOW: { [K in keyof Vals]: (v: Vals[K]) => string } = {
   sexe: v => v ?? '—',
   categorie: v => catLabel(v) ?? '—',
   type_licence: v => (v ? TYPE_LABEL[v] : '—'),
-  points: v => ptsLabel(v),
   actif: v => (v ? 'actif' : 'inactif'),
 };
 
@@ -50,8 +48,6 @@ const LU: Record<ChampLu, string> = {
   prenom: 'Prénom',
   sexe: 'Sexe',
   categorie: 'Catégorie',
-  points: 'Points',
-  classement: 'Classement',
   type_licence: 'Type',
   naissance: 'Naissance (pour la catégorie, non conservée)',
 };
@@ -147,7 +143,6 @@ function Preview({ a, r, imp, onClose }: PreviewProps) {
               lines={[
                 `Ligne ${n.ligne} · licence ${n.licence}`,
                 [catLabel(n.categorie) ?? 'Sans catégorie', n.type_licence && TYPE_LABEL[n.type_licence]]
-                  .concat(ptsLabel(n.points, true))
                   .filter(Boolean)
                   .join(' · '),
               ]}
@@ -260,7 +255,6 @@ function Resume({ r, isDone }: { r: ImportResume; isDone?: boolean }) {
     [isDone ? 'Passés inactifs' : 'Passent inactifs', r.absents, true],
     ['Inchangés', r.inchanges],
     ['Erreurs', r.erreurs, true],
-    ['Historique', r.historique],
   ];
   return (
     <Card style={[gs.row, s.grid]}>

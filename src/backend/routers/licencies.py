@@ -1,15 +1,18 @@
 """Licenciés (bureau) : import du fichier du club en deux temps (aperçu, application), liste,
-ajout et modification à la main. Le fichier envoyé n'est ni écrit sur disque ni conservé."""
+ajout et modification à la main. Le fichier envoyé n'est ni écrit sur disque ni conservé. Les points viennent de la
+FFTT (smartping.py), jamais du fichier. Avec FFTT_REGISTRE=1 (accord écrit de la FFTT), la liste est tenue par l'API :
+synchronisation quotidienne, import de fichier désactivé."""
 from datetime import date, datetime, timezone
 from typing import Annotated, Callable, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
+import smartping
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one, rows, verrou_club
-from fftt import arrondi, normaliser_categorie, normaliser_sexe
-from import_licencies import (MAX_OCTETS, TROP_GROS, FichierInvalide, Plan, cle_nom, empreinte_de, est_licence, lire,
-                              planifier)
+from fftt import normaliser_categorie, normaliser_sexe
+from import_licencies import (MAX_OCTETS, SEUIL_ABSENTS, TROP_GROS, FichierInvalide, Lecture, Ligne, Plan, cle_licence,
+                              cle_nom, empreinte_de, est_licence, lire, planifier)
 from securite import exiger
 
 router = APIRouter()
@@ -27,14 +30,14 @@ MEME_NOM = "Un joueur porte déjà ce nom : confirme pour créer un homonyme."
 SEXE = "Sexe non reconnu (F ou M)."
 CATEGORIE = "Catégorie inconnue (ex. B2, S, V45)."
 INTROUVABLE = "Joueur introuvable."
+PAR_FFTT = "La liste des licenciés est tenue par la FFTT : l'import de fichier est désactivé."
 
-CHAMPS = "id, licence, nom, prenom, points, sexe, categorie, type_licence, actif, maj_le"
+CHAMPS = "id, licence, nom, prenom, sexe, categorie, type_licence, actif, maj_le"
+# Sans points : la colonne vaudrait 500 par défaut
 INSERTION = ("INSERT INTO joueurs (club_id, club, licence, nom, prenom, points, sexe, categorie, type_licence, actif, "
-             "maj_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)")
+             "maj_le) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, ?)")
 MISE_A_JOUR = ("UPDATE joueurs SET licence = ?, nom = ?, prenom = ?, sexe = ?, categorie = ?, type_licence = ?, "
-               "points = ?, actif = ?, maj_le = ? WHERE id = ?")
-HISTORIQUE = ("INSERT INTO points_historique (club_id, joueur_id, date, points, source) VALUES (?, ?, ?, ?, 'import') "
-              "ON CONFLICT (joueur_id, date, source) DO UPDATE SET points = excluded.points")
+               "actif = ?, maj_le = ? WHERE id = ?")
 
 Nom = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
                 AfterValidator(lambda v: " ".join(v.split()))]
@@ -63,7 +66,7 @@ def aujourdhui() -> date:
 
 
 def fiche(j: dict) -> dict:
-    return {**j, "points": arrondi(j["points"]), "actif": bool(j["actif"])}
+    return {**j, "actif": bool(j["actif"])}
 
 
 def _joueurs(cursor, club_id: int) -> List[dict]:
@@ -87,11 +90,11 @@ def nom_club(cursor, club_id: int) -> str:
 
 
 def creer_joueur(cursor, club_id: int, nom: str, prenom: str, licence: Optional[str] = None,
-                 points: Optional[float] = None, club: Optional[str] = None, sexe: Optional[str] = None,
-                 categorie: Optional[str] = None, type_licence: Optional[str] = None) -> int:
+                 club: Optional[str] = None, sexe: Optional[str] = None, categorie: Optional[str] = None,
+                 type_licence: Optional[str] = None) -> int:
     """Fiche créée à la main ; une licence vide est enregistrée comme absente."""
     return insert(cursor, INSERTION, (club_id, club or nom_club(cursor, club_id), (licence or "").strip() or None,
-                                      nom, prenom, points, sexe, categorie, type_licence, aujourdhui().isoformat()))
+                                      nom, prenom, sexe, categorie, type_licence, aujourdhui().isoformat()))
 
 
 def _appliquer(cursor, plan: Plan, u: dict, jour: str, lignes: int) -> int:
@@ -99,23 +102,16 @@ def _appliquer(cursor, plan: Plan, u: dict, jour: str, lignes: int) -> int:
     club_id = u["club_id"]
     if plan.nouveaux:
         club = nom_club(cursor, club_id)
-        cursor.executemany(INSERTION, [(club_id, club, n.licence, n.nom, n.prenom, n.points, n.sexe, n.categorie,
+        cursor.executemany(INSERTION, [(club_id, club, n.licence, n.nom, n.prenom, n.sexe, n.categorie,
                                         n.type_licence, jour) for n in plan.nouveaux])
     majs = plan.modifies + plan.rapproches
     if majs:
         cursor.executemany(MISE_A_JOUR, [(m.apres["licence"], m.apres["nom"], m.apres["prenom"], m.apres["sexe"],
-                                          m.apres["categorie"], m.apres["type_licence"], m.apres["points"],
-                                          int(m.apres["actif"]), jour, m.id) for m in majs])
+                                          m.apres["categorie"], m.apres["type_licence"], int(m.apres["actif"]), jour,
+                                          m.id) for m in majs])
     if plan.absents:
         cursor.executemany("UPDATE joueurs SET actif = 0, maj_le = ? WHERE id = ?",
                            [(jour, j["id"]) for j in plan.absents])
-    historique = list(plan.historique)
-    if plan.historises():
-        cursor.execute("SELECT id, licence FROM joueurs WHERE club_id = ? AND licence IS NOT NULL", (club_id,))
-        ids = {r[1]: r[0] for r in cursor.fetchall()}
-        historique += [(ids[n.licence], n.points) for n in plan.historises()]
-    if historique:
-        cursor.executemany(HISTORIQUE, [(club_id, jid, jour, points) for jid, points in historique])
     r = plan.resume()
     return insert(cursor, "INSERT INTO imports (club_id, utilisateur_id, date, lignes, nouveaux, modifies, rapproches, "
                           "reactives, desactives, erreurs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -129,6 +125,8 @@ def importer(fichier: UploadFile = File(...), simulation: bool = True,
              u: dict = Depends(exiger("bureau"))):
     """Aperçu (simulation=true), puis application du même fichier avec l'empreinte de l'aperçu.
     refuser : joueurs dont le rapprochement par le nom est refusé (la ligne devient un nouveau joueur)."""
+    if smartping.registre():
+        raise HTTPException(status_code=409, detail=PAR_FFTT)
     if not simulation and not empreinte:
         raise HTTPException(status_code=400, detail="Empreinte de l'aperçu manquante : relance l'aperçu.")
     contenu = fichier.file.read(MAX_OCTETS + 1)
@@ -144,12 +142,10 @@ def importer(fichier: UploadFile = File(...), simulation: bool = True,
             # Un import ou une modification simultanés attendent la fin de celui-ci (l'empreinte du suivant est périmée)
             verrou_club(cursor, u["club_id"])
         joueurs = _joueurs(cursor, u["club_id"])
-        cursor.execute("SELECT DISTINCT joueur_id FROM points_historique WHERE club_id = ?", (u["club_id"],))
-        historises = {r[0] for r in cursor.fetchall()}
-        signe = empreinte_de(contenu, joueurs, historises)
+        signe = empreinte_de(contenu, joueurs)
         if not simulation and empreinte != signe:
             raise HTTPException(status_code=409, detail=PERIME)
-        plan = planifier(lecture, joueurs, historises, refuser)
+        plan = planifier(lecture, joueurs, refuser)
         reponse = {"simulation": simulation, "date": jour.isoformat(), "empreinte": signe, "fichier": lecture.fichier(),
                    **plan.apercu()}
         if not simulation:
@@ -178,6 +174,7 @@ def lister_licencies(u: dict = Depends(exiger("bureau"))):
     cursor = conn.cursor()
     try:
         joueurs = [fiche(j) for j in _joueurs(cursor, u["club_id"])]
+        smartping.avec_points(cursor, u["club_id"], joueurs)
         cursor.execute("""
             SELECT i.id, i.date, i.lignes, i.nouveaux, i.modifies, i.rapproches, i.reactives, i.desactives, i.erreurs,
                    ut.prenom AS par_prenom, ut.nom AS par_nom
@@ -191,7 +188,7 @@ def lister_licencies(u: dict = Depends(exiger("bureau"))):
         prenom, nom = dernier.pop("par_prenom"), dernier.pop("par_nom")
         dernier["par"] = f"{prenom} {nom}" if prenom else None
     return {"dernier_import": dernier, "sans_categorie": sum(1 for j in joueurs if j["actif"] and not j["categorie"]),
-            "licencies": joueurs}
+            "par_fftt": smartping.registre(), "licencies": joueurs}
 
 
 @router.post("/admin/licencies")
@@ -212,7 +209,7 @@ def ajouter_non_licencie(data: NonLicencie, u: dict = Depends(exiger("bureau")))
                            type_licence="non_licencie")
         conn.commit()
         cursor.execute(f"SELECT {CHAMPS} FROM joueurs WHERE id = ?", (jid,))
-        return fiche(one(cursor))
+        return {**fiche(one(cursor)), "points": None}
     finally:
         conn.close()
 
@@ -250,6 +247,38 @@ def modifier_licencie(joueur_id: int, data: LicencieModif, u: dict = Depends(exi
                  joueur_id),
             )
             conn.commit()
-        return fiche(apres)
+        res = fiche(apres)
+        smartping.avec_points(cursor, u["club_id"], [res])
+        return res
+    finally:
+        conn.close()
+
+
+def synchroniser(club_id: int) -> dict:
+    """Registre tenu par la FFTT (FFTT_REGISTRE=1) : les licences validées de xml_licence_b s'appliquent comme un import
+    (nouveaux, mises à jour, absents désactivés), sauf si trop de licenciés passeraient inactifs (réponse incomplète ?).
+    Tâche quotidienne ; lève smartping.Indisponible."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        liste, _ = smartping.licencies(cursor, club_id)
+        lecture = Lecture(format="fftt")
+        for n, o in enumerate((o for o in liste if o["actif"]), start=1):
+            ligne = Ligne(n, o["licence"], cle_licence(o["licence"]), o["nom"], o["prenom"], o["sexe"], o["categorie"],
+                          o["type_licence"])
+            lecture.lignes.append(ligne)
+            lecture.licences.add(ligne.cle)
+        lecture.total = len(lecture.lignes)
+        verrou_club(cursor, club_id)
+        joueurs = _joueurs(cursor, club_id)
+        plan = planifier(lecture, joueurs)
+        actifs = sum(1 for j in joueurs if j["licence"] and j["actif"] and j["type_licence"] != "non_licencie")
+        if not lecture.lignes or len(plan.absents) > SEUIL_ABSENTS * actifs:
+            conn.rollback()
+            return {**plan.resume(), "applique": False}
+        if plan.nouveaux or plan.modifies or plan.rapproches or plan.absents:
+            _appliquer(cursor, plan, {"club_id": club_id, "id": None}, aujourdhui().isoformat(), lecture.total)
+        conn.commit()
+        return {**plan.resume(), "applique": True}
     finally:
         conn.close()

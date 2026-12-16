@@ -16,7 +16,7 @@ const IMPORT = `${PATH}/import`;
 const SLOW_MS = 5000;
 const SEUIL = 0.3;
 const PERIME = 'La liste a changé, relance l’aperçu.';
-const EMPTY: Licencies = { licencies: [], dernier_import: null, sans_categorie: 0 };
+const EMPTY: Licencies = { licencies: [], dernier_import: null, sans_categorie: 0, par_fftt: false };
 
 // Same rule as the server: name and first name of a fiche with an FFTT number (4 to 9 digits) come from the import.
 export const isFftt = (licence: string | null) => !!licence && /^\d{4,9}$/.test(licence.replace(/\s/g, ''));
@@ -120,6 +120,7 @@ export function useLicencies(isOn: boolean) {
     counts,
     last: data.dernier_import,
     sansCat: data.sans_categorie,
+    parFftt: data.par_fftt,
     isLoad,
     isReady,
     err,
@@ -165,7 +166,7 @@ export function useImport(onDone: () => void, actifs: number) {
 
   const resume = useMemo(() => (apercu ? net(apercu, refus) : null), [apercu, refus]);
   const r = apercu?.resume;
-  const isAJour = !!r && !(r.nouveaux || r.modifies || r.rapproches || r.absents || r.historique);
+  const isAJour = !!r && !(r.nouveaux || r.modifies || r.rapproches || r.absents);
   // The server warns past 30 % on the preview without refusals; refusing a match can push the count past it.
   const absents = resume?.absents ?? 0;
   const isOver = !!r && absents > r.absents && actifs > 0 && absents > SEUIL * actifs;

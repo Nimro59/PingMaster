@@ -24,7 +24,7 @@ from openpyxl.styles.stylesheet import apply_stylesheet
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
-from fftt import (arrondi, categorie_age, cle, clt, normaliser_categorie, normaliser_sexe, normaliser_type, plat,
+from fftt import (categorie_age, cle, normaliser_categorie, normaliser_sexe, normaliser_type, plat,
                   saison_de)
 
 MAX_OCTETS = 1_000_000
@@ -37,7 +37,6 @@ MAX_ELEMENTS_ZIP = 200
 MAX_RANGEES = 50 * MAX_LIGNES  # lignes d'une feuille parcourues, vides comprises
 COMPRESSIONS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)  # les seules qu'emploie Excel
 LIGNES_ENTETE = 15
-POINTS_MIN, POINTS_MAX = 100, 4000
 
 FORMAT = "Format non reconnu : enregistre le fichier en .xlsx ou en CSV."
 XLS = ("Ancien format Excel (.xls) ou classeur protégé : ouvre-le dans Excel et enregistre-le "
@@ -54,6 +53,7 @@ LICENCES_ILLISIBLES = "Colonne du numéro de licence : trop de numéros illisibl
 HOMONYME = ("Homonymes : rapprochement par le nom impossible. Renomme dans l'app la fiche sans numéro FFTT "
             "concernée, puis réimporte.")
 SEUIL_ABSENTS = 0.3
+IGNORES = "Points et classement du fichier ignorés : ils viennent de la FFTT."
 
 # Intitulés reconnus (forme de cle_entete), du plus précis au plus général
 SYNONYMES = {
@@ -93,8 +93,6 @@ class Ligne:
     sexe: Optional[str] = None
     categorie: Optional[str] = None
     type_licence: Optional[str] = None
-    points: Optional[float] = None
-    estime: bool = False  # points déduits du classement : jamais inscrits dans l'historique
 
 
 @dataclass
@@ -159,21 +157,6 @@ def cle_entete(texte) -> str:
 
 def _score(cellules: list) -> int:
     return len({_CHAMP[k][0] for k in map(cle_entete, cellules) if k in _CHAMP})
-
-
-def _nombre(t: str) -> Optional[float]:
-    t = t.replace(" ", "").replace(",", ".")
-    return float(t) if re.fullmatch(r"[0-9]+(\.[0-9]+)?", t) else None
-
-
-def _points(t: str) -> Optional[float]:
-    x = _nombre(t)
-    return round(x, 2) if x is not None and POINTS_MIN <= x <= POINTS_MAX else None
-
-
-def _classement(t: str) -> Optional[int]:
-    x = _nombre(t)
-    return int(x) if x is not None and x.is_integer() and 5 <= x <= 40 else None
 
 
 def _categorie_naissance(t: str, saison: int) -> Optional[str]:
@@ -425,9 +408,10 @@ def _analyser(lecture: Lecture, grille: List[Tuple[int, list]], saison: int):
     def remplie(i: int) -> bool:
         return any(i < len(c) and not _vide(c[i]) for c in toutes)
 
-    lues = set(choix.values())
-    lecture.colonnes = {champ: libelle(choix[champ]) for champ in SYNONYMES if champ in choix}
-    lecture.ignorees = [libelle(i) for i in range(largeur) if i not in lues and remplie(i)]
+    # Points et classement reconnus (jamais pris pour la licence), puis ignorés : la FFTT seule les donne
+    lues = {champ: i for champ, i in choix.items() if champ not in ("points", "classement")}
+    lecture.colonnes = {champ: libelle(lues[champ]) for champ in SYNONYMES if champ in lues}
+    lecture.ignorees = [libelle(i) for i in range(largeur) if i not in lues.values() and remplie(i)]
 
     avert: List[dict] = []
 
@@ -449,7 +433,6 @@ def _analyser(lecture: Lecture, grille: List[Tuple[int, list]], saison: int):
         lecture.erreurs.append({"ligne": n, "motif": motif})
 
     vues: Dict[str, int] = {}
-    estimes = 0
     for n, c in donnees:
         if all(_vide(cellule(c, champ)) for champ in choix):
             continue
@@ -483,22 +466,13 @@ def _analyser(lecture: Lecture, grille: List[Tuple[int, list]], saison: int):
         if ligne.categorie is None:
             ligne.categorie = secondaire(n, c, "naissance", lambda t: _categorie_naissance(t, saison),
                                          "Date de naissance illisible : champ ignoré.")
-        ligne.points = secondaire(n, c, "points", _points, "Points illisibles ou hors de 100 à 4 000 : champ ignoré.")
-        if ligne.points is None:
-            clt = secondaire(n, c, "classement", _classement, "Classement illisible : champ ignoré.")
-            if clt:
-                ligne.points, ligne.estime = clt * 100.0, True
-                estimes += 1
         lecture.lignes.append(ligne)
 
     globaux = []
     if secours:
         globaux.append("Numéro de licence reconnu d'après le contenu d'une colonne : vérifie les colonnes lues.")
-    if "points" not in choix and "classement" not in choix:
-        globaux.append("Pas de colonne de points : les nouveaux licenciés resteront sans points (non classés).")
-    if estimes:
-        globaux.append(f"Points estimés d'après le classement (classement × 100) pour {estimes} "
-                       f"ligne{'s' if estimes > 1 else ''} : ils ne vont pas dans l'historique.")
+    if "points" in choix or "classement" in choix:
+        globaux.append(IGNORES)
     if "categorie" not in choix and "naissance" not in choix:
         globaux.append("Pas de colonne de catégorie : l'assiduité de ces joueurs reste masquée aux autres membres.")
     lecture.avertissements = [{"ligne": None, "motif": m} for m in globaux] + avert
@@ -507,11 +481,11 @@ def _analyser(lecture: Lecture, grille: List[Tuple[int, list]], saison: int):
 # ---------------------------------------------------------------------------
 # Différences avec les joueurs du club : aperçu, puis application par la route
 # ---------------------------------------------------------------------------
-CHAMPS = ("licence", "nom", "prenom", "sexe", "categorie", "type_licence", "points", "actif")
+CHAMPS = ("licence", "nom", "prenom", "sexe", "categorie", "type_licence", "actif")
 
 
 def _etat(j: dict) -> dict:
-    return {**{k: j[k] for k in CHAMPS}, "points": arrondi(j["points"]), "actif": bool(j["actif"])}
+    return {**{k: j[k] for k in CHAMPS}, "actif": bool(j["actif"])}
 
 
 def _licencie_actif(j: dict) -> bool:
@@ -536,19 +510,13 @@ class Plan:
     rapproches: List[Maj] = field(default_factory=list)
     absents: List[dict] = field(default_factory=list)
     inchanges: int = 0
-    historique: List[Tuple[int, float]] = field(default_factory=list)  # (joueur existant, points)
     erreurs: List[dict] = field(default_factory=list)
     avertissements: List[dict] = field(default_factory=list)
-
-    def historises(self) -> List[Ligne]:
-        """Nouveaux joueurs dont les points viennent d'une vraie colonne de points."""
-        return [n for n in self.nouveaux if n.points is not None and not n.estime]
 
     def resume(self) -> dict:
         return {"nouveaux": len(self.nouveaux), "modifies": len(self.modifies), "rapproches": len(self.rapproches),
                 "reactives": sum(1 for m in self.modifies + self.rapproches if not m.avant["actif"]),
-                "absents": len(self.absents), "inchanges": self.inchanges, "erreurs": len(self.erreurs),
-                "historique": len(self.historique) + len(self.historises())}
+                "absents": len(self.absents), "inchanges": self.inchanges, "erreurs": len(self.erreurs)}
 
     def apercu(self) -> dict:
         def maj(m: Maj) -> dict:
@@ -558,7 +526,7 @@ class Plan:
         return {
             "resume": self.resume(),
             "nouveaux": [{"ligne": n.ligne, "licence": n.licence, "nom": n.nom, "prenom": n.prenom, "sexe": n.sexe,
-                          "categorie": n.categorie, "type_licence": n.type_licence, "points": n.points}
+                          "categorie": n.categorie, "type_licence": n.type_licence}
                          for n in self.nouveaux],
             "modifies": [maj(m) for m in self.modifies],
             "rapproches": [maj(m) for m in self.rapproches],
@@ -580,18 +548,14 @@ def _fusion(j: dict, n: Ligne, rapproche: bool) -> Maj:
             apres[k] = getattr(n, k)
     if apres["type_licence"] == "non_licencie":
         apres["type_licence"] = None  # licencié désormais : type du fichier, sinon inconnu
-    # Points estimés d'après le classement : les points connus restent tant que le classement concorde
-    concorde = n.estime and avant["points"] is not None and clt(avant["points"]) == clt(n.points)
-    if n.points is not None and not concorde:
-        apres["points"] = n.points
     return Maj(j["id"], n.ligne, avant, apres)
 
 
-def planifier(lecture: Lecture, joueurs: List[dict], historises: Set[int], refuser: Iterable[int] = ()) -> Plan:
+def planifier(lecture: Lecture, joueurs: List[dict], refuser: Iterable[int] = ()) -> Plan:
     """Rattache chaque ligne : par licence, sinon par le nom à un joueur sans numéro FFTT (rapprochement
     refusable, il reçoit le numéro), sinon nouveau joueur. Homonymes, dans la base ou dans le fichier : ligne en erreur.
 
-    joueurs : tous les joueurs du club, inactifs compris ; historises : ids ayant déjà un historique de points.
+    joueurs : tous les joueurs du club, inactifs compris.
     """
     refuser = set(refuser)
     par_licence: Dict[str, dict] = {}
@@ -629,9 +593,6 @@ def planifier(lecture: Lecture, joueurs: List[dict], historises: Set[int], refus
             plan.modifies.append(m)
         else:
             plan.inchanges += 1
-        reels = n.points is not None and not n.estime
-        if reels and (m.apres["points"] != m.avant["points"] or j["id"] not in historises):
-            plan.historique.append((j["id"], n.points))
     # Licences lisibles de tout le fichier, lignes en erreur comprises : une ligne refusée ne désactive personne
     absents = (j for j in joueurs if _licencie_actif(j) and j["id"] not in gardes
                and cle_licence(j["licence"]) not in lecture.licences)
@@ -648,10 +609,10 @@ def planifier(lecture: Lecture, joueurs: List[dict], historises: Set[int], refus
     return plan
 
 
-def empreinte_de(contenu: bytes, joueurs: List[dict], historises: Set[int]) -> str:
+def empreinte_de(contenu: bytes, joueurs: List[dict]) -> str:
     """Condensé du fichier et de l'état des joueurs du club, recalculé à l'application (409 s'il diffère).
     Ni la date ni les rapprochements refusés n'y entrent : ils peuvent changer entre l'aperçu et l'application."""
     etat = [[j["id"], _etat(j)] for j in sorted(joueurs, key=lambda j: j["id"])]
     h = hashlib.sha256(contenu)
-    h.update(json.dumps([etat, sorted(historises)], sort_keys=True, ensure_ascii=False).encode())
+    h.update(json.dumps(etat, sort_keys=True, ensure_ascii=False).encode())
     return h.hexdigest()[:32]

@@ -12,9 +12,9 @@ from fastapi.responses import JSONResponse
 
 import protections
 from database import IS_PG, initialiser_db
-from routers import (accueil, auth, championnat, chat, club, documents, dossiers, evenements, groupes, joueurs, journal,
-                     licencies, lives, notifications, photos, salle, seances, signalements, sondages, taches, tenues, tournois,
-                     vestiaire)
+from routers import (accueil, auth, championnat, chat, club, documents, dossiers, evenements, fftt, groupes, joueurs,
+                     journal, licencies, lives, notifications, photos, salle, seances, signalements, sondages, taches,
+                     tenues, tournois, vestiaire)
 
 
 @asynccontextmanager
@@ -26,7 +26,7 @@ async def lifespan(_app: FastAPI):
 
 
 FERMEE = {"docs_url": None, "redoc_url": None, "openapi_url": None}
-app = FastAPI(title="PingMaster API", version="1.12.0", lifespan=lifespan, **(FERMEE if protections.PRODUCTION else {}))
+app = FastAPI(title="PingMaster API", version="1.13.0", lifespan=lifespan, **(FERMEE if protections.PRODUCTION else {}))
 
 # Du plus intérieur au plus extérieur : les refus (413, 429) et les erreurs 500 portent ainsi les en-têtes CORS et de
 # sécurité, et un envoi de fichier refusé faute de place (TailleCorps) n'entame pas le débit du compte (Debit)
@@ -61,6 +61,7 @@ def home():
     return {"status": "online", "version": app.version, "base": "PostgreSQL" if IS_PG else "SQLite"}
 
 
-for module in (auth, club, joueurs, licencies, groupes, seances, championnat, vestiaire, evenements, tournois, chat, lives,
-               notifications, taches, accueil, documents, dossiers, tenues, sondages, signalements, photos, salle, journal):
+for module in (auth, club, joueurs, licencies, groupes, seances, championnat, vestiaire, evenements, tournois, chat,
+               lives, notifications, taches, accueil, documents, dossiers, tenues, sondages, signalements, photos, salle,
+               journal, fftt):
     app.include_router(module.router)

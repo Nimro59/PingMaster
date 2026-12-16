@@ -58,6 +58,8 @@ TYPES: Dict[str, Type] = {
     "code_club_change": Type(True, "Code d'invitation du club changé"),
     "tache_refusee": Type(True, "Jeton de la tâche quotidienne refusé"),
     "erreur_interne": Type(False, "Erreur interne du serveur"),
+    "fftt_refus": Type(True, "Accès à l'API de la FFTT refusé"),
+    "fftt_coupe": Type(True, "Données FFTT coupées ou rétablies"),
     "journal_plafond": Type(False, "Événements non journalisés (trop nombreux)"),
 }
 

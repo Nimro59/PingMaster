@@ -1,7 +1,6 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { PtsBars } from '@/components/club/PtsBars';
+import { StatGrid, type Stat } from '@/components/club/StatTile';
 import { StatusBadge } from '@/components/tournoi/TournoiCard';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
@@ -13,33 +12,41 @@ import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
-import { C, gs, rad, sp, tone, txt, type Tone } from '@/constants/theme';
+import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
 import { useFiche } from '@/hooks/useFiche';
 import { assidTone, progTone } from '@/hooks/useStats';
-import type { Assid, Fiche, IconName } from '@/types';
-import { catLabel, cltLabel, dateLabel, deltaLabel, placeLabel, plural, ptsLabel, SEXE_LABEL, sinceLabel, TYPE_LABEL } from '@/utils/fmt';
-
-type Stat = { label: string; value: string; icon: IconName; t: Tone; sub: string };
+import type { Assid, Fiche } from '@/types';
+import {
+  catLabel,
+  cltLabel,
+  dateLabel,
+  deltaLabel,
+  placeLabel,
+  plural,
+  ptsLabel,
+  SEXE_LABEL,
+  sourceFFTT,
+  TYPE_LABEL,
+} from '@/utils/fmt';
 
 const rangLabel = (r: number | null) => (r == null ? '—' : r === 1 ? '1er' : `${r}e`);
 
+// Points: the FFTT monthly situation; classement: the official points of the phase; progression: the difference.
 function toStats(f: Fiche): Stat[] {
-  const since = sinceLabel(f.depuis, f.phase);
-  const phase = `Phase ${f.phase.numero}`;
   return [
     {
       label: 'Points',
       value: ptsLabel(f.points),
       icon: 'stats-chart-outline',
       t: 'primary',
-      sub: f.points == null ? 'Pas de points' : 'Points actuels',
+      sub: f.points == null ? 'Pas de points FFTT' : 'Situation du mois',
     },
     {
       label: 'Classement',
       value: cltLabel(f.clt),
       icon: 'ribbon-outline',
       t: 'accent',
-      sub: f.classe ? 'Selon les points' : 'Non classé',
+      sub: f.classe ? 'Points officiels de la phase' : 'Non classé',
     },
     {
       label: 'Rang au club',
@@ -56,10 +63,8 @@ function toStats(f: Fiche): Stat[] {
       sub: !f.classe
         ? 'Non classé'
         : f.progression == null
-          ? 'Pas encore de référence'
-          : since
-            ? `${phase} · ${since}`
-            : phase,
+          ? 'Situation du mois à venir'
+          : `Depuis le début de la phase ${f.phase.numero}`,
     },
   ];
 }
@@ -88,6 +93,7 @@ export default function JoueurScreen() {
 }
 
 function Body({ f }: { f: Fiche }) {
+  const router = useRouter();
   const hasTags = !!f.licence || !!f.type_licence || !f.classe;
 
   return (
@@ -117,23 +123,28 @@ function Body({ f }: { f: Fiche }) {
         />
       )}
 
-      <View style={s.grid}>
-        {toStats(f).map(st => (
-          <Tile key={st.label} {...st} />
-        ))}
-      </View>
+      <StatGrid stats={toStats(f)} />
 
-      <Section title="Points par phase">
-        <Card>
-          {f.phases.length ? (
-            <PtsBars data={f.phases} />
-          ) : (
-            <Text style={[txt.sub, txt.para, s.none]}>
-              Pas encore d’historique : les points sont relevés à chaque import de la liste des licenciés par le bureau.
-            </Text>
-          )}
-        </Card>
-      </Section>
+      {(f.points != null || !!f.fftt_id) && (
+        <Text style={[txt.sub, txt.num, s.source]}>{f.maj ? sourceFFTT(f.maj) : 'Données FFTT indisponibles'}</Text>
+      )}
+
+      {!!f.fftt_id && (
+        <Group title="FFTT">
+          <Row
+            icon="stats-chart-outline"
+            t="primary"
+            label="Fiche FFTT"
+            sub="Points par phase, parties de la saison, rangs"
+            onPress={() =>
+              router.push({
+                pathname: '/public/joueur/[id]',
+                params: { id: f.fftt_id ?? '', nom: `${f.prenom} ${f.nom}` },
+              })
+            }
+          />
+        </Group>
+      )}
 
       {f.assiduite !== undefined && <AssidCard a={f.assiduite} />}
 
@@ -202,25 +213,6 @@ function AssidCard({ a }: { a: Assid | null }) {
   );
 }
 
-function Tile({ label, value, icon, t, sub }: Stat) {
-  const { fg, bg } = tone[t];
-  const color = t === 'muted' ? C.textMain : fg;
-  return (
-    <Card style={s.tile}>
-      <View style={[gs.center, s.bubble, { backgroundColor: bg }]}>
-        <Ionicons name={icon} size={16} color={fg} />
-      </View>
-      <Text style={txt.caption}>{label}</Text>
-      <Text style={[txt.h1, s.val, txt.num, { color }]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-      <Text style={[txt.sub, txt.num]} numberOfLines={2}>
-        {sub}
-      </Text>
-    </Card>
-  );
-}
-
 const GONE = (
   <Empty
     icon="person-remove-outline"
@@ -234,11 +226,8 @@ const s = StyleSheet.create({
   hero: { gap: sp.md },
   who: { gap: sp.xs },
   tags: { gap: sp.sm, flexWrap: 'wrap', marginTop: sp.xs },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: sp.md },
-  tile: { flexBasis: '45%', flexGrow: 1 },
-  bubble: { width: 32, height: 32, borderRadius: rad.full, marginBottom: sp.md },
-  val: { fontSize: 28, marginVertical: sp.xs },
   none: { textAlign: 'center', paddingVertical: sp.md },
+  source: { textAlign: 'center', marginTop: -sp.sm },
   assid: { gap: sp.md },
   track: { height: 6, borderRadius: rad.full, backgroundColor: C.border, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: rad.full },

@@ -57,6 +57,7 @@ import journal as jsec  # noqa: E402  (« journal » sert de variable plus bas)
 import mdp as politique  # noqa: E402
 import protections  # noqa: E402
 import securite  # noqa: E402
+import smartping  # noqa: E402
 
 protections.DEBIT_ACTIF = False  # testée à part (AI4) : les tests enchaînent des centaines de requêtes par seconde
 jsec.ALERTES = False
@@ -106,6 +107,83 @@ class FauxExpo:
 # Aucune section ne touche le réseau : sans appareil enregistré, poster n'est même pas appelé
 poster_reel, expo, pauses = push.poster, FauxExpo(), []
 push.poster, push.attendre = expo, pauses.append
+
+NUMERO = "00000000"  # numéro d'affiliation du club de test (section A)
+MDP_FFTT = "mdp-de-test"
+os.environ.update(FFTT_ID="T999", FFTT_MDP=MDP_FFTT, FFTT_SERIE="SERIEDETEST0001")
+for variable in ("FFTT_ACTIF", "FFTT_REGISTRE"):
+    os.environ.pop(variable, None)
+
+
+class FauxFFTT:
+    """Remplace smartping.transport : répond comme l'API Smartping. licences : licence -> champs de xml_licence_b (club
+    NUMERO) ; clubs : numéro d'un autre club -> enregistrements ; fiches : licence -> {flux : [enregistrements]}.
+    Vérifie la signature de chaque appel et l'enregistre (flux, paramètres propres). reponses : réponses imposées
+    (octets, ou exception levée), dans l'ordre ; pannes : flux toujours en panne."""
+
+    def __init__(self):
+        self.appels, self.licences, self.clubs, self.fiches, self.reponses, self.pannes = [], {}, {}, {}, deque(), set()
+
+    def __call__(self, url, params):
+        script = url.rsplit("/", 1)[1].removesuffix(".php")
+        if params["tmc"] != smartping.signer(params["tm"], MDP_FFTT) or params["id"] != "T999":
+            return xml_fftt("autorisation", [{"statut": "0", "motif": "Cryptage incorrect"}], racine=False)
+        self.appels.append((script, {k: v for k, v in params.items() if k not in ("serie", "tm", "tmc", "id")}))
+        if self.reponses:
+            r = self.reponses.popleft()
+            if isinstance(r, Exception):
+                raise r
+            return r
+        if script in self.pannes:
+            raise smartping._Panne("panne simulée")
+        if script == "xml_licence_b":
+            club = params.get("club")
+            return xml_fftt("licence", list(self.licences.values()) if club == NUMERO else self.clubs.get(club, []))
+        lic = params.get("licence") or params.get("numlic")
+        tag = smartping.CHAMPS[script][0]
+        return xml_fftt(tag, self.fiches.get(lic, {}).get(script, []))
+
+    def vider(self):
+        self.appels.clear()
+        self.reponses.clear()
+        self.pannes.clear()
+
+    def flux(self):
+        return [script for script, _ in self.appels]
+
+
+def xml_fftt(tag, enregistrements, racine=True):
+    """Réponse XML de l'API, en ISO-8859-1 comme la vraie (racine=False : un seul élément, sans <liste>)."""
+    def element(r):
+        return f"<{tag}>" + "".join(f"<{k}>{xml_texte(v)}</{k}>" for k, v in r.items()) + f"</{tag}>"
+    corps = "".join(element(r) for r in enregistrements)
+    if not racine:
+        corps = corps.replace(f"<{tag}>", f"<{tag}>\n", 1)
+    return ('<?xml version="1.0" encoding="ISO-8859-1"?>\n' + (f"<liste>{corps}</liste>" if racine else corps)).encode("latin-1")
+
+
+def xml_texte(v):
+    return str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def licence_fftt(licence, nom, prenom, points=None, officiels=None, type_="T", sexe="M", cat="S", valide=True, initiaux=None):
+    """Licencié du club pour la fausse API ; points : situation mensuelle (officiels : même valeur par défaut)."""
+    officiels = points if officiels is None else officiels
+    faux_fftt.licences[licence] = {
+        "idlicence": f"9{licence}", "licence": licence, "nom": nom, "prenom": prenom, "sexe": sexe, "cat": cat,
+        "type": type_, "validation": "01/09/2026" if valide else "", "certif": "C", "natio": "F", "mutation": "",
+        "point": "" if officiels is None else f"{officiels:g}", "pointm": "" if points is None else f"{points:g}",
+        "apointm": "", "initm": "" if initiaux is None else f"{initiaux:g}."}
+    oublier_fftt()
+
+
+def oublier_fftt():
+    """Vide le cache des réponses (les licenciés de la fausse API ont changé)."""
+    sql("DELETE FROM fftt_cache")
+
+
+faux_fftt = FauxFFTT()
+smartping.transport, smartping.ESPACE, smartping.RELANCE = faux_fftt, 0, 0
 
 
 def ok(cond, msg):
@@ -190,7 +268,11 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 13)), f"schema_version = [1 … 12] (passage {passage})")
+        ok(versions() == list(range(1, 14)), f"schema_version = [1 … 13] (passage {passage})")
+        ok(cols("fftt_cache") == {"cle", "contenu", "recu"} and cols("reglages") == {"cle", "valeur"}
+           and sql("SELECT COUNT(*) FROM joueurs WHERE points IS NOT NULL") == [(0,)]
+           and sql("SELECT COUNT(*) FROM points_historique") == [(0,)],
+           "migration 13 : cache FFTT, réglages ; points des imports et leur historique effacés (la FFTT seule)")
         ok({t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES} == avant, "lignes conservées")
         ok(sorted(sql("SELECT licence, club_id, actif FROM joueurs WHERE prenom <> ?", ("Lot1",)))
            == [("OLD-1", 1, 1), ("OLD-2", 1, 1)], "joueurs existants : club_id = 1, actif = 1")
@@ -406,9 +488,11 @@ def valider(lien_id, accepte=True, qui="bur"):
     return post(f"/admin/rattachements/{lien_id}/valider", tok(qui), json={"accepte": accepte})
 
 
-# Sans session : retrait d'un appareil (possession du jeton Expo) et tâche quotidienne (en-tête X-Tasks-Token)
+# Sans session : retrait d'un appareil (possession du jeton Expo), tâche quotidienne (en-tête X-Tasks-Token), données
+# FFTT (pages publiques, CGU de l'API art. 3)
 PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connexion"),
-             ("POST", "/appareils/retrait"), ("POST", "/taches/quotidiennes")}
+             ("POST", "/appareils/retrait"), ("POST", "/taches/quotidiennes"), ("GET", "/public/joueurs"),
+             ("GET", "/public/joueurs/1")}
 PROTEGEES = sorted(
     {(m, re.sub(r"\{[^}]+\}", "1", r.path)) for r in api.app.routes if isinstance(r, APIRoute) for m in r.methods}
     - PUBLIQUES
@@ -426,7 +510,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.12.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.13.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -533,10 +617,13 @@ with TestClient(api.app) as anon:
         base_n = len(c.get("/joueurs").json())
         ids = []
         for i in range(14):
-            r = c.post("/joueur/ajouter", json={"licence": f"T{i}{random.randint(0, 10**9)}", "nom": f"Nom{i}",
-                                               "prenom": f"P{i}", "points": 500 + i * 37, "club": "Test"})
+            lic_e = f"T{i}{random.randint(0, 10**9)}"
+            # Points envoyés ignorés : ceux de la FFTT
+            r = c.post("/joueur/ajouter", json={"licence": lic_e, "nom": f"Nom{i}", "prenom": f"P{i}", "points": 9999,
+                                               "club": "Test"})
             ok(r.status_code == 200 and isinstance(r.json()["id"], int), f"ajout joueur {r.text}")
             ids.append(r.json()["id"])
+            licence_fftt(lic_e, f"Nom{i}", f"P{i}", 500 + i * 37)
         lic = c.get("/joueurs").json()[0].get("licence")
         if lic:
             r = c.post("/joueur/ajouter", json={"licence": lic, "nom": "X", "prenom": "Y", "points": 1, "club": "c"})
@@ -545,18 +632,20 @@ with TestClient(api.app) as anon:
             ok(r.status_code == 200, "connexion utilisable après erreur d'intégrité")
         js = c.get("/joueurs").json()
         ok(isinstance(js[0], dict) and "nom" in js[0], "joueurs renvoyés en objets JSON")
-        ok(all(js[i]["points"] >= js[i + 1]["points"] for i in range(len(js) - 1)), "joueurs triés par points")
+        ok([j["points"] for j in js[:14]] == [500 + i * 37 for i in range(13, -1, -1)]
+           and all(j["points"] is None for j in js[14:]), "joueurs triés par points FFTT, sans points en dernier")
+        ok(sql("SELECT COUNT(*) FROM joueurs WHERE points IS NOT NULL") == [(0,)], "aucun point gardé en base")
         ok(len(js) == base_n + 14, "nombre de joueurs")
         ok(c.get("/joueur/nom1").status_code == 200, "recherche insensible à la casse")
 
-        # --- Matchs libres retirés au lot 7 : 410, points inchangés ; barème FFTT gardé (P0 500 bat P13 981 : +28 / -20)
-        ok(fftt.calculer_points_fftt(500, 981) == (28, 20) and fftt.calculer_points_fftt(961, 528) == (0.5, 0),
-           "barème FFTT : perf et victoire normale")
+        # --- Matchs libres retirés au lot 7 : 410 ; barème de calcul des points retiré au lot 10 (points de la FFTT)
+        ok(not hasattr(fftt, "calculer_points_fftt"), "barème FFTT retiré")
         for r in (c.post("/match", json={"nom_gagnant": "Nom0", "prenom_gagnant": "P0", "nom_perdant": "Nom13",
                                          "prenom_perdant": "P13"}), c.get(f"/joueur/{ids[0]}/historique")):
             ok(r.status_code == 410 and r.json()["detail"].startswith("Les matchs libres ne sont plus enregistrés"),
                f"match libre retiré : 410 {r.text}")
-        ok(sql("SELECT points FROM joueurs WHERE id = ?", (ids[0],)) == [(500,)], "points inchangés")
+        ok(c.get("/joueurs").json()[-1]["points"] is None and [j["points"] for j in c.get("/joueurs").json()
+                                                                 if j["id"] == ids[0]] == [500], "points inchangés")
 
         # --- Ancien pointage par date (app d'avant le lot 4)
         r = c.post("/presences", json={"joueur_id": ids[0], "date": "2026-10-20", "statut": "present"})
@@ -765,7 +854,7 @@ with TestClient(api.app) as anon:
     # G. Licenciés : champs, club par défaut, licenciés inactifs
     # =================================================================
     def joueur(nom, prenom, **extra):
-        rr = post("/joueur/ajouter", tok("bur"), json={"nom": nom, "prenom": prenom, "points": 600, **extra})
+        rr = post("/joueur/ajouter", tok("bur"), json={"nom": nom, "prenom": prenom, **extra})
         ok(rr.status_code == 200, f"bureau ajoute {prenom} {nom} {rr.text}")
         return rr.json()["id"]
 
@@ -883,7 +972,10 @@ with TestClient(api.app) as anon:
     def inscription(qui, **corps):
         return post("/tournois/inscription", tok(qui), json={"tournoi_id": t2, "points": 600, **corps})
 
-    ok(inscription("mem", joueur_id=M, points=99999).status_code == 200, "membre s'inscrit lui-même")
+    sql("UPDATE joueurs SET licence = '7900001' WHERE id = ?", (X,))
+    licence_fftt("7900001", "HORSJEU", "Xavier", 1503.6, 1480)
+
+    ok(inscription("mem", joueur_id=M, points=4999).status_code == 200, "membre s'inscrit lui-même")
     ok(inscription("mem", joueur_id=M).status_code == 409, "membre déjà inscrit")
     r = inscription("mem", joueur_id=E1)
     ok(r.status_code == 403 and r.json()["detail"] == "Tu ne peux inscrire que toi ou tes enfants rattachés.",
@@ -903,7 +995,8 @@ with TestClient(api.app) as anon:
        "tournoi inexistant")
     pts = {p["nom"]: p["points"] for p in get(f"/tournois/{t2}/participants", tok("mem")).json()}
     ok(len(pts) == 5, "5 inscrits")
-    ok(pts["Lea Membre"] == 600 and pts["Xavier Horsjeu"] == 600, f"licencié : points de départ lus sur sa fiche {pts}")
+    ok(pts["Xavier Horsjeu"] == 1504 and pts["Lea Membre"] == 0,
+       f"licencié : points de départ de la FFTT (mensuels, arrondis), jamais ceux envoyés ; sans licence : 0 {pts}")
     ok(pts["Invité ext"] == 1234, "invité : points envoyés conservés")
     jids = {p["nom"]: p["joueur_id"] for p in get(f"/tournois/{t2}/participants", tok("mem")).json()}
     ok(jids["Xavier Horsjeu"] == X and jids["Invité ext"] is None, f"joueur_id des inscrits (null pour un invité) {jids}")
@@ -1268,7 +1361,7 @@ LIBELLES = ["Poussin", "Benjamin 1", "Benjamin 2", "Minime 1", "Minime 2", "Cade
 CODES = ["P", "B1", "B2", "M1", "M2", "C2", "J1", "J2", "J3", "S", "V40", "V45", "V85"]
 FICTIFS = [[f"Prénom{i:02}", f"NOMÉ{i:02}", (12340, 123400, 9123400)[i % 3] + i, 500 + 61 * i, "HF"[i % 2],
             LIBELLES[i], ("Compétition", "Loisir")[i % 4 == 3]] for i in range(len(LIBELLES))]
-ATTENDU = [(str(r[2]), r[1], r[0], "MF"[i % 2], CODES[i], ("competition", "loisir")[i % 4 == 3], float(r[3]))
+ATTENDU = [(str(r[2]), r[1], r[0], "MF"[i % 2], CODES[i], ("competition", "loisir")[i % 4 == 3])
            for i, r in enumerate(FICTIFS)]
 
 
@@ -1328,7 +1421,7 @@ def refus(contenu):
 
 
 def champs(lecture):
-    return [(x.licence, x.nom, x.prenom, x.sexe, x.categorie, x.type_licence, x.points) for x in lecture.lignes]
+    return [(x.licence, x.nom, x.prenom, x.sexe, x.categorie, x.type_licence) for x in lecture.lignes]
 
 
 # --- Fichier du club : PRÉNOM / NOM / NUMÉRO / POINTS / SEXE / CATÉGORIE / TYPE
@@ -1336,10 +1429,11 @@ x = lu(en_xlsx([CLUB] + FICTIFS))
 ok(x.format == "xlsx" and x.ligne_entete == 1 and x.total == 13 and champs(x) == ATTENDU,
    "XLSX du club : numéros Excel en texte, libellés longs de catégorie, H/F, Compétition/Loisir")
 ok(x.colonnes == {"licence": "NUMÉRO", "nom": "NOM", "prenom": "PRÉNOM", "sexe": "SEXE", "categorie": "CATÉGORIE",
-                  "points": "POINTS", "type_licence": "TYPE"} and x.ignorees == [], f"colonnes du club reconnues {x.colonnes}")
-ok(not x.erreurs and not x.avertissements and [n.ligne for n in x.lignes] == list(range(2, 15)),
-   "aucune erreur ni avertissement ; numéros de ligne d'Excel")
-ok(x.licences == {str(r[2]) for r in FICTIFS} and not any(n.estime for n in x.lignes), "licences lues")
+                  "type_licence": "TYPE"} and x.ignorees == ["POINTS"], f"colonnes du club reconnues {x.colonnes}")
+ok(not x.erreurs and x.avertissements == [{"ligne": None, "motif": import_licencies.IGNORES}]
+   and [n.ligne for n in x.lignes] == list(range(2, 15)),
+   "aucune erreur ; points du fichier ignorés, signalés (la FFTT seule) ; numéros de ligne d'Excel")
+ok(x.licences == {str(r[2]) for r in FICTIFS} and not hasattr(x.lignes[0], "points"), "licences lues, aucun point")
 ok(import_licencies.DEFUSEDXML, "defusedxml installé : lecture xlsx protégée")
 for sep, enc in ((";", "utf-8"), (",", "utf-8"), (";", "utf-8-sig"), (",", "utf-8-sig"), (";", "cp1252")):
     c = lu(en_csv([CLUB] + FICTIFS, sep, enc))
@@ -1372,9 +1466,9 @@ c = lu(en_csv([CLUB[:3] + ["Adresse", "Téléphone", ""], ["Prénom01", "NOM01",
 ok(c.ignorees == ["Adresse", "Téléphone", "Colonne F"] and set(c.colonnes) == {"licence", "nom", "prenom"},
    "colonnes non importées listées")
 c = lu(en_csv([["PRÉNOM", "NOM", "NUMÉRO"]] + [r[:3] for r in FICTIFS[:3]]))
-ok(all(n.points is None and not n.estime and n.categorie is None for n in c.lignes)
-   and [a["motif"].split(" :")[0] for a in c.avertissements] == ["Pas de colonne de points", "Pas de colonne de catégorie"],
-   "sans colonne de points : aucun point inventé (jamais 500), signalé")
+ok(all(n.categorie is None for n in c.lignes)
+   and [a["motif"].split(" :")[0] for a in c.avertissements] == ["Pas de colonne de catégorie"],
+   "sans colonne de points : rien à signaler sur les points")
 
 # --- Lignes de titre, dimension fausse d'un xlsx
 x = lu(en_xlsx([["Liste des licenciés"], ["Saison 2026/2027"], [], CLUB] + FICTIFS[:3]))
@@ -1413,19 +1507,19 @@ c = lu(en_csv([CLUB, ["Prénom01", "NOM01", "1234567", MARQUE, MARQUE, f"Cat{MAR
                ["Prénom05", "NOM05", "5678901", "1 234,50", "Garçon", "benjamin 2", "Promotionnelle"],
                ["Prénom06", "NOM06", "6789012", "4000,001", "S" * 101, "-", "P"]]))
 ok(not c.erreurs and [n.ligne for n in c.lignes] == [2, 3, 4, 5, 6, 7], "champ secondaire invalide : ligne importée")
-ok([(n.points, n.sexe, n.categorie, n.type_licence) for n in c.lignes]
-   == [(None, None, None, None), (None, "F", "S", "loisir"), (1234.5, "F", "V40", "competition"), (None, "M", "V45", None),
-       (1234.5, "M", "B2", "loisir"), (None, None, None, "loisir")], "valeurs normalisées ; « 1 234,5 » ; NC")
-ok([a["ligne"] for a in c.avertissements] == [2, 2, 2, 2, 3, 7, 7], f"avertissements par ligne {c.avertissements}")
+ok([(n.sexe, n.categorie, n.type_licence) for n in c.lignes]
+   == [(None, None, None), ("F", "S", "loisir"), ("F", "V40", "competition"), ("M", "V45", None),
+       ("M", "B2", "loisir"), (None, None, "loisir")], "valeurs normalisées")
+ok([a["ligne"] for a in c.avertissements] == [None, 2, 2, 2, 7], f"avertissements par ligne {c.avertissements}")
 ok(MARQUE not in json.dumps([c.erreurs, c.avertissements]), "aucune valeur du fichier dans les messages")
 c = lu(en_csv([["Nom", "Prénom", "N° licence", "Clt"], ["NOM01", "Prénom01", "1234567", "12"],
                ["NOM02", "Prénom02", "2345678", "NC"]]))
-ok([(n.points, n.estime) for n in c.lignes] == [(1200.0, True), (None, False)]
-   and any("estimés" in a["motif"] for a in c.avertissements), "classement seul : points estimés (× 100), signalés")
+ok(len(c.lignes) == 2 and c.ignorees == ["Clt"] and import_licencies.IGNORES in [a["motif"] for a in c.avertissements],
+   "classement du fichier : ignoré, signalé (plus aucune estimation)")
 x = lu(en_xlsx([["Nom", "Prénom", "Licence", "Date de naissance", "Catégorie"],
                 ["NOM01", "Prénom01", 1234567, datetime(2012, 3, 4), None], ["NOM02", "Prénom02", 2345678, "04/03/1980", ""],
                 ["NOM03", "Prénom03", 3456789, datetime(2012, 3, 4), "Senior"], ["NOM04", "Prénom04", 4567890, "4 mars", None]]))
-ok([n.categorie for n in x.lignes] == ["C2", "V45", "S", None] and [a["ligne"] for a in x.avertissements] == [None, 5],
+ok([n.categorie for n in x.lignes] == ["C2", "V45", "S", None] and [a["ligne"] for a in x.avertissements] == [5],
    "date de naissance : catégorie déduite pour la saison (la colonne catégorie prime)")
 ok("2012" not in json.dumps([vars(n) for n in x.lignes]), "date de naissance jamais conservée")
 
@@ -1469,7 +1563,7 @@ c = lu(en_csv([CLUB, ["P" * 101, "NOM01", "1234567"], ["Prénom02", "NOM02", "23
 ok(c.erreurs == [{"ligne": 2, "motif": "Nom ou prénom trop long (100 caractères au maximum)."}],
    "cellule de plus de 100 caractères")
 
-# --- Règles FFTT : catégories, sexe, types, mineurs, phases, classement, progression
+# --- Règles FFTT : catégories, sexe, types, mineurs, phases, classement ; réponses de l'API Smartping
 ok([fftt.normaliser_categorie(v) for v in ("Poussin", "BENJAMIN 1", "minime2", "Cadet 2", "Junior 3", "Sénior", "Vétéran 40",
                                            "V 85", "Vétérans 90", "B1", "J4", "Junior 4", "Vétéran 95", "", None)]
    == ["P", "B1", "M2", "C2", "J3", "S", "V40", "V85", "V90", "B1", "J4", "J4", None, None, None], "catégories : codes et libellés")
@@ -1494,11 +1588,51 @@ ok(fftt.est_classe({"actif": 1, "type_licence": "competition", "points": 512})
                                             {"actif": 1, "type_licence": "competition", "points": None},
                                             {"actif": 0, "type_licence": "competition", "points": 512})),
    "classés : actifs, licence compétition, points connus")
-h = [("2026-05-02", 600.0), ("2026-06-15", 620.0), ("2026-09-01", 650.0)]
-debut = fftt.phase_de(JOUR).debut
-ok(fftt.progression(700, h, debut) == (80.0, "2026-06-15"), "progression depuis la dernière valeur avant la phase")
-ok(fftt.progression(700, h[2:], debut) == (50.0, "2026-09-01"), "premier import en cours de phase : depuis cette date")
-ok(fftt.progression(700, [], debut) is None and fftt.progression(None, h, debut) is None, "progression inconnue")
+ok(not any(hasattr(fftt, f) for f in ("progression", "points_par_phase", "BAREME_FFTT")), "calculs de points retirés")
+ok([fftt.nombre(v) for v in ("704.75", "706.", "1081", "12,5", "-3.5", " 1 081", "", None, "NC")]
+   == [704.75, 706.0, 1081.0, 12.5, -3.5, None, None, None, None], "nombres de l'API")
+ok([fftt.date_fr(v) for v in ("15/09/2026", "31/02/2026", "2026-09-15", None)] == ["2026-09-15", None, None, None],
+   "dates de l'API")
+LIC_API = {"idlicence": "912", "licence": "7100001", "nom": "NOMAPI", "prenom": "Prénom", "sexe": "F", "cat": "V40",
+           "type": "T", "validation": "01/09/2026", "point": "1180", "pointm": "1204.5", "initm": "1150."}
+ok(fftt.licencie(LIC_API) == {"id": "912", "licence": "7100001", "nom": "NOMAPI", "prenom": "Prénom", "sexe": "F",
+                              "categorie": "V40", "type_licence": "competition", "actif": True, "points": 1204.5,
+                              "officiels": 1180.0, "initiaux": 1150.0, "progression": 24.5, "classe": True, "clt": 11},
+   "licencié de l'API : points mensuels, officiels (classement), progression de la phase")
+o = fftt.licencie({**LIC_API, "pointm": ""})
+ok((o["points"], o["progression"], o["clt"]) == (1180.0, None, 11), "sans situation mensuelle : points officiels, progression inconnue")
+ok([fftt.licencie({**LIC_API, "type": t})["type_licence"] for t in ("T", "P", "A", "")] == ["competition", "loisir", None, None],
+   "types : T compétition, P loisir, autre inconnu")
+for variante, motif in (({"type": "P"}, "loisir"), ({"validation": ""}, "licence non validée"),
+                        ({"point": "", "pointm": ""}, "sans points")):
+    o = fftt.licencie({**LIC_API, **variante})
+    ok(not o["classe"] and o["clt"] is None, f"non classé : {motif}")
+ok(fftt.licencie({**LIC_API, "validation": ""})["actif"] is False, "licence non validée : inactif")
+HISTO_API = [{"saison": "Saison 2025 / 2026", "phase": "2", "point": "1150"},
+             {"saison": "Saison 2025 / 2026", "phase": "1", "point": "1100"},
+             {"saison": "Saison 2024 / 2025", "phase": "2", "point": "1000"},
+             {"saison": "?", "phase": "1", "point": "5"}, {"saison": "Saison 2023 / 2024", "phase": "3", "point": "5"}]
+ok(fftt._phases_fftt(HISTO_API) == [{"saison": 2024, "numero": 2, "points": 1000.0, "delta": None},
+                                     {"saison": 2025, "numero": 1, "points": 1100.0, "delta": 100.0},
+                                     {"saison": 2025, "numero": 2, "points": 1150.0, "delta": 50.0}]
+   and len(fftt._phases_fftt(HISTO_API, 2)) == 2, "phases FFTT triées, écart avec la précédente, lignes illisibles écartées")
+SPID_API = [{"idpartie": "1", "date": "12/10/2026", "nom": "ADV A", "classement": "12", "epreuve": "FED_Championnat",
+             "victoire": "V", "forfait": "0", "coefchamp": "1"},
+            {"idpartie": "2", "date": "20/10/2026", "nom": "ADV B", "classement": "9", "epreuve": "Critérium",
+             "victoire": "D", "forfait": "1", "coefchamp": "1.25"}]
+VALIDES_API = [{"idpartie": "1", "date": "12/10/2026", "advnompre": "ADV A", "advclaof": "12", "vd": "V",
+                "pointres": "12.5", "coefchamp": "1"},
+               {"idpartie": "3", "date": "01/10/2026", "advnompre": "ADV C", "advclaof": "8", "vd": "D",
+                "pointres": "-1.5", "coefchamp": "1"}]
+pa = fftt._parties(VALIDES_API, SPID_API)
+ok([(p["date"], p["adversaire"], p["epreuve"], p["victoire"], p["forfait"], p["points"]) for p in pa]
+   == [("2026-10-20", "ADV B", "Critérium", False, True, None), ("2026-10-12", "ADV A", "Championnat", True, False, 12.5),
+       ("2026-10-01", "ADV C", "", False, False, -1.5)],
+   "parties : SPID complété des points validés, préfixe d'épreuve retiré, plus récentes d'abord")
+fi = fftt.fiche(fftt.licencie(LIC_API), {"rangdep": "40", "rangreg": "300", "clnat": "9000"}, HISTO_API, VALIDES_API, SPID_API)
+ok("licence" not in fi and fi["saison"] == 54.5 and fi["rangs"] == {"departement": 40, "region": 300, "national": 9000}
+   and fi["bilan"] == {"victoires": 1, "defaites": 1} and len(fi["parties"]) == 3,
+   "fiche FFTT : progression de la saison, rangs, bilan sans les forfaits, jamais le numéro de licence")
 
 # =====================================================================
 # U. Import des licenciés (HTTP), non-licenciés, modifications à la main. Fichiers inventés au format du club.
@@ -1556,28 +1690,18 @@ def calme(resume):
     return {k: v for k, v in resume.items() if k not in ("erreurs", "inchanges")}
 
 
-ZERO = dict.fromkeys(("nouveaux", "modifies", "rapproches", "reactives", "absents", "historique"), 0)
-
-# --- Classement seul (sans base) : estimation gardée si le classement concorde, jamais dans l'historique
-c = lu(en_csv([["Nom", "Prénom", "Licence", "Clt"], ["NOM01", "Prénom01", "1111111", "12"],
-               ["NOM02", "Prénom02", "2222222", "13"], ["NOM03", "Prénom03", "3333333", "9"]]))
-base = [{"id": i, "licence": lic_, "nom": f"NOM0{i}", "prenom": f"Prénom0{i}", "points": 1234.0, "sexe": None,
-         "categorie": None, "type_licence": None, "actif": 1} for i, lic_ in ((1, "1111111"), (2, "2222222"))]
-p = import_licencies.planifier(c, base, {1, 2})
-ok(p.inchanges == 1 and [(m.id, m.changements()) for m in p.modifies] == [(2, {"points": [1234.0, 1300.0]})]
-   and [n.points for n in p.nouveaux] == [900.0] and p.resume()["historique"] == 0,
-   "classement seul : points gardés si le classement concorde, sinon estimés ; jamais dans l'historique")
+ZERO = dict.fromkeys(("nouveaux", "modifies", "rapproches", "reactives", "absents"), 0)
 
 # --- Licence saisie avant l'import, qui n'est pas un numéro FFTT : rapprochement par le nom ; homonymes jamais désactivés
 c = lu(en_csv([CLUB[:3], ["Prénom01", "NOMÉ01", "1234567"], ["Prénom02", "NOMÉ02", "2345678"]]))
-anciens = [{"id": i, "licence": f"T{i}2345678901", "nom": nom, "prenom": prenom, "points": None, "sexe": None,
+anciens = [{"id": i, "licence": f"T{i}2345678901", "nom": nom, "prenom": prenom, "sexe": None,
             "categorie": None, "type_licence": None, "actif": 1}
            for i, nom, prenom in ((1, "Nomé01", "prénom01"), (2, "NOMÉ02", "Prénom02"), (3, "NOMÉ02", "Prénom02"))]
-p = import_licencies.planifier(c, anciens, set())
+p = import_licencies.planifier(c, anciens)
 ok([(m.id, m.changements()["licence"]) for m in p.rapproches] == [(1, ["T12345678901", "1234567"])] and not p.nouveaux
    and p.absents == [] and [x["motif"] for x in p.erreurs] == [import_licencies.HOMONYME],
    "ancienne licence : rapprochée par le nom, numéro FFTT reçu, pas absente ; homonymes en erreur, jamais désactivés")
-p = import_licencies.planifier(c, anciens, set(), refuser=[1])
+p = import_licencies.planifier(c, anciens, refuser=[1])
 ok([n.licence for n in p.nouveaux] == ["1234567"] and [j["id"] for j in p.absents] == [1],
    "ancienne licence, rapprochement refusé : nouveau joueur, l'ancienne fiche devient absente")
 
@@ -1608,9 +1732,9 @@ with TestClient(api.app) as anon:
         ok(rr.status_code == 200, f"ajout {prenom} {nom} {rr.text}")
         return rr.json()["id"]
 
-    ERR = licencie("Erreur", "Ligne", "0700001", points=900)
-    REV = licencie("Revenant", "Rémi", "0700002", points=700)
-    GAR = licencie("Garde", "Gilles", "0700003", points=800, sexe="M", categorie="S", type_licence="competition")
+    ERR = licencie("Erreur", "Ligne", "0700001")
+    REV = licencie("Revenant", "Rémi", "0700002")
+    GAR = licencie("Garde", "Gilles", "0700003", sexe="M", categorie="S", type_licence="competition")
     ok(post("/joueur/ajouter", tok("bur"), json={"nom": "Vide", "prenom": "Licence", "licence": "  "}).status_code == 200
        and sql("SELECT licence FROM joueurs WHERE nom = ?", ("Vide",)) == [(None,)], "licence vide enregistrée comme absente")
     sql("UPDATE joueurs SET actif = 0 WHERE id = ?", (REV,))
@@ -1641,35 +1765,36 @@ with TestClient(api.app) as anon:
     ok(etat() == avant, "aperçu : aucune écriture (joueurs, historique, journal)")
     ok(a["simulation"] is True and a["date"] == J1.isoformat() and re.fullmatch(r"[0-9a-f]{32}", a["empreinte"]),
        "aperçu : date et empreinte")
-    ok(a["resume"] == {"nouveaux": 20, "modifies": 2, "rapproches": 2, "reactives": 1, "absents": len(ABSENTS),
-                       "inchanges": 0, "erreurs": 4, "historique": 23}, f"résumé {a['resume']}")
+    ok(a["resume"] == {"nouveaux": 20, "modifies": 1, "rapproches": 2, "reactives": 1, "absents": len(ABSENTS),
+                       "inchanges": 1, "erreurs": 4}, f"résumé {a['resume']}")
     ok(a["fichier"] == {"format": "xlsx", "encodage": None, "separateur": None, "ligne_entete": 1, "lignes": 28,
                         "colonnes": {"licence": "NUMÉRO", "nom": "NOM", "prenom": "PRÉNOM", "sexe": "SEXE",
-                                     "categorie": "CATÉGORIE", "points": "POINTS", "type_licence": "TYPE"},
-                        "ignorees": []}, f"fichier du club reconnu {a['fichier']}")
+                                     "categorie": "CATÉGORIE", "type_licence": "TYPE"},
+                        "ignorees": ["POINTS"]}, f"fichier du club reconnu, points ignorés {a['fichier']}")
     ok(a["nouveaux"][:2] == [
         {"ligne": 10, "licence": "7200000", "nom": "NOMÉU00", "prenom": "Prénom00", "sexe": "M", "categorie": "P",
-         "type_licence": "competition", "points": 612.37},
+         "type_licence": "competition"},
         {"ligne": 11, "licence": "7200001", "nom": "NOMÉU01", "prenom": "Prénom01", "sexe": "F", "categorie": "B1",
-         "type_licence": "competition", "points": None}], f"nouveaux {a['nouveaux'][:2]}")
+         "type_licence": "competition"}], f"nouveaux, sans points {a['nouveaux'][:2]}")
     rap = {x["id"]: x for x in a["rapproches"]}
     ok(set(rap) == {E1, W} and rap[E1]["ligne"] == 2 and (rap[E1]["nom"], rap[E1]["prenom"]) == ("FAMILLE", "Enfant1"),
        f"rapprochés par le nom {rap}")
     ok(rap[E1]["changements"] == {"licence": [None, "7100001"], "nom": ["Famille", "FAMILLE"], "sexe": [None, "F"],
-                                  "categorie": [None, "B2"], "type_licence": [None, "competition"], "points": [600, 640]},
+                                  "categorie": [None, "B2"], "type_licence": [None, "competition"]},
        f"rapprochement : avant -> après {rap[E1]['changements']}")
     ok({x["id"]: x["changements"] for x in a["modifies"]} == {
         REV: {"nom": ["Revenant", "REVENANT"], "sexe": [None, "M"], "categorie": [None, "S"],
-              "type_licence": [None, "competition"], "actif": [False, True]},
-        GAR: {"points": [800, 850]}}, f"modifiés : réactivation ; case vide sans effet {a['modifies']}")
+              "type_licence": [None, "competition"], "actif": [False, True]}},
+       f"modifiés : réactivation ; case vide et points du fichier sans effet {a['modifies']}")
     ok({x["id"] for x in a["absents"]} == ABSENTS and all(set(x) == {"id", "nom", "prenom", "licence"} for x in a["absents"]),
        "absents : licenciés actifs hors du fichier (ni la ligne en erreur, ni les non-licenciés)")
     ok([(x["ligne"], x["motif"]) for x in a["erreurs"]]
        == [(n, import_licencies.HOMONYME) for n in (4, 5, 6)] + [(7, "Nom ou prénom manquant.")],
        f"erreurs : homonymes (base et fichier), nom manquant {a['erreurs']}")
-    ok(len(a["avertissements"]) == 1 and a["avertissements"][0]["ligne"] is None
-       and a["avertissements"][0]["motif"].startswith(f"{len(ABSENTS)} licenciés passeraient inactifs ("),
-       f"plus de 30 % de désactivations : avertissement {a['avertissements']}")
+    ok(len(a["avertissements"]) == 2 and a["avertissements"][0]["ligne"] is None
+       and a["avertissements"][0]["motif"].startswith(f"{len(ABSENTS)} licenciés passeraient inactifs (")
+       and a["avertissements"][1] == {"ligne": None, "motif": import_licencies.IGNORES},
+       f"plus de 30 % de désactivations : avertissement ; points ignorés {a['avertissements']}")
 
     # --- Empreinte : ni la date ni les refus n'y entrent ; périmée ou absente : rien n'est écrit
     rl.aujourdhui = lambda: J2
@@ -1700,7 +1825,7 @@ with TestClient(api.app) as anon:
     ok(r.status_code == 200 and b["simulation"] is False and isinstance(b["import_id"], int)
        and b["empreinte"] == a["empreinte"], f"application {r.text[:300]}")
     ok(b["resume"] == {**a["resume"], "nouveaux": 21, "rapproches": 1}, f"résumé réel {b['resume']}")
-    ok(fiche_db(E1) == {"licence": "7100001", "nom": "FAMILLE", "prenom": "Enfant1", "points": 640, "sexe": "F",
+    ok(fiche_db(E1) == {"licence": "7100001", "nom": "FAMILLE", "prenom": "Enfant1", "points": None, "sexe": "F",
                         "categorie": "B2", "type_licence": "competition", "actif": 1, "maj_le": J1.isoformat()},
        f"rapproché : même id, licence reçue {fiche_db(E1)}")
     for parent in ("par", "par2"):
@@ -1714,30 +1839,25 @@ with TestClient(api.app) as anon:
        "absents inactifs (jamais supprimés)")
     ok(fiche_db(ERR)["actif"] == 1 and fiche_db(ERR)["licence"] == "0700001", "ligne en erreur : son joueur reste actif")
     ok(fiche_db(REV)["actif"] == 1 and fiche_db(REV)["licence"] == "0700002", "réactivé ; licence 0700002 = 700002, inchangée")
-    ok((fiche_db(GAR)["points"], fiche_db(GAR)["categorie"]) == (850, "S"), "case vide : catégorie conservée")
+    ok(fiche_db(GAR)["categorie"] == "S", "case vide : catégorie conservée")
     ok(all(fiche_db(j)["actif"] == 1 and fiche_db(j)["licence"] is None for j in (H1, H2, D1, M)),
        "homonymes et non-licenciés jamais touchés")
-    ok(sql("SELECT points FROM joueurs WHERE licence = ?", ("7200001",)) == [(None,)], "case de points vide : pas de points")
-    ok(round(sql("SELECT points FROM joueurs WHERE licence = ?", ("7200000",))[0][0], 2) == 612.37, "points décimaux")
+    ok(sql("SELECT COUNT(*) FROM joueurs WHERE points IS NOT NULL") == [(0,)], "aucun point du fichier enregistré")
     ok(sql("SELECT DISTINCT club_id, club, actif, maj_le FROM joueurs WHERE licence LIKE ?", ("72000%",))
        == [(1, "Club Test", 1, J1.isoformat())], "nouveaux joueurs du club")
-    histo = sql("SELECT joueur_id, date, points, source FROM points_historique ORDER BY joueur_id")
-    ok(len(histo) == 23 and {(d, s) for _, d, _, s in histo} == {(J1.isoformat(), "import")}, f"historique {len(histo)}")
-    ok(sql("SELECT h.points FROM points_historique h JOIN joueurs j ON j.id = h.joueur_id WHERE j.licence = ?",
-           ("7200000",)) == [(612.37,)], "historique en double précision")
-    ok({E1, REV, GAR} <= {jid for jid, *_ in histo} and not {ERR, W} & {jid for jid, *_ in histo},
-       "historique : nouveaux points, points changés, premier historique ; pas pour une ligne en erreur")
+    ok(sql("SELECT COUNT(*) FROM points_historique") == [(0,)], "aucun historique de points (la FFTT le tient)")
     ok(sql("SELECT utilisateur_id, date, lignes, nouveaux, modifies, rapproches, reactives, desactives, erreurs "
            "FROM imports WHERE id = ?", (b["import_id"],))
-       == [(U["bur"]["id"], J1.isoformat(), 28, 21, 2, 1, 1, len(ABSENTS), 4)], "journal de l'import (chiffres seulement)")
+       == [(U["bur"]["id"], J1.isoformat(), 28, 21, 1, 1, 1, len(ABSENTS), 4)], "journal de l'import (chiffres seulement)")
 
     # --- Liste du bureau
     sql("INSERT INTO joueurs (club_id, licence, nom, prenom) VALUES (2, '7300000', 'AUTRECLUB', 'Zed')")
     AUTRE = sql("SELECT id FROM joueurs WHERE club_id = 2")[0][0]
     r = get("/admin/licencies", tok("bur"))
     liste = r.json()
-    ok(r.status_code == 200 and set(liste) == {"dernier_import", "sans_categorie", "licencies"}, f"liste {r.text[:200]}")
-    ok(liste["dernier_import"] == {"id": b["import_id"], "date": J1.isoformat(), "lignes": 28, "nouveaux": 21, "modifies": 2,
+    ok(r.status_code == 200 and set(liste) == {"dernier_import", "sans_categorie", "licencies", "par_fftt"}
+       and liste["par_fftt"] is False, f"liste (registre tenu par le fichier tant que FFTT_REGISTRE est absent) {r.text[:200]}")
+    ok(liste["dernier_import"] == {"id": b["import_id"], "date": J1.isoformat(), "lignes": 28, "nouveaux": 21, "modifies": 1,
                                    "rapproches": 1, "reactives": 1, "desactives": len(ABSENTS), "erreurs": 4,
                                    "par": "Bea Bureau"}, f"dernier import {liste['dernier_import']}")
     ok({j["id"] for j in liste["licencies"]} == {r_[0] for r_ in sql("SELECT id FROM joueurs WHERE club_id = 1")}
@@ -1746,33 +1866,26 @@ with TestClient(api.app) as anon:
     ok(liste["sans_categorie"] == sql("SELECT COUNT(*) FROM joueurs WHERE club_id = 1 AND actif = 1 AND "
                                       "(categorie IS NULL OR categorie = '')")[0][0] > 0, "nombre d'actifs sans catégorie")
 
-    # --- Ré-import du même fichier : aucun changement, aucune ligne d'historique ; compte supprimé ensuite
+    # --- Ré-import du même fichier : aucun changement ; compte supprimé ensuite
     nouveau_compte("imp", "Ivan", "Import", "bureau")
     c_ = importer(F1, "imp").json()
     ok(calme(c_["resume"]) == ZERO and c_["resume"]["inchanges"] == 24 and c_["resume"]["erreurs"] == 4
-       and c_["modifies"] == [] and c_["avertissements"] == [], f"ré-import : rien à changer {c_['resume']}")
+       and c_["modifies"] == [] and c_["avertissements"] == [{"ligne": None, "motif": import_licencies.IGNORES}],
+       f"ré-import : rien à changer {c_['resume']}")
     avant = etat()
     r = importer(F1, "imp", simulation=False, empreinte=c_["empreinte"])
     ok(r.status_code == 200 and etat()[:2] == avant[:2] and etat()[2] == [(avant[2][0][0] + 1,)],
-       "ré-import appliqué : joueurs et historique identiques, import journalisé")
+       "ré-import appliqué : joueurs identiques, import journalisé")
     imp_id = r.json()["import_id"]
     ok(req("DELETE", "/moi", tok("imp"), json={"mdp": MDP}).status_code == 200, "suppression du compte qui a importé")
     ok(sql("SELECT utilisateur_id FROM imports WHERE id = ?", (imp_id,)) == [(None,)]
        and get("/admin/licencies", tok("bur")).json()["dernier_import"]["par"] is None, "journal : auteur effacé (RGPD)")
 
-    # --- Historique : une ligne par jour (mise à jour le même jour), une nouvelle le lendemain
-    for jour, pts, attendu in ((J1, 860, [(J1.isoformat(), 860)]), (J2, 870, [(J1.isoformat(), 860), (J2.isoformat(), 870)])):
-        rl.aujourdhui = lambda jour=jour: jour
-        # Un seul fichier : openpyxl y inscrit l'heure, deux fichiers fabriqués à une seconde d'écart diffèrent
-        f = en_xlsx([CLUB] + lignes_u(gar=pts))
-        e = importer(f).json()
-        ok([(m["id"], m["changements"]) for m in e["modifies"]] == [(GAR, {"points": [pts - 10, pts]})],
-           f"points changés {e['modifies']}")
-        r = importer(f, simulation=False, empreinte=e["empreinte"])
-        ok(r.status_code == 200, f"import du {jour} appliqué {r.text[:200]}")
-        ok(sql("SELECT date, points FROM points_historique WHERE joueur_id = ? ORDER BY date", (GAR,)) == attendu,
-           f"historique de points le {jour}")
+    # --- Points du fichier changés : rien à modifier, ils viennent de la FFTT
+    rl.aujourdhui = lambda: J2
     F3 = en_xlsx([CLUB] + lignes_u(gar=870))
+    e = importer(F3).json()
+    ok(calme(e["resume"]) == ZERO and e["modifies"] == [], f"points du fichier changés : rien à modifier {e['resume']}")
 
     # --- Modifications à la main (date J2)
     r = patch(f"/admin/licencies/{E1}", tok("bur"), json={"nom": "Autre"})
@@ -1793,7 +1906,7 @@ with TestClient(api.app) as anon:
     ok(r.status_code == 200 and (r.json()["nom"], r.json()["categorie"]) == ("Homonyme Bis", None),
        f"non-licencié : nom modifiable, catégorie effacée {r.text}")
     e = importer(F3).json()
-    ok(calme(e["resume"]) == {**ZERO, "rapproches": 1, "historique": 1} and [x["id"] for x in e["rapproches"]] == [H2],
+    ok(calme(e["resume"]) == {**ZERO, "rapproches": 1} and [x["id"] for x in e["rapproches"]] == [H2],
        f"homonyme renommé : l'autre fiche est rapprochée ; catégorie saisie à la main conservée {e['resume']}")
     patch(f"/admin/licencies/{D2}", tok("bur"), json={"categorie": "S"})
     avant = etat()
@@ -1805,14 +1918,14 @@ with TestClient(api.app) as anon:
        and (fiche_db(H2)["licence"], fiche_db(H2)["type_licence"]) == ("7100003", "loisir"), "nouvel aperçu, puis application")
     ok(fiche_db(GAR)["categorie"] == "V40", "catégorie saisie à la main jamais effacée par une case vide")
 
-    # --- Fichier sans colonne de points (CSV) : nouveaux sans points, points existants intacts
+    # --- Fichier sans colonne de points (CSV) : importé de même, sans avertissement sur les points
     sans = en_csv([CLUB[:3] + CLUB[4:]] + [r[:3] + r[4:] for r in lignes_u(gar=870, extra=SANS_POINTS)])
     e = importer(sans).json()
-    ok(calme(e["resume"]) == {**ZERO, "nouveaux": 2} and [n["points"] for n in e["nouveaux"]] == [None, None]
-       and any(x["motif"].startswith("Pas de colonne de points") for x in e["avertissements"]), f"sans points {e['resume']}")
+    ok(calme(e["resume"]) == {**ZERO, "nouveaux": 2}
+       and import_licencies.IGNORES not in [x["motif"] for x in e["avertissements"]], f"sans points {e['resume']}")
     ok(importer(sans, simulation=False, empreinte=e["empreinte"]).status_code == 200
-       and sql("SELECT points FROM joueurs WHERE licence IN (?, ?)", ("7400000", "7400001")) == [(None,), (None,)]
-       and fiche_db(GAR)["points"] == 870, "fichier sans points : jamais 500 inventés")
+       and sql("SELECT points FROM joueurs WHERE licence IN (?, ?)", ("7400000", "7400001")) == [(None,), (None,)],
+       "fichier sans points : importé, jamais de points inventés")
 
     # --- Numéro déjà utilisé ailleurs : erreur d'intégrité, tout est annulé
     conflit = en_xlsx([CLUB] + lignes_u(gar=870, extra=SANS_POINTS + [["Zed", "AUTRECLUB", 7300000, 800, "H", "S", "T"]]))
@@ -1881,15 +1994,15 @@ with TestClient(api.app) as anon:
     print(f"[{ENGINE}] Import de 60 lignes appliqué en {duree:.2f} s")
 
     # --- Licence saisie avant l'import (pas un numéro FFTT) : rapprochée par le nom, jamais désactivée
-    ANC = licencie("Format", "Ancien", "T12345678901", points=600)
+    ANC = licencie("Format", "Ancien", "T12345678901")
     F61 = en_xlsx([CLUB] + lignes_u(gar=870, extra=SANS_POINTS + EN_PLUS + [["Ancien", "FORMAT", 7700000, 640, "H",
                                                                             "Senior", "Compétition"]]))
     e = importer(F61).json()
-    ok(calme(e["resume"]) == {**ZERO, "rapproches": 1, "historique": 1} and [x["id"] for x in e["rapproches"]] == [ANC]
+    ok(calme(e["resume"]) == {**ZERO, "rapproches": 1} and [x["id"] for x in e["rapproches"]] == [ANC]
        and e["rapproches"][0]["changements"]["licence"] == ["T12345678901", "7700000"] and e["absents"] == [],
        f"ancienne licence : rapprochée par le nom, pas absente {e['resume']}")
     ok(importer(F61, simulation=False, empreinte=e["empreinte"]).status_code == 200
-       and (fiche_db(ANC)["licence"], fiche_db(ANC)["actif"], fiche_db(ANC)["points"]) == ("7700000", 1, 640),
+       and (fiche_db(ANC)["licence"], fiche_db(ANC)["actif"]) == ("7700000", 1),
        "ancienne licence remplacée par le numéro FFTT, fiche active (même id)")
 rl.aujourdhui = jour_reel
 
@@ -1901,16 +2014,19 @@ FEVRIER, DECEMBRE = date(2027, 2, 10), date(2026, 12, 31)
 rl.aujourdhui = lambda: FEVRIER
 heure_ent = entrainements.maintenant
 entrainements.maintenant = lambda: datetime(2027, 2, 10, 12, 0, tzinfo=entrainements.PARIS)
-SPORTIF = {"clt", "rang", "classe", "progression", "depuis", "phase", "phases", "historique", "tournois", "equipes"}
-LIGNE_CLASSEMENT = {"id", "nom", "prenom", "points", "clt", "categorie", "sexe", "classe", "progression", "depuis"}
+SPORTIF = {"clt", "rang", "classe", "progression", "phase", "maj", "fftt_id", "tournois", "equipes"}
+LIGNE_CLASSEMENT = {"id", "nom", "prenom", "points", "clt", "categorie", "sexe", "classe", "progression", "fftt_id"}
+RECU = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
-def joueur_v(prenom, licence, points, categorie, type_, sexe="M", histo=(), pointages=()):
+def joueur_v(prenom, licence, points, categorie, type_, sexe="M", officiels=None, pointages=()):
+    """Joueur du registre ; points (mensuels) et officiels (de la phase) à la fausse FFTT, d'après sa licence."""
     sql("INSERT INTO joueurs (club_id, club, licence, nom, prenom, points, sexe, categorie, type_licence, actif) "
-        "VALUES (1, 'Club Test', ?, 'VUE', ?, ?, ?, ?, ?, 1)", (licence, prenom, points, sexe, categorie, type_))
+        "VALUES (1, 'Club Test', ?, 'VUE', ?, NULL, ?, ?, ?, 1)", (licence, prenom, sexe, categorie, type_))
     jid = sql("SELECT id FROM joueurs WHERE nom = 'VUE' AND prenom = ?", (prenom,))[0][0]
-    for jour, pts in histo:
-        sql("INSERT INTO points_historique (club_id, joueur_id, date, points) VALUES (1, ?, ?, ?)", (jid, jour, pts))
+    if licence:
+        licence_fftt(licence, "VUE", prenom, points, officiels, type_={"competition": "T", "loisir": "P"}[type_],
+                     sexe=sexe, cat=categorie)
     for jour, statut in pointages:
         if not sql("SELECT id FROM seances WHERE date = ? AND groupe_id IS NULL", (jour,)):
             sql("INSERT INTO seances (club_id, titre, date, heure_debut) VALUES (1, 'Séance VUE', ?, '18:00')", (jour,))
@@ -1920,20 +2036,18 @@ def joueur_v(prenom, licence, points, categorie, type_, sexe="M", histo=(), poin
     return jid
 
 
-VA = joueur_v("Ana", "7600001", 3000.0, "S", "competition", "F",
-              histo=[("2026-06-20", 2800), ("2026-09-15", 2900), ("2026-12-01", 2950), ("2027-01-20", 3000)],
+VA = joueur_v("Ana", "7600001", 3000.0, "S", "competition", "F", officiels=2950,
               pointages=[("2027-01-05", "present"), ("2027-01-12", "present"), ("2027-01-19", "absent")])
-VL = joueur_v("Luc", "7600004", 3100.0, "S", "loisir", histo=[("2026-06-01", 3000)])
-VB = joueur_v("Bruno", "7600002", 980.5, "V45", "competition", histo=[("2027-01-15", 950)])
+VL = joueur_v("Luc", "7600004", 3100.0, "S", "loisir")
+VB = joueur_v("Bruno", "7600002", 980.5, "V45", "competition", officiels=950)
 VB2 = joueur_v("Basile", "7600009", 980.5, "S", "competition")
 VC = joueur_v("Chloé", "7600003", 712.37, "M1", "competition", "F",
               pointages=[("2027-01-05", "present"), ("2027-01-12", "absent")])
 VE = joueur_v("Eve", None, None, "S", "non_licencie", "F")
 VF = joueur_v("Fanny", "7600006", None, "J2", "competition", "F", pointages=[("2027-01-05", "present")])
-VH = joueur_v("Hugo", "7600008", 1000.0, "V50", "competition",
-              histo=[(f"{2022 + k // 2}-09-01" if k % 2 == 0 else f"{2023 + k // 2}-02-01", 800 + 20 * k) for k in range(10)])
+VH = joueur_v("Hugo", "7600008", 1000.0, "V50", "competition", officiels=960)
 VI = joueur_v("Ian", "7600007", 1600.0, "C2", "competition", pointages=[("2027-01-05", "present")])
-sql("INSERT INTO joueurs (club_id, licence, nom, prenom, points, actif) VALUES (2, '7600099', 'VUE', 'Zoé', 900, 1)")
+sql("INSERT INTO joueurs (club_id, licence, nom, prenom, points, actif) VALUES (2, '7600099', 'VUE', 'Zoé', NULL, 1)")
 VZ = sql("SELECT id FROM joueurs WHERE club_id = 2 AND prenom = 'Zoé'")[0][0]
 
 
@@ -1969,11 +2083,11 @@ with TestClient(api.app) as anon:
     TYPES = dict(sql("SELECT id, type_licence FROM joueurs WHERE club_id = 1"))
     ACTIFS = {r_[0] for r_ in sql("SELECT id FROM joueurs WHERE club_id = 1 AND actif = 1")}
 
-    # --- Classement : forme, phase, dernier import, ordre (sans points en dernier), joueurs classés
+    # --- Classement : forme, phase, réception des données FFTT, ordre (sans points en dernier), joueurs classés
     cl = classement("mem")
     ok(set(cl) == {"phase", "maj", "joueurs"}
        and cl["phase"] == {"saison": 2026, "numero": 2, "debut": "2027-01-01", "fin": "2027-06-30"}, f"phase {cl['phase']}")
-    ok(cl["maj"] == sql("SELECT date FROM imports ORDER BY id DESC LIMIT 1")[0][0] == J2.isoformat(), f"maj {cl['maj']}")
+    ok(RECU.fullmatch(cl["maj"] or ""), f"maj : réception des données FFTT {cl['maj']}")
     ids_cl = [x["id"] for x in cl["joueurs"]]
     ok(len(ids_cl) == len(set(ids_cl)) and set(ids_cl) == ACTIFS and VI not in ids_cl and VZ not in ids_cl,
        "classement : tous les actifs du club, ni inactif ni autre club")
@@ -1982,20 +2096,22 @@ with TestClient(api.app) as anon:
     ok(pts == avec + [None] * (len(pts) - len(avec)) and avec == sorted(avec, reverse=True) and len(avec) < len(pts),
        "classement trié par points, joueurs sans points en dernier")
     ok(all(x["classe"] == (TYPES[x["id"]] not in ("loisir", "non_licencie") and x["points"] is not None)
-           and x["clt"] == (max(5, int(x["points"] // 100)) if x["classe"] else None) for x in cl["joueurs"]),
+           and (x["clt"] is not None) == x["classe"] for x in cl["joueurs"]),
        "classés : ni loisir ni non-licencié, points connus ; clt seulement pour eux")
-    ok(ligne(cl, VA) == {"id": VA, "nom": "VUE", "prenom": "Ana", "points": 3000.0, "clt": 30, "categorie": "S",
-                         "sexe": "F", "classe": True, "progression": 50.0, "depuis": "2026-12-01",
-                         "assiduite": {"total": 3, "present": 2, "pourcentage": 67}}, f"ligne VA {ligne(cl, VA)}")
-    ok((ligne(cl, VB)["progression"], ligne(cl, VB)["depuis"]) == (30.5, "2027-01-15") and ligne(cl, VB)["assiduite"] is None,
-       "premier historique dans la phase : progression depuis cette date ; adulte jamais pointé : assiduité vide")
-    ok((ligne(cl, VH)["progression"], ligne(cl, VH)["depuis"]) == (40.0, "2026-09-01"), "progression : dernière valeur avant la phase")
+    ok(ligne(cl, VA) == {"id": VA, "nom": "VUE", "prenom": "Ana", "points": 3000.0, "clt": 29, "categorie": "S",
+                         "sexe": "F", "classe": True, "progression": 50.0, "fftt_id": "97600001",
+                         "assiduite": {"total": 3, "present": 2, "pourcentage": 67}},
+       f"ligne VA : points mensuels, classement des points officiels, progression de la phase (FFTT) {ligne(cl, VA)}")
+    ok(ligne(cl, VB)["progression"] == 30.5 and ligne(cl, VB)["assiduite"] is None and ligne(cl, VB2)["progression"] == 0,
+       "progression : mensuels moins officiels ; adulte jamais pointé : assiduité vide")
+    ok(ligne(cl, VH)["progression"] == 40.0 and ligne(cl, VH)["clt"] == 9, "progression et classement de la FFTT")
     ok(ids_cl.index(VL) < ids_cl.index(VA) and (ligne(cl, VL)["classe"], ligne(cl, VL)["clt"], ligne(cl, VL)["progression"])
        == (False, None, None), "licence loisir : dans la liste, hors classement et sans progression")
-    ok(ligne(cl, VC)["points"] == 712.37 and ligne(cl, VC)["clt"] == 7, "points arrondis à 2 décimales")
-    ok((ligne(cl, VE)["points"], ligne(cl, VE)["classe"]) == (None, False) and ids_cl.index(VE) > ids_cl.index(VC),
-       "non-licencié sans points : en fin de liste, non classé")
-    ok(ligne(cl, VF)["classe"] is False and ligne(cl, VF)["progression"] is None, "licencié sans points : non classé")
+    ok(ligne(cl, VC)["points"] == 712.37 and ligne(cl, VC)["clt"] == 7, "points décimaux de la FFTT")
+    ok((ligne(cl, VE)["points"], ligne(cl, VE)["classe"], ligne(cl, VE)["fftt_id"]) == (None, False, None)
+       and ids_cl.index(VE) > ids_cl.index(VC), "non-licencié : sans points ni fiche FFTT, en fin de liste, non classé")
+    ok(ligne(cl, VF)["classe"] is False and ligne(cl, VF)["progression"] is None and ligne(cl, VF)["fftt_id"] == "97600006",
+       "licencié sans points : non classé, fiche FFTT tout de même")
 
     # --- Visibilité : licence jamais dans le classement ; assiduité d'un mineur ou inconnu : soi, parent, encadrement
     for qui in ("mem", "par", "ent", "bur", "chef"):
@@ -2032,14 +2148,8 @@ with TestClient(api.app) as anon:
     # --- Fiche
     fa = fiche_v("mem", VA)
     ok(set(fa) == CHAMPS_PUBLICS | SPORTIF | {"assiduite"}, f"forme de la fiche (membre) {sorted(fa)}")
-    ok((fa["points"], fa["clt"], fa["rang"], fa["classe"], fa["progression"], fa["depuis"]) == (3000.0, 30, 1, True, 50.0, "2026-12-01")
-       and fa["phase"] == cl["phase"] and fa["equipes"] == [], f"fiche VA {fa}")
-    ok(fa["phases"] == [{"saison": 2025, "numero": 2, "points": 2800.0, "delta": None},
-                        {"saison": 2026, "numero": 1, "points": 2950.0, "delta": 150.0},
-                        {"saison": 2026, "numero": 2, "points": 3000.0, "delta": 50.0}], f"une valeur par phase {fa['phases']}")
-    ok(fa["historique"] == [{"date": d, "points": float(p)} for d, p in
-                            (("2026-06-20", 2800), ("2026-09-15", 2900), ("2026-12-01", 2950), ("2027-01-20", 3000))],
-       "historique des points")
+    ok((fa["points"], fa["clt"], fa["rang"], fa["classe"], fa["progression"], fa["fftt_id"]) == (3000.0, 29, 1, True, 50.0, "97600001")
+       and fa["phase"] == cl["phase"] and fa["equipes"] == [] and RECU.fullmatch(fa["maj"]), f"fiche VA {fa}")
     ok(fa["assiduite"] == {"total": 3, "present": 2, "pourcentage": 67}, "assiduité d'un adulte visible de tous")
     ok(len(fa["tournois"]) == 1 and {k: v for k, v in fa["tournois"][0].items() if k != "date"}
        == {"id": t_v, "nom": "Open VUE", "status": "inscription", "place": None}
@@ -2050,15 +2160,11 @@ with TestClient(api.app) as anon:
     ok(fb["rang"] == fb2["rang"] == plus_haut + 1 and fb["tournois"] == [] and fb["assiduite"] is None,
        f"rang parmi les classés, ex aequo au même rang ({fb['rang']}, {fb2['rang']})")
     fl = fiche_v("mem", VL)
-    ok((fl["rang"], fl["clt"], fl["classe"], fl["progression"]) == (None, None, False, None) and len(fl["historique"]) == 1,
-       "licence loisir : ni rang ni classement, historique conservé")
-    fh = fiche_v("mem", VH)
-    ok(len(fh["historique"]) == 10 and len(fh["phases"]) == 8
-       and fh["phases"][0] == {"saison": 2023, "numero": 1, "points": 840.0, "delta": 20.0}
-       and fh["phases"][-1] == {"saison": 2026, "numero": 2, "points": 980.0, "delta": 20.0}, f"8 phases au plus {fh['phases']}")
+    ok((fl["rang"], fl["clt"], fl["classe"], fl["progression"], fl["points"]) == (None, None, False, None, 3100.0),
+       "licence loisir : points FFTT, ni rang ni classement")
     fe = fiche_v("mem", VE)
-    ok((fe["points"], fe["rang"], fe["phases"], fe["historique"], fe["tournois"]) == (None, None, [], [], []),
-       "non-licencié : fiche sans points ni historique")
+    ok((fe["points"], fe["rang"], fe["fftt_id"], fe["tournois"]) == (None, None, None, []),
+       "non-licencié : fiche sans points ni fiche FFTT")
 
     fc = {qui: fiche_v(qui, VC) for qui in ("mem", "par", "ent", "bur", "chef")}
     ok(not {"licence", "type_licence", "assiduite"} & set(fc["mem"]), "mineure, membre : ni licence ni assiduité")
@@ -2085,13 +2191,13 @@ with TestClient(api.app) as anon:
     rl.aujourdhui = lambda: DECEMBRE
     cl = classement("mem")
     ok(cl["phase"] == {"saison": 2026, "numero": 1, "debut": "2026-07-01", "fin": "2026-12-31"}
-       and (ligne(cl, VA)["progression"], ligne(cl, VA)["depuis"]) == (200.0, "2026-06-20")
-       and fiche_v("mem", VA)["progression"] == 200.0, "31/12 : phase 1, progression depuis la dernière valeur de juin")
+       and ligne(cl, VA)["progression"] == fiche_v("mem", VA)["progression"] == 50.0,
+       "31/12 : phase 1 ; progression celle de la FFTT, quelle que soit la date")
 
-    # --- Match libre retiré au lot 7 : les points restent ceux de l'import
+    # --- Match libre retiré au lot 7 : les points restent ceux de la FFTT
     r = post("/match", tok("ent"), json={"nom_gagnant": "VUE", "prenom_gagnant": "Bruno", "nom_perdant": "vue", "prenom_perdant": "ana"})
     ok(r.status_code == 410 and (ligne(classement("mem"), VB)["points"], fiche_v("mem", VA)["points"]) == (980.5, 3000.0),
-       f"match libre refusé (410), points de l'import intacts {r.text}")
+       f"match libre refusé (410), points de la FFTT intacts {r.text}")
     sql("DELETE FROM joueurs WHERE id = ?", (VZ,))
 rl.aujourdhui = jour_reel
 entrainements.maintenant = heure_ent
@@ -3387,7 +3493,7 @@ securite.reinitialiser_limite()
 for table in ("tickets_push", "appareils", "preferences_notif"):
     sql(f"DELETE FROM {table}")
 VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_veille": 0, "rappels_agenda": 0, "anonymises": 0, "recus": {},
-        "tickets_effaces": 0, "appareils_effaces": 0}
+        "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0}
 
 
 def tache(entete=None, ip=None):
@@ -4119,14 +4225,19 @@ def jour5(jour, h=10):
 
 
 def joueur5(prenom, points, type_licence="competition", sexe="M", categorie="S", actif=1):
+    """Licencié du registre ; ses points à la fausse FFTT (sans points : sans licence)."""
+    licence = f"78{len(faux_fftt.licences):05}" if points is not None else None
     conn_ = database.get_db_connection()
     try:
-        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, nom, prenom, points, sexe, categorie, "
-                              "type_licence, actif) VALUES (1, 'CINQ', ?, ?, ?, ?, ?, ?)",
-                              (prenom, points, sexe, categorie, type_licence, actif))
+        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, licence, nom, prenom, points, sexe, "
+                              "categorie, type_licence, actif) VALUES (1, ?, 'CINQ', ?, NULL, ?, ?, ?, ?)",
+                              (licence, prenom, sexe, categorie, type_licence, actif))
         conn_.commit()
     finally:
         conn_.close()
+    if licence:
+        licence_fftt(licence, "CINQ", prenom, points, type_={"loisir": "P"}.get(type_licence, "T"), sexe=sexe,
+                     cat=categorie)
     return jid
 
 
@@ -4583,14 +4694,17 @@ TRN = api.tournois
 
 
 def joueur6(prenom, points, actif=1):
+    """Licencié du registre ; ses points à la fausse FFTT."""
+    licence = f"79{len(faux_fftt.licences):05}"
     conn_ = database.get_db_connection()
     try:
-        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, nom, prenom, points, categorie, "
-                              "type_licence, actif) VALUES (1, 'TOURNOI', ?, ?, 'S', 'competition', ?)",
-                              (prenom, points, actif))
+        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, licence, nom, prenom, points, categorie, "
+                              "type_licence, actif) VALUES (1, ?, 'TOURNOI', ?, NULL, 'S', 'competition', ?)",
+                              (licence, prenom, actif))
         conn_.commit()
     finally:
         conn_.close()
+    licence_fftt(licence, "TOURNOI", prenom, points)
     return jid
 
 
@@ -6028,7 +6142,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.12.0", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.13.0", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -6065,8 +6179,11 @@ with TestClient(api.app) as anon:
 
     # --- AI3. Variables d'environnement : démarrage refusé en production si une variable indispensable manque
     BON = {"JWT_SECRET": "j" * 40, "DATABASE_URL": "postgresql://x", "TASKS_TOKEN": "t" * 40, "ADMIN_EMAIL": "a@b.fr",
-           "CLOUDINARY_URL": "cloudinary://x", "VAPID_PRIVE": "v"}
+           "CLOUDINARY_URL": "cloudinary://x", "VAPID_PRIVE": "v", "FFTT_ID": "S1", "FFTT_MDP": "m", "FFTT_SERIE": "s"}
     ok(protections.controler(BON, True) == ([], []), "production complète : ni erreur ni alerte")
+    _, alertes = protections.controler({k: v for k, v in BON.items() if k != "FFTT_SERIE"}, True)
+    ok(len(alertes) == 1 and alertes[0].startswith("FFTT_SERIE") and "FFTT" in alertes[0],
+       f"production sans identifiants FFTT : alerte, démarrage accepté {alertes}")
     for manque, nom in (({"JWT_SECRET": "j" * 31}, "JWT_SECRET"), ({"DATABASE_URL": " "}, "DATABASE_URL"),
                         ({"BCRYPT_ROUNDS": "10"}, "BCRYPT_ROUNDS")):
         erreurs, _ = protections.controler({**BON, **manque}, True)
@@ -6273,10 +6390,10 @@ print(json.dumps(sortie))
     finally:
         api.app.router.routes.pop()
 
-    # --- AI12. Entrées : points infinis ou hors bornes, XML géant dans un classeur
-    for points in ("Infinity", "NaN", "1e308", "-5"):
-        r = post("/joueur/ajouter", tok("chef"), content=f'{{"nom": "Infini", "prenom": "Test", "points": {points}}}',
-                 entetes=json_)
+    # --- AI12. Entrées : points d'un invité infinis ou hors bornes, XML géant dans un classeur
+    for points in ("Infinity", "NaN", "1e308", "1.5"):
+        r = post("/tournois/inscription", tok("chef"), entetes=json_,
+                 content=f'{{"tournoi_id": 999999, "nom_invite": "Infini", "points": {points}}}')
         ok(r.status_code == 422 and "input" not in r.json()["detail"][0], f"points {points} : 422 ({r.status_code})")
     r = post("/auth/inscription", json={"email": "long@test.fr", "mdp": "Secret-Trop-Long-" * 10, "prenom": "L", "nom": "L",
                                         "code_club": CODE, "consentement": True})
@@ -7702,5 +7819,255 @@ with TestClient(api.app) as anon:
         protections.ATTENTE_ENVOI, protections.DEBIT_ENVOI, protections.DERNIERE_PLACE, protections.PENALITE = reglages_g
         protections._lents.clear()
     securite.reinitialiser_limite()
+
+# =====================================================================
+# AJ. Lot 10 : données FFTT (API Smartping) chez une fausse API (signature vérifiée à chaque appel, aucun réseau) :
+#     cache de 20 h servi 24 h au plus en panne, relance, refus journalisé, plafond, interrupteur, champs gardés,
+#     pages publiques, registre tenu par la FFTT. Licenciés inventés.
+# =====================================================================
+securite.reinitialiser_limite()
+faux_fftt.vider()
+oublier_fftt()
+
+
+def ilya(heures):
+    return smartping._iso(smartping._maintenant() - timedelta(hours=heures))
+
+
+def indispo(f, *a, **k):
+    try:
+        f(*a, **k)
+    except smartping.Indisponible as e:
+        return str(e)
+    return None
+
+
+# --- Signature, horodatage, champs gardés
+tm_ = smartping.horodatage(datetime(2026, 12, 16, 7, 30, 5, 123456, tzinfo=timezone.utc))
+ok(tm_ == "20261216083005123", f"horodatage : heure de Paris, millisecondes {tm_}")
+sig = smartping.signer(tm_, MDP_FFTT)
+ok(re.fullmatch(r"[0-9a-f]{40}", sig) and sig != smartping.signer(tm_, "autre") and MDP_FFTT not in sig
+   and sig != smartping.signer("20261216083005124", MDP_FFTT), "signature HMAC-SHA1 : propre au timestamp et au mot de passe")
+brut_ = xml_fftt("licence", [{"idlicence": "1", "licence": "123", "nom": "N", "certif": "C", "natio": "E", "mutation": "1",
+                              "mail": "x@y.fr", "tel": "0600000000", "adresse": "1 rue X"}])
+ok(smartping._lire(brut_, "xml_licence_b") == [{"idlicence": "1", "licence": "123", "nom": "N"}],
+   "champs gardés : ni certificat, ni nationalité, ni mutation, ni coordonnées")
+ok(smartping._lire(xml_fftt("joueur", [{"licence": "1", "point": "500", "natio": "F", "grade": "JA1"}]), "xml_joueur")
+   == [{"licence": "1", "point": "500"}], "fiche joueur : ni nationalité ni grades")
+lu_ = smartping._lire('<?xml version="1.0" encoding="ISO-8859-1"?><liste><licence><nom>LÉA</nom></licence></liste>'
+                      .encode("latin-1"), "xml_licence_b")
+ok(lu_ == [{"nom": "LÉA"}], "réponse en ISO-8859-1")
+for mauvais in (b"<liste><licence>", b'<!DOCTYPE x [<!ENTITY a "b">]><liste>&a;</liste>'):
+    try:
+        smartping._lire(mauvais, "xml_licence_b")
+        ok(False, "XML illisible ou à entités refusé")
+    except smartping._Panne:
+        ok(True, "XML illisible ou à entités : panne")
+
+# --- Appels : cache frais (20 h), renouvelé ensuite, servi en panne jusqu'à 24 h
+licence_fftt("7310001", "CACHE", "Camille", 1234.5, 1200)
+faux_fftt.vider()
+r1, recu1 = smartping.lire("xml_licence_b", club=NUMERO)
+ok(faux_fftt.flux() == ["xml_licence_b"] and faux_fftt.appels[0][1] == {"club": NUMERO} and RECU.fullmatch(recu1),
+   "premier appel : signé, seul le numéro du club en paramètre")
+contenu_ = sql("SELECT contenu FROM fftt_cache")[0][0]
+ok(all(m not in contenu_ for m in ("certif", "natio", "mutation")), "cache : champs écartés jamais gardés")
+ok(smartping.lire("xml_licence_b", club=NUMERO) == (r1, recu1) and len(faux_fftt.appels) == 1, "moins de 20 h : du cache")
+sql("UPDATE fftt_cache SET recu = ?", (ilya(21),))
+faux_fftt.vider()
+_, recu2 = smartping.lire("xml_licence_b", club=NUMERO)
+ok(len(faux_fftt.appels) == 1 and recu2 != ilya(21), "plus de 20 h : renouvelé")
+sql("UPDATE fftt_cache SET recu = ?", (ilya(21),))
+faux_fftt.vider()
+faux_fftt.pannes.add("xml_licence_b")
+ok(smartping.lire("xml_licence_b", club=NUMERO)[1] == ilya(21) and len(faux_fftt.appels) == 2,
+   "panne (une relance) : cache de moins de 24 h servi, avec sa date")
+sql("UPDATE fftt_cache SET recu = ?", (ilya(25),))
+ok(indispo(smartping.lire, "xml_licence_b", club=NUMERO) == smartping.HORS_SERVICE, "panne, cache de plus de 24 h : indisponible")
+ok(smartping.purger() == 1 and sql("SELECT COUNT(*) FROM fftt_cache") == [(0,)], "tâche : réponses de plus de 24 h effacées")
+faux_fftt.vider()
+faux_fftt.reponses.extend([smartping._Panne("coupure"), xml_fftt("licence", [faux_fftt.licences["7310001"]])])
+ok(smartping.lire("xml_licence_b", club=NUMERO)[0][0]["nom"] == "CACHE" and len(faux_fftt.appels) == 2,
+   "panne passagère : relancé une fois")
+
+# --- Refus de la FFTT : journalisé (sans secret), pas de relance
+oublier_fftt()
+faux_fftt.vider()
+faux_fftt.reponses.append(xml_fftt("autorisation", [{"statut": "0", "motif": "Compte inconnu"}], racine=False))
+avant_j = sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'fftt_refus'")[0][0]
+ok(indispo(smartping.lire, "xml_licence_b", club=NUMERO) == smartping.HORS_SERVICE and len(faux_fftt.appels) == 1,
+   "refus : indisponible, sans relance")
+detail_ = sql("SELECT detail FROM journal_securite WHERE type = 'fftt_refus' ORDER BY id DESC LIMIT 1")
+ok(sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'fftt_refus'")[0][0] == avant_j + 1
+   and "Compte inconnu" in detail_[0][0] and MDP_FFTT not in detail_[0][0] and "SERIEDETEST" not in detail_[0][0],
+   f"refus journalisé (alerte), sans identifiant ni secret {detail_}")
+mauvais_mdp = os.environ["FFTT_MDP"]
+os.environ["FFTT_MDP"] = "faux-mot-de-passe"
+ok(indispo(smartping.lire, "xml_licence_b", club=NUMERO) == smartping.HORS_SERVICE, "mauvaise signature : refusée par l'API")
+os.environ["FFTT_MDP"] = mauvais_mdp
+
+# --- Non configuré, coupé par variable, plafond du jour
+for var, val in (("FFTT_SERIE", ""), ("FFTT_ACTIF", "0")):
+    avant_v = os.environ.get(var)
+    os.environ[var] = val
+    faux_fftt.vider()
+    ok(indispo(smartping.lire, "xml_licence_b", club=NUMERO) == smartping.NON_CONFIGURE and not faux_fftt.appels,
+       f"{var}={val!r} : aucun appel")
+    if avant_v is None:
+        os.environ.pop(var)
+    else:
+        os.environ[var] = avant_v
+smartping._etat.update(jour=date.today(), appels=smartping.MAX_JOUR)
+faux_fftt.vider()
+ok(indispo(smartping.lire, "xml_licence_b", club=NUMERO) == smartping.PLAFOND and not faux_fftt.appels,
+   "plafond du jour atteint : plus d'appel")
+smartping._etat["appels"] = 0
+
+# --- Un seul appel pour des demandes simultanées
+oublier_fftt()
+faux_fftt.vider()
+lent = smartping.transport
+smartping.transport = lambda url, params: (time.sleep(0.05), faux_fftt(url, params))[1]
+fils_f = [threading.Thread(target=smartping.lire, args=("xml_licence_b",), kwargs={"club": NUMERO}) for _ in range(5)]
+for f_ in fils_f:
+    f_.start()
+for f_ in fils_f:
+    f_.join(10)
+smartping.transport = lent
+ok(len(faux_fftt.appels) == 1, f"5 demandes simultanées : un seul appel ({len(faux_fftt.appels)})")
+
+with TestClient(api.app) as anon:
+    # --- Interrupteur de l'admin
+    r = get("/admin/fftt", tok("chef"))
+    ok(r.status_code == 200 and set(r.json()) == {"configure", "coupe", "registre", "appels_jour", "dernier_succes",
+                                                  "derniere_erreur", "numero"}
+       and (r.json()["configure"], r.json()["coupe"], r.json()["registre"], r.json()["numero"]) == (True, False, False, True)
+       and r.json()["appels_jour"] >= 1, f"état de l'accès FFTT {r.text}")
+    ok(MDP_FFTT not in r.text and "T999" not in r.text and "SERIEDETEST" not in r.text, "état : aucun identifiant")
+    for qui in ("bur", "ent", "mem"):
+        ok(get("/admin/fftt", tok(qui)).status_code == 403 and req("PUT", "/admin/fftt", tok(qui), json={"coupe": True}).status_code == 403,
+           f"{qui} : interrupteur réservé à l'admin")
+    ok(anon.get("/admin/fftt").status_code == 401, "état FFTT sans connexion : 401")
+    smartping.lire("xml_licence_b", club=NUMERO)
+    r = req("PUT", "/admin/fftt", tok("chef"), json={"coupe": True})
+    ok(r.status_code == 200 and r.json()["coupe"] is True and sql("SELECT COUNT(*) FROM fftt_cache") == [(0,)],
+       "coupé : cache vidé sur-le-champ")
+    ok(sql("SELECT detail, utilisateur_id FROM journal_securite WHERE type = 'fftt_coupe' ORDER BY id DESC LIMIT 1")
+       == [("coupées", U["chef"]["id"])], "coupure journalisée")
+    faux_fftt.vider()
+    cl_ = get("/classement", tok("mem")).json()
+    ok(cl_["maj"] is None and all(x["points"] is None and not x["classe"] for x in cl_["joueurs"]) and not faux_fftt.appels,
+       "coupé : classement sans points ni appel")
+    r = anon.get("/public/joueurs")
+    ok(r.status_code == 503 and r.json()["detail"] == smartping.COUPE, f"coupé : page publique indisponible {r.text}")
+    ok(indispo(smartping.lire, "xml_licence_b", club=NUMERO) == smartping.COUPE and not faux_fftt.appels, "coupé : aucun appel")
+    r = req("PUT", "/admin/fftt", tok("chef"), json={"coupe": False})
+    ok(r.status_code == 200 and r.json()["coupe"] is False and get("/classement", tok("mem")).json()["maj"] is not None,
+       "rétabli : données de nouveau servies")
+    ok(req("PUT", "/admin/fftt", tok("chef"), json={"coupe": "peut-être"}).status_code == 422, "interrupteur : booléen")
+
+    # --- Pages publiques : sans compte, club seul, identifiant FFTT (jamais la licence)
+    licence_fftt("7310002", "NONVALIDE", "Noé", 900, valide=False)
+    faux_fftt.fiches["7600001"] = {"xml_joueur": [{"licence": "7600001", "rangdep": "3", "rangreg": "40", "clnat": "900"}],
+                                   "xml_histo_classement": HISTO_API, "xml_partie_mysql": VALIDES_API, "xml_partie": SPID_API}
+    r = anon.get("/public/joueurs")
+    pj_ = r.json()
+    ok(r.status_code == 200 and set(pj_) == {"club", "source", "maj", "phase", "joueurs"} and pj_["club"] == "Club Test"
+       and pj_["source"] == "FFTT" and RECU.fullmatch(pj_["maj"]), f"liste publique {r.text[:200]}")
+    ok(all(set(x) == {"id", "prenom", "nom", "points", "clt", "categorie", "sexe", "classe", "progression"}
+           for x in pj_["joueurs"]), "liste publique : champs limités, aucune licence")
+    ok(not re.search(r"(?<!\d)(7600001|7310001)(?!\d)", r.text), "liste publique : aucun numéro de licence")
+    noms_ = [x["nom"] for x in pj_["joueurs"]]
+    pts_ = [x["points"] for x in pj_["joueurs"]]
+    ok("NONVALIDE" not in noms_ and "CACHE" in noms_ and "VUE" in noms_, "licences validées cette saison seulement")
+    ok(pts_ == sorted((p for p in pts_ if p is not None), reverse=True) + [None] * pts_.count(None), "par points, sans points à la fin")
+    va_ = next(x for x in pj_["joueurs"] if x["prenom"] == "Ana")
+    faux_fftt.vider()
+    r = anon.get(f"/public/joueurs/{va_['id']}")
+    fp_ = r.json()
+    ok(r.status_code == 200 and fp_["id"] == "97600001" and (fp_["points"], fp_["officiels"], fp_["progression"]) == (3000.0, 2950.0, 50.0)
+       and fp_["rangs"] == {"departement": 3, "region": 40, "national": 900} and len(fp_["phases"]) == 3
+       and len(fp_["parties"]) == 3 and fp_["bilan"] == {"victoires": 1, "defaites": 1} and fp_["incomplet"] is False
+       and (fp_["club"], fp_["source"]) == ("Club Test", "FFTT") and "licence" not in fp_, f"fiche publique {r.text[:300]}")
+    ok(faux_fftt.flux() == ["xml_joueur", "xml_histo_classement", "xml_partie_mysql", "xml_partie"]
+       and all(set(p_.values()) == {"7600001"} for _, p_ in faux_fftt.appels),
+       f"fiche : liste du club en cache, flux du joueur d'après sa seule licence {faux_fftt.appels}")
+    faux_fftt.vider()
+    ok(anon.get(f"/public/joueurs/{va_['id']}").json() == fp_ and not faux_fftt.appels, "fiche publique : du cache")
+    oublier_fftt()
+    faux_fftt.pannes.add("xml_partie")
+    fp2_ = anon.get(f"/public/joueurs/{va_['id']}").json()
+    ok(fp2_["incomplet"] is True and len(fp2_["parties"]) == 2 and fp2_["points"] == 3000.0,
+       "un flux en panne : fiche incomplète, le reste servi")
+    faux_fftt.vider()
+    for ident, statut in (("123", 404), ("97310002", 404), ("abc", 422), ("1" * 13, 422), ("-1", 422)):
+        ok(anon.get(f"/public/joueurs/{ident}").status_code == statut, f"fiche publique {ident} : {statut}")
+    ok(not [a for a in faux_fftt.appels if a[0] != "xml_licence_b"], "identifiant inconnu : aucun appel sur un tiers")
+    sql("UPDATE club SET numero_affiliation = NULL WHERE id = 1")
+    r = anon.get("/public/joueurs")
+    ok(r.status_code == 503 and r.json()["detail"] == smartping.SANS_NUMERO, "numéro d'affiliation manquant : 503 explicite")
+    ok(get("/admin/fftt", tok("chef")).json()["numero"] is False, "état : numéro manquant signalé")
+    sql("UPDATE club SET numero_affiliation = ? WHERE id = 1", (NUMERO,))
+
+    # --- Registre tenu par la FFTT (FFTT_REGISTRE=1, après l'accord écrit) : synchronisation d'un club à part
+    sql("INSERT INTO club (nom, numero_affiliation) VALUES ('Club Synchro', '00000001')")
+    CS = sql("SELECT id FROM club WHERE nom = 'Club Synchro'")[0][0]
+    for k_ in range(1, 6):
+        sql("INSERT INTO joueurs (club_id, club, licence, nom, prenom, points, actif) "
+            "VALUES (?, 'Club Synchro', ?, ?, 'Sam', NULL, 1)",
+            (CS, f"781000{k_}", f"SYNC{k_}"))
+    sql("INSERT INTO joueurs (club_id, nom, prenom, points, actif) VALUES (?, 'RAPPROCHE', 'Rita', NULL, 1)", (CS,))
+    sql("INSERT INTO joueurs (club_id, nom, prenom, points, type_licence, actif) "
+        "VALUES (?, 'BENEVOLE', 'Bea', NULL, 'non_licencie', 1)", (CS,))
+
+    def fftt_sync(licence, nom, prenom, valide=True, cat="S"):
+        return {"idlicence": f"9{licence}", "licence": licence, "nom": nom, "prenom": prenom, "sexe": "F", "cat": cat,
+                "type": "T", "validation": "01/09/2026" if valide else "", "point": "800", "pointm": "810"}
+
+    faux_fftt.clubs["00000001"] = ([fftt_sync(f"781000{k_}", f"SYNC{k_}", "Sam", cat="V40" if k_ == 1 else "S")
+                                    for k_ in range(1, 5)]
+                                   + [fftt_sync("7810006", "NEUF", "Nils"), fftt_sync("7810007", "RAPPROCHE", "Rita"),
+                                      fftt_sync("7810008", "PASVALIDE", "Paul", valide=False)])
+    oublier_fftt()
+    res_ = rl.synchroniser(CS)
+    ok(res_ == {"nouveaux": 1, "modifies": 4, "rapproches": 1, "reactives": 0, "absents": 1, "inchanges": 0, "erreurs": 0,
+                "applique": True}, f"synchronisation : nouveaux, mis à jour, rapproché, absent {res_}")
+    etat_cs = dict(sql("SELECT nom, actif FROM joueurs WHERE club_id = ?", (CS,)))
+    ok(etat_cs == {"SYNC1": 1, "SYNC2": 1, "SYNC3": 1, "SYNC4": 1, "SYNC5": 0, "NEUF": 1, "RAPPROCHE": 1, "BENEVOLE": 1},
+       f"absent du registre FFTT : inactif ; licence non validée : pas importée ; non-licencié intact {etat_cs}")
+    ok(sql("SELECT categorie, sexe, points FROM joueurs WHERE club_id = ? AND nom = 'SYNC1'", (CS,)) == [("V40", "F", None)]
+       and sql("SELECT licence FROM joueurs WHERE club_id = ? AND nom = 'RAPPROCHE'", (CS,)) == [("7810007",)],
+       "catégorie et sexe de la FFTT ; rapproché par le nom ; aucun point gardé")
+    ok(sql("SELECT utilisateur_id, nouveaux, desactives FROM imports WHERE club_id = ? ORDER BY id DESC LIMIT 1", (CS,))
+       == [(None, 1, 1)], "synchronisation journalisée comme un import (sans auteur)")
+    n_imports = sql("SELECT COUNT(*) FROM imports WHERE club_id = ?", (CS,))
+    oublier_fftt()
+    ok(rl.synchroniser(CS) == {"nouveaux": 0, "modifies": 0, "rapproches": 0, "reactives": 0, "absents": 0, "inchanges": 6,
+                               "erreurs": 0, "applique": True}
+       and sql("SELECT COUNT(*) FROM imports WHERE club_id = ?", (CS,)) == n_imports, "rien de neuf : rien d'écrit")
+    for liste_, motif in (([], "réponse vide"), ([fftt_sync("7810006", "NEUF", "Nils")], "trop d'absents")):
+        faux_fftt.clubs["00000001"] = liste_
+        oublier_fftt()
+        avant_cs = sql("SELECT id, actif, maj_le FROM joueurs WHERE club_id = ? ORDER BY id", (CS,))
+        ok(rl.synchroniser(CS)["applique"] is False
+           and sql("SELECT id, actif, maj_le FROM joueurs WHERE club_id = ? ORDER BY id", (CS,)) == avant_cs,
+           f"{motif} : rien d'appliqué")
+
+    os.environ["FFTT_REGISTRE"] = "1"
+    try:
+        r = importer(en_csv([CLUB] + lignes_u()))
+        ok(r.status_code == 409 and r.json()["detail"] == rl.PAR_FFTT, "registre FFTT : import de fichier refusé")
+        ok(get("/admin/licencies", tok("bur")).json()["par_fftt"] is True, "registre FFTT : signalé au bureau")
+        ok(get("/admin/fftt", tok("chef")).json()["registre"] is True, "état : registre tenu par la FFTT")
+        req("PUT", "/admin/fftt", tok("chef"), json={"coupe": True})
+        r = tache(TASKS)
+        ok(r.status_code == 200 and r.json()["fftt_registre"] == "indisponible", f"tâche : FFTT coupée, le reste fait {r.text}")
+        req("PUT", "/admin/fftt", tok("chef"), json={"coupe": False})
+        r = tache(TASKS)
+        ok(r.status_code == 200 and isinstance(r.json()["fftt_registre"]["applique"], bool), f"tâche : registre synchronisé {r.text}")
+    finally:
+        os.environ.pop("FFTT_REGISTRE")
+    ok(sql("SELECT COUNT(*) FROM joueurs WHERE points IS NOT NULL AND club_id = ?", (CS,)) == [(0,)]
+       and sql("SELECT COUNT(*) FROM points_historique") == [(0,)], "fin : aucun point de la FFTT gardé en base")
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

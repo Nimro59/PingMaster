@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { api, errMsg, useApi } from '@/hooks/useApi';
 import { useSession } from '@/hooks/useSession';
 import { useSubmit } from '@/hooks/useSubmit';
-import type { ClubInfo, Compte, Journal, Rattachement, Role } from '@/types';
+import type { ClubInfo, Compte, EtatFFTT, Journal, Rattachement, Role } from '@/types';
 import { ask, tell } from '@/utils/ask';
 import { dayLabel, hhmm, parseTs, search } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
@@ -181,7 +181,22 @@ export function useClubAdmin(isOn: boolean) {
       setData(d => (d ? { ...d, code_defini: true } : d));
     });
 
-  return { club: data, isLoad, isReady, err, reload: run, info, save, code, saveCode };
+  return { club: data, isLoad, isReady, err, reload: run, info, save, code, saveCode, fftt: useFFTT(isOn) };
+}
+
+// FFTT access: state, and the admin's switch (off: no call at all, cache emptied at once).
+function useFFTT(isOn: boolean) {
+  const path = isOn ? '/admin/fftt' : null;
+  const { data, setData, run } = useApi<EtatFFTT | null>(path, null);
+  const sw = useSubmit();
+  useLoad(path, run);
+
+  const setCoupe = (coupe: boolean) =>
+    sw.run(async () => {
+      setData(await api.put<EtatFFTT>('/admin/fftt', { coupe }));
+    });
+
+  return { etat: data, sw, setCoupe };
 }
 
 // Security log: the newest page, filtered by type, older pages appended on demand.

@@ -1,0 +1,344 @@
+"""Données de la FFTT (API Smartping 2.0) : appels signés, un par un et plafonnés, cache de 24 h, interrupteur.
+
+Seul ce serveur interroge l'API, avec les seuls paramètres du club : son numéro d'affiliation, les licences de ses
+joueurs et les identifiants renvoyés par l'API (dossier de demande, §8.2). Une réponse ne garde que les champs utilisés
+(§5) : ni certificat médical, ni nationalité, ni mutation, ni grades, ni coordonnées. Cache (table fftt_cache) renouvelé
+après 20 h et jamais servi au-delà de 24 h (CGU, art. 4.2) ; purgé par la tâche quotidienne et à chaque coupure.
+
+Variables d'environnement : FFTT_ID, FFTT_MDP, FFTT_SERIE (identifiants : jamais dans le code ni dans les journaux),
+FFTT_ACTIF=0 (tout couper), FFTT_REGISTRE=1 (registre des licenciés tenu par l'API, une fois l'accord écrit de la FFTT
+obtenu), FFTT_URL (adresse de l'API), FFTT_MAX_JOUR (appels par jour au plus).
+"""
+import hashlib
+import hmac
+import json
+import os
+import re
+import threading
+import time
+from datetime import date, datetime, timedelta, timezone
+from typing import Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+import requests
+from defusedxml import ElementTree
+
+import fftt
+import journal
+from database import get_db_connection
+from import_licencies import cle_licence
+
+PARIS = ZoneInfo("Europe/Paris")
+URL = (os.getenv("FFTT_URL") or "https://www.fftt.com/mobile/pxml").rstrip("/")
+FRAIS = timedelta(hours=20)
+GARDE = timedelta(hours=24)
+ESPACE = 0.3  # secondes au moins entre deux appels
+RELANCE = 2.0  # secondes avant l'unique relance d'un appel en panne
+DELAI = 10
+MAX_OCTETS = 2_000_000
+MAX_JOUR = int(os.getenv("FFTT_MAX_JOUR") or 1500)
+
+NON_CONFIGURE = "Données FFTT non configurées sur le serveur."
+COUPE = "Données FFTT coupées par l'administrateur."
+HORS_SERVICE = "Données FFTT momentanément indisponibles : réessaie plus tard."
+PLAFOND = "Données FFTT : trop d'appels aujourd'hui, réessaie demain."
+SANS_NUMERO = "Numéro d'affiliation du club manquant ou invalide (Admin › Club)."
+
+# Élément de chaque enregistrement et champs gardés, par flux
+CHAMPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
+    "xml_licence_b": ("licence", ("idlicence", "licence", "nom", "prenom", "sexe", "cat", "type", "validation",
+                                  "point", "pointm", "apointm", "initm")),
+    "xml_joueur": ("joueur", ("licence", "point", "valcla", "valinit", "apoint", "clast", "rangdep", "rangreg",
+                              "clnat")),
+    "xml_histo_classement": ("histo", ("saison", "phase", "point", "echelon", "place")),
+    "xml_partie_mysql": ("partie", ("idpartie", "date", "advnompre", "advclaof", "vd", "pointres", "coefchamp")),
+    "xml_partie": ("partie", ("idpartie", "date", "nom", "classement", "epreuve", "victoire", "forfait", "coefchamp")),
+}
+
+
+class Indisponible(Exception):
+    """Données FFTT inaccessibles ; le message s'affiche tel quel."""
+
+
+class _Panne(Exception):
+    """Réseau, statut HTTP ou XML illisible : une relance."""
+
+
+class _Refus(Exception):
+    """L'API refuse l'accès (identifiants, signature) : pas de relance."""
+
+
+def identifiants() -> Optional[Tuple[str, str, str]]:
+    ids = tuple((os.getenv(k) or "").strip() for k in ("FFTT_ID", "FFTT_MDP", "FFTT_SERIE"))
+    actif = (os.getenv("FFTT_ACTIF") or "1").strip() != "0"
+    return ids if actif and all(ids) else None  # type: ignore[return-value]
+
+
+def registre() -> bool:
+    return (os.getenv("FFTT_REGISTRE") or "").strip() == "1"
+
+
+def signer(tm: str, mdp: str) -> str:
+    """Timestamp signé (spécification §Conventions) : HMAC-SHA1 du timestamp, avec pour clé le MD5 hexadécimal du
+    mot de passe. Le mot de passe lui-même ne quitte jamais le serveur."""
+    cle = hashlib.md5(mdp.encode()).hexdigest()
+    return hmac.new(cle.encode(), tm.encode(), hashlib.sha1).hexdigest()
+
+
+def horodatage(maintenant: Optional[datetime] = None) -> str:
+    """AAAAMMJJHHMMSSmmm, heure de Paris."""
+    m = (maintenant or datetime.now(PARIS)).astimezone(PARIS)
+    return m.strftime("%Y%m%d%H%M%S") + f"{m.microsecond // 1000:03d}"
+
+
+def _http(url: str, params: Dict[str, str]) -> bytes:
+    try:
+        with requests.get(url, params=params, timeout=DELAI, stream=True, allow_redirects=False,
+                          headers={"User-Agent": "PingMaster"}) as r:
+            if r.status_code != 200:
+                raise _Panne(f"HTTP {r.status_code}")
+            contenu = r.raw.read(MAX_OCTETS + 1, decode_content=True)
+    except requests.RequestException as e:
+        # Jamais l'URL : elle porte le timestamp signé
+        raise _Panne(type(e).__name__) from None
+    if len(contenu) > MAX_OCTETS:
+        raise _Panne("réponse trop volumineuse")
+    return contenu
+
+
+transport: Callable[[str, Dict[str, str]], bytes] = _http  # remplacé dans les tests
+
+
+def _lire(contenu: bytes, script: str) -> List[dict]:
+    try:
+        racine = ElementTree.fromstring(contenu)
+    except Exception:
+        raise _Panne("XML illisible") from None
+    if racine.tag == "autorisation":
+        raise _Refus((racine.findtext("motif") or "accès refusé")[:80])
+    tag, garde = CHAMPS[script]
+    return [{c.tag: (c.text or "").strip()[:200] for c in e if c.tag in garde} for e in racine if e.tag == tag]
+
+
+_verrou = threading.Lock()  # un appel à la fois ; tenu pendant l'appel
+_etat = {"jour": None, "appels": 0, "dernier": 0.0, "erreur": None, "succes": None}
+
+
+def _appeler(script: str, params: Dict[str, str]) -> List[dict]:
+    """Sous _verrou. Une relance espacée après une panne ; jamais après un refus."""
+    ids = identifiants()
+    if ids is None:
+        raise Indisponible(NON_CONFIGURE)
+    ident, mdp, serie = ids
+    aujourdhui = date.today()
+    if _etat["jour"] != aujourdhui:
+        _etat.update(jour=aujourdhui, appels=0)
+    for essai in range(2):
+        if _etat["appels"] >= MAX_JOUR:
+            raise Indisponible(PLAFOND)
+        attente = ESPACE - (time.monotonic() - _etat["dernier"])
+        if attente > 0:
+            time.sleep(attente)
+        _etat["appels"] += 1
+        tm = horodatage()
+        try:
+            enregistrements = _lire(transport(f"{URL}/{script}.php",
+                                              {"serie": serie, "tm": tm, "tmc": signer(tm, mdp), "id": ident, **params}),
+                                    script)
+            _etat.update(dernier=time.monotonic(), succes=_iso(_maintenant()), erreur=None)
+            return enregistrements
+        except _Refus as e:
+            _etat.update(dernier=time.monotonic(), erreur=f"Refus de la FFTT : {e}")
+            print(f"[fftt] accès refusé ({script}) : {e}")
+            journal.noter("fftt_refus", detail=f"{script} : {e}")
+            raise Indisponible(HORS_SERVICE) from None
+        except _Panne as e:
+            _etat.update(dernier=time.monotonic(), erreur=f"{script} : {e}")
+            print(f"[fftt] panne ({script}, essai {essai + 1}) : {e}")
+            if essai == 0:
+                time.sleep(RELANCE)
+    raise Indisponible(HORS_SERVICE)
+
+
+def initialiser() -> bool:
+    """Initialisation du numéro de série (une seule fois, pour tout nouveau numéro) : vrai si l'accès est autorisé."""
+    ids = identifiants()
+    if ids is None:
+        raise Indisponible(NON_CONFIGURE)
+    ident, mdp, serie = ids
+    tm = horodatage()
+    contenu = transport(f"{URL}/xml_initialisation.php", {"serie": serie, "tm": tm, "tmc": signer(tm, mdp), "id": ident})
+    return ElementTree.fromstring(contenu).findtext("appli") == "1"
+
+
+# ---------------------------------------------------------------------------
+# Cache et interrupteur
+# ---------------------------------------------------------------------------
+def _maintenant() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(m: datetime) -> str:
+    return m.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _date(iso: str) -> datetime:
+    return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def _cle(script: str, params: Dict[str, str]) -> str:
+    return script + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+
+
+def _coupe(cursor) -> bool:
+    cursor.execute("SELECT valeur FROM reglages WHERE cle = 'fftt_coupe'")
+    r = cursor.fetchone()
+    return bool(r and r[0] == "1")
+
+
+def _consulter(cle: str) -> Tuple[bool, Optional[Tuple[List[dict], datetime]]]:
+    """(coupé, (enregistrements, reçu le) du cache ou None)."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        coupe = _coupe(cursor)
+        cursor.execute("SELECT contenu, recu FROM fftt_cache WHERE cle = ?", (cle,))
+        c = cursor.fetchone()
+        return coupe, (json.loads(c[0]), _date(c[1])) if c else None
+    finally:
+        conn.close()
+
+
+def _garder(cle: str, enregistrements: List[dict], recu: datetime):
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("INSERT INTO fftt_cache (cle, contenu, recu) VALUES (?, ?, ?) ON CONFLICT (cle) DO UPDATE "
+                       "SET contenu = excluded.contenu, recu = excluded.recu",
+                       (cle, json.dumps(enregistrements, ensure_ascii=False), _iso(recu)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def lire(script: str, **params: str) -> Tuple[List[dict], str]:
+    """(enregistrements, date de réception ISO) : du cache s'il a moins de 20 h, sinon de l'API ; si l'API est en
+    panne, du cache encore 24 h. Lève Indisponible sinon."""
+    cle = _cle(script, params)
+    coupe, en_cache = _consulter(cle)
+    if coupe:
+        raise Indisponible(COUPE)
+    if en_cache and _maintenant() - en_cache[1] < FRAIS:
+        return en_cache[0], _iso(en_cache[1])
+    with _verrou:
+        coupe, en_cache = _consulter(cle)  # rempli pendant l'attente du verrou ?
+        if coupe:
+            raise Indisponible(COUPE)
+        if en_cache and _maintenant() - en_cache[1] < FRAIS:
+            return en_cache[0], _iso(en_cache[1])
+        try:
+            enregistrements = _appeler(script, params)
+        except Indisponible:
+            if en_cache and _maintenant() - en_cache[1] < GARDE:
+                return en_cache[0], _iso(en_cache[1])
+            raise
+        recu = _maintenant()
+        _garder(cle, enregistrements, recu)
+        return enregistrements, _iso(recu)
+
+
+def purger() -> int:
+    """Supprime les réponses de plus de 24 h (tâche quotidienne)."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM fftt_cache WHERE recu < ?", (_iso(_maintenant() - GARDE),))
+        n = cursor.rowcount
+        conn.commit()
+        return n
+    finally:
+        conn.close()
+
+
+def couper(coupe: bool):
+    """Interrupteur de l'admin : coupé, plus aucun appel et le cache est vidé sur-le-champ."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("INSERT INTO reglages (cle, valeur) VALUES ('fftt_coupe', ?) ON CONFLICT (cle) DO UPDATE "
+                       "SET valeur = excluded.valeur", ("1" if coupe else "0",))
+        if coupe:
+            cursor.execute("DELETE FROM fftt_cache")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def etat(cursor) -> dict:
+    return {"configure": identifiants() is not None, "coupe": _coupe(cursor), "registre": registre(),
+            "appels_jour": _etat["appels"] if _etat["jour"] == date.today() else 0,
+            "dernier_succes": _etat["succes"], "derniere_erreur": _etat["erreur"]}
+
+
+# ---------------------------------------------------------------------------
+# Données du club
+# ---------------------------------------------------------------------------
+def numero_club(cursor, club_id: int) -> Optional[str]:
+    cursor.execute("SELECT numero_affiliation FROM club WHERE id = ?", (club_id,))
+    r = cursor.fetchone()
+    numero = re.sub(r"\s", "", (r[0] or "") if r else "")
+    return numero if re.fullmatch(r"\d{8}", numero) else None
+
+
+def licencies(cursor, club_id: int) -> Tuple[List[dict], str]:
+    """Licenciés du club selon la FFTT (fftt.licencie), actifs ou non, et date de réception."""
+    numero = numero_club(cursor, club_id)
+    if numero is None:
+        raise Indisponible(SANS_NUMERO)
+    enregistrements, recu = lire("xml_licence_b", club=numero)
+    return [fftt.licencie(r) for r in enregistrements if r.get("licence")], recu
+
+
+def officiels(cursor, club_id: int) -> Tuple[Dict[str, dict], Optional[str]]:
+    """Licenciés FFTT du club par clé de licence, et date de réception ; ({}, None) si indisponibles."""
+    try:
+        liste, recu = licencies(cursor, club_id)
+    except Indisponible:
+        return {}, None
+    return {cle_licence(o["licence"]): o for o in liste}, recu
+
+
+def avec_points(cursor, club_id: int, joueurs: List[dict]) -> Optional[str]:
+    """Points de la FFTT dans chaque joueur (d'après son numéro de licence ; aucun s'il est inconnu de la FFTT ou si
+    les données sont indisponibles) ; renvoie la date de réception."""
+    par_licence, recu = officiels(cursor, club_id)
+    for j in joueurs:
+        o = par_licence.get(cle_licence(j.get("licence")))
+        j["points"] = o["points"] if o else None
+    return recu
+
+
+def fiche(cursor, club_id: int, ident: str) -> dict:
+    """Fiche FFTT d'un licencié actif du club, désigné par l'identifiant FFTT (jamais par sa licence). LookupError si
+    inconnu ; données secondaires manquantes (incomplet) si un flux est indisponible."""
+    liste, recu = licencies(cursor, club_id)
+    o = next((x for x in liste if x["id"] == ident and x["actif"]), None)
+    if o is None:
+        raise LookupError(ident)
+    lic = o["licence"]
+    morceaux: Dict[str, List[dict]] = {}
+    incomplet = False
+    for script, param in (("xml_joueur", "licence"), ("xml_histo_classement", "numlic"),
+                          ("xml_partie_mysql", "licence"), ("xml_partie", "numlic")):
+        try:
+            morceaux[script], _ = lire(script, **{param: lic})
+        except Indisponible:
+            morceaux[script], incomplet = [], True
+    joueur = morceaux["xml_joueur"][0] if morceaux["xml_joueur"] else None
+    return {**fftt.fiche(o, joueur, morceaux["xml_histo_classement"], morceaux["xml_partie_mysql"],
+                         morceaux["xml_partie"]), "maj": recu, "incomplet": incomplet}
+
+
+if __name__ == "__main__":
+    # Nouveau numéro de série (FFTT_SERIE) : à initialiser une fois, avant toute mise en service
+    print("Accès autorisé" if initialiser() else "Accès refusé")

@@ -1,4 +1,4 @@
-import type { Phase, TypeLicence } from '@/types';
+import type { TypeLicence } from '@/types';
 
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const JOURS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
@@ -92,20 +92,29 @@ export const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 export const stamp = (d: Date) =>
   `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
+// Reception time of the FFTT data (ISO, UTC): the FFTT terms ask for the source next to its data.
+export function sourceFFTT(maj?: string | null) {
+  const d = maj ? new Date(maj) : null;
+  return d && !Number.isNaN(d.getTime()) ? `Source : FFTT · données du ${stamp(d)}` : 'Source : FFTT';
+}
+
 export const ptsLabel = (p?: number | null, unit = false) =>
   p == null ? 'NC' : `${Math.round(p)}${unit ? ' pts' : ''}`;
 
 export const cltLabel = (c?: number | null) => (c == null ? 'NC' : String(c));
+
+// Points won or lost in one match: one decimal (+12,5).
+export function deltaDec(d?: number | null) {
+  if (d == null) return '—';
+  const r = Math.round(d * 10) / 10;
+  return `${r > 0 ? '+' : ''}${String(r || 0).replace('.', ',')}`;
+}
 
 export function deltaLabel(d?: number | null) {
   if (d == null) return '—';
   const r = Math.round(d);
   return r > 0 ? `+${r}` : String(r || 0);
 }
-
-// The progression reference falls inside the phase when the first import came during it.
-export const sinceLabel = (depuis: string | null, phase: Phase) =>
-  depuis && depuis >= phase.debut ? `depuis le ${ddmm(depuis)}` : null;
 
 export const TYPE_LABEL: Record<TypeLicence, string> = {
   competition: 'Compétition',

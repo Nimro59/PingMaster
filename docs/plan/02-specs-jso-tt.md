@@ -64,6 +64,10 @@ Premier admin : le compte inscrit avec l'e-mail défini dans la variable Render 
 | 6 | Tournoi interne complet | Non |
 | 7 | Vie du club (compléments) | Non |
 | 8 | Accès iPhone (version web) et diffusion au club | Non |
+| 9 | Analyse vidéo de la balle (traceur) | Non |
+| 10 | Données FFTT : socle Smartping et joueurs | Non |
+| 11 | Données FFTT : championnat par équipes | Non |
+| 12 | Données FFTT : critérium fédéral | Non |
 
 ---
 
@@ -310,6 +314,18 @@ Réalisé le 12/12/2026 : vitesse, effet estimé et rebonds, calage sur les coin
 
 ---
 
+### Lot 10 — Données FFTT : socle Smartping et joueurs
+
+- **But** : les points, le classement et les parties des joueurs viennent de l'API Smartping de la FFTT (accès accordé le 15/12/2026, valable jusqu'au 15/12/2028), plus d'un fichier.
+- **Socle** : appels signés par le serveur seulement, cache de 24 h au plus, plafond d'appels, interrupteur de l'admin, source FFTT affichée.
+- **Joueurs** : classement du club et fiches avec les points de la FFTT ; pages publiques sans compte « Joueurs du club » et fiche FFTT (points, rangs, points par phase, parties), limitées au club, sans numéro de licence.
+- **Mode prudent** en attendant l'accord écrit de la FFTT sur le registre minimal et les usages internes : la liste des licenciés reste importée du fichier du club, sans les points ; `FFTT_REGISTRE=1` la fera tenir par l'API.
+- Ensuite : lot 11, championnat par équipes (poules, résultats, feuilles ; usages internes à l'accord de la FFTT) ; lot 12, critérium fédéral.
+
+Réalisé le 16/12/2026 : module Smartping et cache, classement et fiches avec les points de la FFTT, pages publiques des joueurs, interrupteur dans Admin › Club, import sans points, registre prêt mais éteint ; décisions, mise en service et essais : `docs/plan/13-plan-lot10.md`.
+
+---
+
 ## 4. Qualité et exploitation (au fil des lots)
 
 - **Intégration continue** : workflow GitHub Actions (gratuit) qui lance `tests/test_api.py`, `tsc` et `lint` à chaque push.
@@ -343,3 +359,6 @@ Réalisé le 12/12/2026 : vitesse, effet estimé et rebonds, calage sur les coin
 - [x] Photos dans l'app dès le lot 7 ou plus tard ? → Plus tard, dans un lot à part (12/11/2026) ; le droit à l'image est recueilli dès le lot 7.
 - [x] Hébergeur de la version web. → Render, site statique (13/11/2026) : `render.yaml`.
 - [ ] Données FFTT (si l'API est accordée) : les CGU excluent les « espaces réservés » ; décider si ces écrans restent visibles sans compte, ou faire valider le fonctionnement par la FFTT.
+- [ ] Accord écrit de la FFTT sur le registre minimal des licenciés et les usages internes (mutation, étranger, grades), demandé le 16/12/2026 : à l'accord, `FFTT_REGISTRE=1` sur Render (lot 10) et usages internes au lot 11.
+- [ ] Type de licence `A` renvoyé par la FFTT (ni `T` ni `P`) : sens à confirmer.
+- [ ] Points des compositions (R10) et des têtes de série : situation mensuelle (`pointm`, choix actuel) ou points officiels de la phase (`point`) ?

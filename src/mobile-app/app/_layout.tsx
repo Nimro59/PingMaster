@@ -16,8 +16,9 @@ export const unstable_settings = {
   anchor: '(tabs)',
 };
 
-// Pages open to everyone show at once, without waiting for the server to wake up.
-const PUBLIC = ['/installer', '/analyse', '/confidentialite'];
+// Pages open to everyone show at once, without waiting for the server to wake up (/public: FFTT pages, no account).
+const PUBLIC = ['/installer', '/analyse', '/confidentialite', '/public'];
+const isPublic = (path: string) => PUBLIC.some(p => path === p || path.startsWith(`${p}/`));
 
 const navTheme = {
   ...DarkTheme,
@@ -72,7 +73,7 @@ function RootStack() {
     router.push('/qui');
   }, [isAuth, isNew, clearNew, router]);
 
-  if (!isReady && !PUBLIC.includes(path)) {
+  if (!isReady && !isPublic(path)) {
     return (
       <View style={s.boot}>
         {err ? (
@@ -130,6 +131,8 @@ function RootStack() {
       <Stack.Screen name="confidentialite" />
       <Stack.Screen name="installer" />
       <Stack.Screen name="analyse" />
+      <Stack.Screen name="public/joueurs" />
+      <Stack.Screen name="public/joueur/[id]" />
     </Stack>
   );
 }

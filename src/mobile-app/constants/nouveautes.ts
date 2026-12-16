@@ -3,6 +3,16 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot10',
+    date: '16/12/2026',
+    titre: 'Points officiels de la FFTT',
+    items: [
+      'Points, classement et progression viennent maintenant de la FFTT, mis à jour chaque jour : plus besoin d’import pour les points.',
+      'Fiche FFTT de chaque joueur (depuis sa fiche) : points par phase, rangs départemental, régional et national, parties de la saison avec les points gagnés ou perdus.',
+      'Page « Joueurs du club » ouverte sans compte, à partager : les licenciés de la saison par points.',
+    ],
+  },
+  {
     cle: 'lot9',
     date: '12/12/2026',
     titre: 'Analyse vidéo de la balle',

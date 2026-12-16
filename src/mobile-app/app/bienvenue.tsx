@@ -168,6 +168,9 @@ export default function Bienvenue() {
               ? 'Mot de passe oublié ? Demande à un administrateur du club un mot de passe temporaire (valable 72 heures).'
               : 'Ton compte sera rattaché au club. Tu pourras ensuite le relier à ta licence.'}
           </Text>
+          <Text style={[s.link, s.help]} accessibilityRole="link" onPress={() => router.push('/public/joueurs')}>
+            Voir les joueurs du club et leurs points FFTT
+          </Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>

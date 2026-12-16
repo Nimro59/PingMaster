@@ -2,6 +2,39 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.13.0] — Lot 10 : données de la FFTT (socle Smartping et joueurs) — 2026-12-16
+
+**Pas de nouvel APK** : `eas update` pour Android, le site web se reconstruit au push. L'API passe en 1.13.0
+(1.12.0 : audit de sécurité), sans nouvelle dépendance. À configurer **avant le push** : variables Render
+`FFTT_ID`, `FFTT_MDP`, `FFTT_SERIE` (sans elles, points « momentanément indisponibles ») et numéro d'affiliation
+du club (Admin › Club). Décisions, mise en service et essais : `docs/plan/13-plan-lot10.md`.
+
+### Serveur
+- `smartping.py` : appels signés à l'API Smartping 2.0 (HMAC-SHA1), un à la fois, espacés, plafonnés par jour,
+  une relance après une panne ; réponses réduites aux champs utilisés ; cache `fftt_cache` renouvelé après 20 h et
+  jamais servi au-delà de 24 h ; refus de la FFTT au journal de sécurité, sans identifiants.
+- Migration 13 « fftt » : tables `fftt_cache` et `reglages` ; `joueurs.points` mis à `NULL` et
+  `points_historique` vidée : les points viennent de la seule FFTT (CGU, art. 4.1).
+- `GET /classement`, `/joueurs`, `/joueurs/{id}`, championnat (contrôles, compositions) et seeding des tournois :
+  points, classement (points officiels) et progression de la phase de la FFTT, d'après la licence ; `fftt_id` ouvre
+  la fiche FFTT ; `maj` = réception des données. La fiche du club perd `phases`, `historique` et `depuis`.
+- Pages publiques sans compte : `GET /public/joueurs` (licences validées de la saison, par points) et
+  `GET /public/joueurs/{id}` (identifiant FFTT, jamais la licence : points mensuels, officiels, de début de saison,
+  rangs, points par phase, parties de la saison et bilan).
+- `GET`/`PUT /admin/fftt` : état de l'accès et interrupteur de l'admin (coupé : plus d'appel, cache vidé).
+- Import de licenciés : colonnes de points et de classement ignorées (avertissement), plus d'historique ; barème des
+  points retiré de `fftt.py`. Registre tenu par la FFTT prêt mais éteint (`FFTT_REGISTRE=1` après l'accord écrit :
+  synchronisation quotidienne, import de fichier en `409`).
+- Tâche quotidienne : `fftt_purges` (réponses de plus de 24 h) et, avec le registre, `fftt_registre`.
+
+### Application
+- Pages publiques « Joueurs du club » (`/public/joueurs`, recherche, rang, points, progression) et fiche FFTT
+  (`/public/joueur/{id}` : points, rangs, points par phase, parties) ; lien depuis Bienvenue et la fiche joueur.
+- Stats et fiche joueur : « Source : FFTT · données du … » ; tuiles Points, Classement (officiels), Progression.
+- Admin › Club : bloc « Données de la FFTT » (interrupteur, état, appels du jour, dernière erreur).
+- Licenciés : import sans points ; « Dernière mise à jour par la FFTT » quand le registre est tenu par l'API.
+- Confidentialité (partie « Données de la FFTT ») et « Quoi de neuf » mis à jour.
+
 ## Lot 9 : analyse vidéo de la balle — 2026-12-12
 
 **API inchangée (1.11.0), pas de nouvel APK** : le site web se reconstruit au push, `eas update` pour Android.

@@ -51,10 +51,12 @@ export type DernierImport = {
   par: string | null;
 };
 
+// par_fftt: the register follows the FFTT (FFTT_REGISTRE on the server), file import disabled.
 export type Licencies = {
   licencies: Licencie[];
   dernier_import: DernierImport | null;
   sans_categorie: number;
+  par_fftt: boolean;
 };
 
 export type NonLicencie = {
@@ -73,16 +75,7 @@ export type LicencieModif = {
   actif?: boolean;
 };
 
-export type ChampLu =
-  | 'licence'
-  | 'nom'
-  | 'prenom'
-  | 'sexe'
-  | 'categorie'
-  | 'points'
-  | 'classement'
-  | 'type_licence'
-  | 'naissance';
+export type ChampLu = 'licence' | 'nom' | 'prenom' | 'sexe' | 'categorie' | 'type_licence' | 'naissance';
 
 export type ImportFichier = {
   format: 'xlsx' | 'csv';
@@ -102,7 +95,6 @@ export type ImportResume = {
   absents: number;
   inchanges: number;
   erreurs: number;
-  historique: number;
 };
 
 export type ImportNouveau = {
@@ -113,10 +105,9 @@ export type ImportNouveau = {
   sexe: string | null;
   categorie: string | null;
   type_licence: Exclude<TypeLicence, 'non_licencie'> | null;
-  points: number | null;
 };
 
-type Etat = Pick<Licencie, 'licence' | 'nom' | 'prenom' | 'sexe' | 'categorie' | 'type_licence' | 'points' | 'actif'>;
+type Etat = Pick<Licencie, 'licence' | 'nom' | 'prenom' | 'sexe' | 'categorie' | 'type_licence' | 'actif'>;
 
 export type Changements = { [K in keyof Etat]?: [Etat[K], Etat[K]] };
 
@@ -161,11 +152,13 @@ export type Phase = {
   fin: string;
 };
 
+// From the FFTT: progression = monthly points minus the official points of the phase; fftt_id opens the FFTT card
+// (licence validated this season).
 export type Sportif = {
   classe: boolean;
   clt: number | null;
   progression: number | null;
-  depuis: string | null;
+  fftt_id: string | null;
 };
 
 export type ClassementJoueur = Sportif & {
@@ -190,8 +183,6 @@ export type PhasePoints = {
   points: number;
   delta: number | null;
 };
-
-export type PointsPt = { date: string; points: number };
 
 // GET /moi : équipes de la phase en cours (capitaine, ou un licencié rattaché dans l'effectif).
 export type Equipe = { id: number; nom: string; numero: number; capitaine: boolean };
@@ -226,11 +217,68 @@ export type Fiche = Sportif & {
   actif: boolean;
   rang: number | null;
   phase: Phase;
-  phases: PhasePoints[];
-  historique: PointsPt[];
+  maj: string | null;
   assiduite?: Assid | null;
   tournois: FicheTournoi[];
   equipes: FicheEquipe[];
+};
+
+// Public FFTT pages (no account): club players by points, and each one's FFTT card. id = FFTT id, never the licence.
+export type JoueurFFTT = {
+  id: string;
+  prenom: string;
+  nom: string;
+  points: number | null;
+  clt: number | null;
+  categorie: string | null;
+  sexe: string | null;
+  classe: boolean;
+  progression: number | null;
+};
+
+export type JoueursFFTT = {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  phase: Phase;
+  joueurs: JoueurFFTT[];
+};
+
+export type PartieFFTT = {
+  date: string | null;
+  adversaire: string;
+  classement: string;
+  epreuve: string;
+  victoire: boolean;
+  forfait: boolean;
+  points: number | null;
+  coefficient: number | null;
+};
+
+export type FicheFFTT = JoueurFFTT & {
+  type_licence: TypeLicence | null;
+  officiels: number | null;
+  initiaux: number | null;
+  saison: number | null;
+  rangs: { departement: number | null; region: number | null; national: number | null } | null;
+  phases: PhasePoints[];
+  parties: PartieFFTT[];
+  bilan: { victoires: number; defaites: number };
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  incomplet: boolean;
+  phase: Phase;
+};
+
+export type EtatFFTT = {
+  configure: boolean;
+  coupe: boolean;
+  registre: boolean;
+  appels_jour: number;
+  dernier_succes: string | null;
+  derniere_erreur: string | null;
+  numero: boolean;
 };
 
 // resultats and tournoi: automatic posts (championship, internal tournament), shown under Sportif.

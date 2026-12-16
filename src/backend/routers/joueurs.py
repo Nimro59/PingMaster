@@ -1,22 +1,23 @@
 """Joueurs : liste, classement du club, fiche et statistiques individuelles.
-Les champs renvoyés suivent comptes.Regard (licences, assiduité des mineurs, joueurs inactifs)."""
-from collections import defaultdict
-from typing import Dict, List, Literal, Optional, Tuple
+Les champs renvoyés suivent comptes.Regard (licences, assiduité des mineurs, joueurs inactifs). Points, classement et
+progression viennent de la FFTT (smartping.py), d'après le numéro de licence ; fftt_id ouvre la fiche FFTT publique."""
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 import entrainements as ent
+import smartping
 from comptes import horodatage, regard
 from database import INTEGRITY_ERRORS, get_db_connection, one, rows, verrou_club
-from fftt import Phase, arrondi, clt, est_classe, phase_de, points_par_phase, progression
+from fftt import Phase, clt, est_classe, phase_de
+from import_licencies import cle_licence
 from routers import licencies
 from securite import exiger, utilisateur_courant
 
 router = APIRouter(dependencies=[Depends(utilisateur_courant)])
 
-CHAMPS = "id, licence, nom, prenom, points, club, sexe, categorie, type_licence, actif"
-PAR_POINTS = "points IS NULL, points DESC"  # joueurs sans points en dernier, sur les deux moteurs
+CHAMPS = "id, licence, nom, prenom, club, sexe, categorie, type_licence, actif"
 INTROUVABLE = "Joueur introuvable"
 
 
@@ -24,7 +25,6 @@ class JoueurInput(BaseModel):
     licence: Optional[str] = Field(None, max_length=20)
     nom: str = Field(min_length=1, max_length=100)
     prenom: str = Field(min_length=1, max_length=100)
-    points: float = Field(500.0, ge=0, le=5000, allow_inf_nan=False)
     club: Optional[str] = Field(None, max_length=100)
     sexe: Optional[str] = Field(None, max_length=40)
     categorie: Optional[str] = Field(None, max_length=40)
@@ -32,27 +32,28 @@ class JoueurInput(BaseModel):
 
 
 
-def _phase(p: Phase) -> dict:
+def phase_json(p: Phase) -> dict:
     return {"saison": p.saison, "numero": p.numero, "debut": p.debut.isoformat(), "fin": p.fin.isoformat()}
 
 
-def _historiques(cursor, club_id: int, joueur_id: Optional[int] = None) -> Dict[int, List[Tuple[str, float]]]:
-    """[(date, points)] de chaque joueur, triés par date."""
-    filtre, params = (" AND joueur_id = ?", (club_id, joueur_id)) if joueur_id is not None else ("", (club_id,))
-    cursor.execute(f"SELECT joueur_id, date, points FROM points_historique WHERE club_id = ?{filtre} ORDER BY date, id",
-                   params)
-    res: Dict[int, List[Tuple[str, float]]] = defaultdict(list)
-    for jid, jour, points in cursor.fetchall():
-        res[jid].append((jour, round(points, 2)))
-    return res
+def par_points(j: dict):
+    """Joueurs sans points en dernier."""
+    return (j["points"] is None, -(j["points"] or 0))
 
 
-def _sportif(j: dict, historique: List[Tuple[str, float]], phase: Phase) -> dict:
-    """Classement et progression de la phase, seulement pour un joueur classé (sinon vides)."""
-    classe = est_classe(j)
-    prog = progression(arrondi(j["points"]), historique, phase.debut) if classe else None
-    return {"classe": classe, "clt": clt(arrondi(j["points"])) if classe else None,
-            "progression": prog[0] if prog else None, "depuis": prog[1] if prog else None}
+def _sportif(cursor, club_id: int, joueurs: List[dict]) -> Optional[str]:
+    """Données FFTT de chaque joueur : points, classé ou non, classement (points officiels de la phase), progression
+    depuis le début de la phase, identifiant de la fiche FFTT (licence validée cette saison). Renvoie la date de
+    réception, None si les données sont indisponibles."""
+    par_licence, recu = smartping.officiels(cursor, club_id)
+    for j in joueurs:
+        o = par_licence.get(cle_licence(j["licence"])) if j["licence"] else None
+        j["points"] = o["points"] if o else None
+        classe = est_classe(j)
+        j.update(classe=classe, clt=o["clt"] if o and classe else (clt(j["points"]) if classe else None),
+                 progression=o["progression"] if o and classe else None,
+                 fftt_id=o["id"] if o and o["actif"] else None)
+    return recu
 
 
 @router.get("/joueurs")
@@ -61,11 +62,10 @@ def get_tous_les_joueurs(u: dict = Depends(utilisateur_courant)):
     cursor = conn.cursor()
     try:
         vue = regard(cursor, u)
-        cursor.execute(
-            f"SELECT {CHAMPS} FROM joueurs WHERE club_id = ? AND actif = 1 ORDER BY {PAR_POINTS}, nom ASC",
-            (u["club_id"],),
-        )
-        return [vue.filtrer(licencies.fiche(j)) for j in rows(cursor)]
+        cursor.execute(f"SELECT {CHAMPS} FROM joueurs WHERE club_id = ? AND actif = 1 ORDER BY nom ASC", (u["club_id"],))
+        joueurs = [licencies.fiche(j) for j in rows(cursor)]
+        smartping.avec_points(cursor, u["club_id"], joueurs)
+        return [vue.filtrer(j) for j in sorted(joueurs, key=par_points)]
     finally:
         conn.close()
 
@@ -82,7 +82,9 @@ def get_joueur_par_nom(nom: str, u: dict = Depends(utilisateur_courant)):
         joueur = one(cursor)
         if joueur is None:
             raise HTTPException(status_code=404, detail=INTROUVABLE)
-        return regard(cursor, u).filtrer(licencies.fiche(joueur))
+        res = licencies.fiche(joueur)
+        smartping.avec_points(cursor, u["club_id"], [res])
+        return regard(cursor, u).filtrer(res)
     finally:
         conn.close()
 
@@ -90,40 +92,36 @@ def get_joueur_par_nom(nom: str, u: dict = Depends(utilisateur_courant)):
 @router.get("/classement")
 def get_classement(u: dict = Depends(utilisateur_courant)):
     """Joueurs actifs du club par points (sans points en dernier), avec la progression de la phase en cours.
-    classe = false : non-licencié, licence loisir ou points inconnus (hors classement par points)."""
+    classe = false : non-licencié, licence loisir ou points inconnus (hors classement par points). maj : réception
+    des données FFTT (None : indisponibles)."""
     phase = phase_de(licencies.aujourdhui())
     club_id = u["club_id"]
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
         vue = regard(cursor, u)
-        cursor.execute(
-            "SELECT id, nom, prenom, points, categorie, sexe, type_licence, actif FROM joueurs "
-            f"WHERE club_id = ? AND actif = 1 ORDER BY {PAR_POINTS}, LOWER(nom), LOWER(prenom), id",
-            (club_id,),
-        )
+        cursor.execute("SELECT id, licence, nom, prenom, categorie, sexe, type_licence, actif FROM joueurs "
+                       "WHERE club_id = ? AND actif = 1 ORDER BY LOWER(nom), LOWER(prenom), id", (club_id,))
         joueurs = rows(cursor)
-        historiques = _historiques(cursor, club_id)
+        maj = _sportif(cursor, club_id, joueurs)
         stats = ent.assiduites(cursor, club_id)
-        cursor.execute("SELECT date FROM imports WHERE club_id = ? ORDER BY id DESC LIMIT 1", (club_id,))
-        maj = cursor.fetchone()
     finally:
         conn.close()
     return {
-        "phase": _phase(phase),
-        "maj": maj[0] if maj else None,
+        "phase": phase_json(phase),
+        "maj": maj,
         "joueurs": [vue.filtrer({
-            "id": j["id"], "nom": j["nom"], "prenom": j["prenom"], "points": arrondi(j["points"]),
-            "categorie": j["categorie"], "sexe": j["sexe"], **_sportif(j, historiques.get(j["id"], []), phase),
+            **{k: j[k] for k in ("id", "nom", "prenom", "points", "categorie", "sexe", "classe", "clt", "progression",
+                                 "fftt_id")},
             "assiduite": stats.get(j["id"]),
-        }) for j in joueurs],
+        }) for j in sorted(joueurs, key=par_points)],
     }
 
 
 @router.get("/joueurs/{joueur_id}")
 def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
-    """Fiche d'un joueur : points, classement, rang parmi les classés, progression, une valeur par phase,
-    historique des points, assiduité, tournois joués, équipes de la saison (rencontres jouées dans chacune)."""
+    """Fiche d'un joueur : points, classement, rang parmi les classés, progression (FFTT), assiduité, tournois joués,
+    équipes de la saison (rencontres jouées dans chacune). Historique et parties : fiche FFTT (fftt_id)."""
     phase = phase_de(licencies.aujourdhui())
     club_id = u["club_id"]
     conn = get_db_connection()
@@ -134,9 +132,10 @@ def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
         vue = regard(cursor, u)
         if not j or not vue.voit_fiche(j):
             raise HTTPException(status_code=404, detail=INTROUVABLE)
-        historique = _historiques(cursor, club_id, joueur_id)[joueur_id]
-        cursor.execute("SELECT points, type_licence, actif FROM joueurs WHERE club_id = ? AND actif = 1", (club_id,))
-        classes = [arrondi(r["points"]) for r in rows(cursor) if est_classe(r)]
+        cursor.execute("SELECT id, licence, type_licence, actif FROM joueurs WHERE club_id = ? AND actif = 1", (club_id,))
+        actifs = rows(cursor)
+        maj = _sportif(cursor, club_id, actifs + [j])
+        classes = [r["points"] for r in actifs if r["classe"]]
         cursor.execute("""
             SELECT t.id, t.nom, t.date, t.status, pt.place
             FROM participants_tournoi pt JOIN tournois t ON t.id = pt.tournoi_id
@@ -148,14 +147,11 @@ def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
         equipes = _equipes(cursor, club_id, joueur_id)
     finally:
         conn.close()
-    sportif = _sportif(j, historique, phase)
-    points = arrondi(j["points"])
     return vue.filtrer({
-        **licencies.fiche(j), **sportif,
-        "rang": 1 + sum(p > points for p in classes) if sportif["classe"] else None,
-        "phase": _phase(phase),
-        "phases": points_par_phase(historique),
-        "historique": [{"date": d, "points": p} for d, p in historique],
+        **licencies.fiche(j),
+        "rang": 1 + sum(p > j["points"] for p in classes) if j["classe"] else None,
+        "phase": phase_json(phase),
+        "maj": maj,
         "assiduite": assiduite,
         "tournois": tournois,
         "equipes": equipes,
@@ -188,7 +184,7 @@ def ajouter_joueur(joueur: JoueurInput, u: dict = Depends(exiger("bureau"))):
     try:
         verrou_club(cursor, u["club_id"])
         nouvel_id = licencies.creer_joueur(cursor, u["club_id"], joueur.nom, joueur.prenom, licence=joueur.licence,
-                                           points=joueur.points, club=joueur.club, sexe=joueur.sexe,
+                                           club=joueur.club, sexe=joueur.sexe,
                                            categorie=joueur.categorie, type_licence=joueur.type_licence)
         conn.commit()
     except INTEGRITY_ERRORS:
@@ -199,7 +195,7 @@ def ajouter_joueur(joueur: JoueurInput, u: dict = Depends(exiger("bureau"))):
     return {"message": "Joueur ajouté !", "id": nouvel_id, "nom": joueur.nom}
 
 
-RETIRE = "Les matchs libres ne sont plus enregistrés : les points du club viennent de l'import des licenciés."
+RETIRE = "Les matchs libres ne sont plus enregistrés : les points des joueurs viennent de la FFTT."
 
 
 @router.post("/match", status_code=410)

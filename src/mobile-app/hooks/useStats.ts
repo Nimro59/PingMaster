@@ -4,14 +4,14 @@ import type { Tone } from '@/constants/theme';
 import { useApi } from '@/hooks/useApi';
 import { byPts } from '@/hooks/usePlayers';
 import type { Classement, ClassementJoueur } from '@/types';
-import { catGroup, search, sinceLabel, type CatGroup } from '@/utils/fmt';
+import { catGroup, search, type CatGroup } from '@/utils/fmt';
 
 export type Tri = 'pts' | 'prog' | 'assid';
 export type Sexe = 'tous' | 'F' | 'M';
 export type Cat = 'toutes' | CatGroup;
 export type Filtre = { tri: Tri; sexe: Sexe; cat: Cat; q: string };
 
-export type Ranked = ClassementJoueur & { rank: number; since: string | null };
+export type Ranked = ClassementJoueur & { rank: number };
 
 type Val = (p: ClassementJoueur) => number | null;
 
@@ -51,7 +51,7 @@ export function useRefresh(job: () => Promise<unknown>) {
 }
 
 // Competition ranking: equal values share a rank (1, 1, 3).
-function rank(list: ClassementJoueur[], tri: Tri, since: (p: ClassementJoueur) => string | null): Ranked[] {
+function rank(list: ClassementJoueur[], tri: Tri): Ranked[] {
   const val = VAL[tri];
   const rows = list.flatMap(p => {
     const v = val(p);
@@ -61,7 +61,7 @@ function rank(list: ClassementJoueur[], tri: Tri, since: (p: ClassementJoueur) =
   let cur = 0;
   return rows.map(({ p, v }, i) => {
     if (i === 0 || v !== rows[i - 1].v) cur = i + 1;
-    return { ...p, rank: cur, since: since(p) };
+    return { ...p, rank: cur };
   });
 }
 
@@ -84,10 +84,7 @@ export function useStats({ tri, sexe, cat, q }: Filtre) {
     [joueurs, sexe, cat],
   );
 
-  const ranked = useMemo(
-    () => rank(base, tri, p => (phase ? sinceLabel(p.depuis, phase) : null)),
-    [base, tri, phase],
-  );
+  const ranked = useMemo(() => rank(base, tri), [base, tri]);
 
   const list = useMemo(() => search(ranked, q, p => `${p.nom} ${p.prenom}`), [ranked, q]);
 

@@ -9,9 +9,11 @@ import { Input } from '@/components/ui/Input';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
 import { pull } from '@/components/ui/Pull';
+import { Toggle } from '@/components/ui/Toggle';
 import { gs, sp, txt } from '@/constants/theme';
 import { MIN_CODE, type ClubAdmin, type ClubForm, type useClubAdmin } from '@/hooks/useAdmin';
 import type { useSubmit } from '@/hooks/useSubmit';
+import { plural, stamp } from '@/utils/fmt';
 
 type Props = ReturnType<typeof useClubAdmin>;
 type Submit = ReturnType<typeof useSubmit>;
@@ -27,7 +29,7 @@ const toForm = (c: ClubAdmin): ClubForm => ({
 const same = (a: ClubForm, b: ClubForm) =>
   (Object.keys(a) as (keyof ClubForm)[]).every(k => (a[k] ?? '').trim() === (b[k] ?? '').trim());
 
-export function ClubTab({ club, isLoad, isReady, err, reload, info, save, code, saveCode }: Props) {
+export function ClubTab({ club, isLoad, isReady, err, reload, info, save, code, saveCode, fftt }: Props) {
   const [isSaved, setSaved] = useState(false);
 
   if (!club) {
@@ -54,6 +56,7 @@ export function ClubTab({ club, isLoad, isReady, err, reload, info, save, code, 
           onSave={onSave}
         />
         <CodeBlock isSet={club.code_defini} code={code} onSave={saveCode} />
+        <FFTTBlock {...fftt} />
         <Section title="Sécurité">
           <Card style={s.form}>
             <Text style={[txt.sub, txt.para]}>
@@ -197,6 +200,45 @@ function CodeBlock({ isSet, code, onSave }: CodeProps) {
           disabled={v.trim().length < MIN_CODE}
           onPress={onSub}
         />
+      </Card>
+    </Section>
+  );
+}
+
+function FFTTBlock({ etat, sw, setCoupe }: Props['fftt']) {
+  if (!etat) return null;
+  const isOn = etat.configure && !etat.coupe;
+  return (
+    <Section title="Données FFTT">
+      <Card style={s.form}>
+        <View style={gs.between}>
+          <Text style={txt.body}>Points et fiches de la FFTT</Text>
+          <Toggle
+            value={!etat.coupe}
+            onChange={v => setCoupe(!v)}
+            disabled={sw.isLoad}
+            label="Données FFTT actives"
+          />
+        </View>
+        <Text style={[txt.sub, txt.para]}>
+          Points, classements et fiches des joueurs viennent de l’API de la FFTT, gardés 24 heures au plus. Couper
+          arrête tout appel et efface ces données sur-le-champ.
+        </Text>
+        {!etat.configure && (
+          <Notice tone="live" text="Identifiants FFTT absents du serveur : variables FFTT_ID, FFTT_MDP, FFTT_SERIE." />
+        )}
+        {etat.configure && !etat.numero && (
+          <Notice tone="live" text="Renseigne le n° d’affiliation FFTT du club ci-dessus (8 chiffres)." />
+        )}
+        {isOn && !!etat.derniere_erreur && <Notice text={`Dernier incident : ${etat.derniere_erreur}`} />}
+        {etat.registre && (
+          <Badge label="Liste des licenciés tenue par la FFTT" tone="primary" icon="sync-outline" />
+        )}
+        <Text style={[txt.sub, txt.num]}>
+          {plural(etat.appels_jour, 'appel')} aujourd’hui
+          {etat.dernier_succes ? ` · dernière réponse le ${stamp(new Date(etat.dernier_succes))}` : ''}
+        </Text>
+        {!!sw.err && <Notice text={sw.err} />}
       </Card>
     </Section>
   );

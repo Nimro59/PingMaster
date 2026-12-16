@@ -15,7 +15,7 @@ import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { C, gs, sp, tone, txt, type Tone } from '@/constants/theme';
 import { assidTone, useStats, type Cat, type Ranked, type Sexe, type Tri } from '@/hooks/useStats';
 import type { IconName } from '@/types';
-import { ddmm, plural } from '@/utils/fmt';
+import { plural, sourceFFTT } from '@/utils/fmt';
 
 const TRIS: SegOpt<Tri>[] = [
   { key: 'pts', label: 'Points' },
@@ -45,7 +45,7 @@ const NONE: Record<Tri, { icon: IconName; title: string; sub: string }> = {
   prog: {
     icon: 'trending-up',
     title: 'Pas encore de progression',
-    sub: 'La progression se calcule à partir des points importés par le bureau, pour les joueurs classés.',
+    sub: 'La progression vient de la FFTT : points du mois moins points officiels de la phase, pour les joueurs classés.',
   },
   assid: {
     icon: 'pulse-outline',
@@ -107,7 +107,7 @@ export default function StatsScreen() {
         {tri !== 'assid' && (
           <View style={[gs.row, s.maj]}>
             <Ionicons name="cloud-download-outline" size={14} color={C.textMuted} />
-            <Text style={[txt.sub, txt.num]}>{maj ? `Points : import du ${ddmm(maj)}` : 'Points : aucun import'}</Text>
+            <Text style={[txt.sub, txt.num]}>{maj ? sourceFFTT(maj) : 'Points FFTT momentanément indisponibles'}</Text>
           </View>
         )}
       </View>

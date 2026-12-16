@@ -42,7 +42,7 @@ export function PtsBars({ data }: { data: PhasePoints[] }) {
         })}
       </View>
       <Text style={[txt.sub, s.note, txt.num]}>
-        Dernière valeur connue de chaque phase · {labelOf(last)} = phase {last.numero} de la saison {seasonOf(last)}
+        Points officiels de chaque phase · {labelOf(last)} = phase {last.numero} de la saison {seasonOf(last)}
       </Text>
     </View>
   );

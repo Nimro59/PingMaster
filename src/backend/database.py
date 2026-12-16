@@ -962,6 +962,16 @@ def _securite(cursor):
                    (fin,))
 
 
+def _fftt(cursor):
+    """Lot 10 : cache des réponses de l'API Smartping (24 h au plus), réglages du serveur (interrupteur FFTT). Les points
+    viennent désormais de l'API seule (CGU, art. 4.1) : ceux des imports de fichier et leur historique sont effacés."""
+    cursor.execute("CREATE TABLE IF NOT EXISTS fftt_cache "
+                   "(cle TEXT PRIMARY KEY, contenu TEXT NOT NULL, recu TEXT NOT NULL)")
+    cursor.execute("CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT)")
+    cursor.execute("UPDATE joueurs SET points = NULL")
+    cursor.execute("DELETE FROM points_historique")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -988,6 +998,7 @@ MIGRATIONS = [
     (10, "photos_salle", _photos_salle),
     (11, "web_push", _web_push),
     (12, "securite", _securite),
+    (13, "fftt", _fftt),
 ]
 
 

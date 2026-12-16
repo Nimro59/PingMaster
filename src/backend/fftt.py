@@ -1,40 +1,9 @@
-"""Règles FFTT partagées par les routeurs : points, catégories, types de licence, phases."""
+"""Règles FFTT partagées par les routeurs : points, catégories, types de licence, phases, lecture des données de
+l'API Smartping."""
 import re
 import unicodedata
 from datetime import date, timedelta
 from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
-
-# ---------------------------------------------------------------------------
-# Barème officiel FFTT de calcul des points (coefficient 1)
-# ---------------------------------------------------------------------------
-# (écart minimum, gain victoire normale, perte défaite normale,
-#  gain victoire anormale « perf », perte défaite anormale « contre »)
-BAREME_FFTT = [
-    (500, 0.0, 0.0, 40.0, 29.0),
-    (400, 0.5, 0.0, 28.0, 20.0),
-    (300, 1.0, 0.5, 22.0, 16.0),
-    (200, 2.0, 1.0, 17.0, 12.5),
-    (150, 3.0, 2.0, 13.0, 10.0),
-    (100, 4.0, 3.0, 10.0, 8.0),
-    (50, 5.0, 4.0, 8.0, 7.0),
-    (25, 5.5, 4.5, 7.0, 6.0),
-    (0, 6.0, 5.0, 6.0, 5.0),
-]
-
-
-def calculer_points_fftt(points_vainqueur: float, points_perdant: float):
-    """Renvoie (points gagnés par le vainqueur, points perdus par le perdant).
-
-    Victoire « normale » : le vainqueur avait autant ou plus de points que le perdant.
-    Victoire « anormale » (perf / contre) : le vainqueur avait moins de points.
-    """
-    ecart = abs(points_vainqueur - points_perdant)
-    anormale = points_vainqueur < points_perdant
-    for minimum, gain_n, perte_n, gain_a, perte_a in BAREME_FFTT:
-        if ecart >= minimum:
-            return (gain_a, perte_a) if anormale else (gain_n, perte_n)
-    return 0.0, 0.0
-
 
 def arrondi(points: Optional[float]) -> Optional[float]:
     """Points à 2 décimales (joueurs.points est en simple précision sous PostgreSQL : 612.37 y revient
@@ -164,35 +133,102 @@ def phase_de(jour: Union[date, str]) -> Phase:
     return next(p for p in phases(saison_de(j)) if p.debut <= j <= p.fin)
 
 
-def progression(points: Optional[float], historique: Sequence[Tuple[str, float]],
-                debut: date) -> Optional[Tuple[float, str]]:
-    """(écart, date de référence) depuis le début de la phase ; None sans points ou sans historique.
+# ---------------------------------------------------------------------------
+# Données de l'API Smartping (smartping.py) : textes bruts de la FFTT vers les valeurs de PingMaster
+# ---------------------------------------------------------------------------
+TYPES_FFTT = {"T": "competition", "P": "loisir"}  # traditionnelle, promotionnelle ; autre lettre : type inconnu
 
-    historique : [(date ISO, points)] trié par date. Référence : dernière valeur avant le début
-    de la phase, sinon première valeur de la phase (premier import en cours de phase).
-    """
-    if points is None:
+
+def nombre(v) -> Optional[float]:
+    """« 704.75 », « 706. », « 1081 » ; None si vide ou illisible."""
+    t = str(v or "").strip().replace(",", ".").rstrip(".")
+    return round(float(t), 2) if re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", t) else None
+
+
+def entier(v) -> Optional[int]:
+    x = nombre(v)
+    return int(x) if x is not None else None
+
+
+def date_fr(v) -> Optional[str]:
+    """JJ/MM/AAAA vers AAAA-MM-JJ."""
+    m = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", str(v or "").strip())
+    if not m:
         return None
-    d = debut.isoformat()
-    avant = [h for h in historique if h[0] < d]
-    ref = avant[-1] if avant else next((h for h in historique if h[0] >= d), None)
-    return None if ref is None else (round(points - ref[1], 2), ref[0])
+    try:
+        return date(int(m[3]), int(m[2]), int(m[1])).isoformat()
+    except ValueError:
+        return None
 
 
-def points_par_phase(historique: Sequence[Tuple[str, float]], n: int = 8) -> List[dict]:
-    """Dernière valeur de chaque phase (les n plus récentes) et écart avec la phase précédente.
+def licencie(r: dict) -> dict:
+    """Un licencié de xml_licence_b. points : situation mensuelle (à défaut, points officiels) ; officiels : points de
+    la phase ; progression de la phase : mensuels moins officiels. actif : licence validée cette saison."""
+    officiels, mensuels = nombre(r.get("point")), nombre(r.get("pointm"))
+    points = mensuels if mensuels is not None else officiels
+    o = {"id": r.get("idlicence") or "", "licence": r.get("licence") or "", "nom": r.get("nom") or "",
+         "prenom": r.get("prenom") or "", "sexe": normaliser_sexe(r.get("sexe")),
+         "categorie": normaliser_categorie(r.get("cat")), "type_licence": TYPES_FFTT.get(r.get("type") or ""),
+         "actif": bool(r.get("validation")), "points": points, "officiels": officiels,
+         "initiaux": nombre(r.get("initm")),
+         "progression": round(mensuels - officiels, 2) if mensuels is not None and officiels is not None else None}
+    o["classe"] = est_classe(o)
+    o["clt"] = clt(officiels if officiels is not None else points) if o["classe"] else None
+    return o
 
-    historique : [(date ISO, points)] trié par date ; l'écart de la plus ancienne phase affichée
-    se calcule encore sur la phase qui la précède quand celle-ci est coupée par la limite n.
-    """
-    fins: Dict[Tuple[int, int], float] = {}
-    for jour, points in historique:
-        p = phase_de(jour)
-        fins[(p.saison, p.numero)] = points
+
+def _phases_fftt(histo: Sequence[dict], n: int = 8) -> List[dict]:
+    """xml_histo_classement : points de chaque phase (« Saison 2018 / 2019 », phase 2) et écart avec la précédente."""
+    par_phase: Dict[Tuple[int, int], float] = {}
+    for h in histo:
+        saison, numero, points = re.search(r"\d{4}", h.get("saison") or ""), entier(h.get("phase")), nombre(h.get("point"))
+        if saison and numero in (1, 2) and points is not None:
+            par_phase[(int(saison.group()), numero)] = points
     res: List[dict] = []
     avant: Optional[float] = None
-    for (saison, numero), points in sorted(fins.items()):
+    for (saison, numero), points in sorted(par_phase.items()):
         res.append({"saison": saison, "numero": numero, "points": points,
                     "delta": None if avant is None else round(points - avant, 2)})
         avant = points
     return res[-n:]
+
+
+def _parties(valides: Sequence[dict], spid: Sequence[dict]) -> List[dict]:
+    """Parties de la saison, les plus récentes d'abord : celles de SPID (épreuve, forfait) complétées par la base
+    classement (points gagnés ou perdus, une fois la partie validée)."""
+    par_id = {p.get("idpartie"): p for p in valides if p.get("idpartie")}
+    vues = set()
+    res = []
+    for p in spid:
+        v = par_id.get(p.get("idpartie"))
+        vues.add(p.get("idpartie"))
+        res.append({"date": date_fr(p.get("date")), "adversaire": p.get("nom") or "",
+                    "classement": p.get("classement") or "",
+                    "epreuve": re.sub(r"^[A-Z]{2,4}_", "", p.get("epreuve") or ""),  # « FED_Championnat… »
+                    "victoire": (p.get("victoire") or "").upper() == "V",
+                    "forfait": (p.get("forfait") or "0") not in ("", "0"),
+                    "points": nombre(v.get("pointres")) if v else None, "coefficient": nombre(p.get("coefchamp"))})
+    for v in valides:
+        if v.get("idpartie") not in vues:
+            res.append({"date": date_fr(v.get("date")), "adversaire": v.get("advnompre") or "",
+                        "classement": v.get("advclaof") or "", "epreuve": "",
+                        "victoire": (v.get("vd") or "").upper() == "V", "forfait": False,
+                        "points": nombre(v.get("pointres")), "coefficient": nombre(v.get("coefchamp"))})
+    return sorted(res, key=lambda p: p["date"] or "", reverse=True)
+
+
+def fiche(o: dict, joueur: Optional[dict], histo: Sequence[dict], valides: Sequence[dict], spid: Sequence[dict]) -> dict:
+    """Fiche FFTT d'un licencié (licencie()) : sans numéro de licence, ni identifiant d'adversaire."""
+    parties = _parties(valides, spid)
+    jouees = [p for p in parties if not p["forfait"]]
+    rangs = None
+    if joueur:
+        rangs = {"departement": entier(joueur.get("rangdep")), "region": entier(joueur.get("rangreg")),
+                 "national": entier(joueur.get("clnat"))}
+    saison = (round(o["points"] - o["initiaux"], 2)
+              if o["points"] is not None and o["initiaux"] is not None else None)
+    return {**{k: o[k] for k in ("id", "nom", "prenom", "sexe", "categorie", "type_licence", "points", "officiels",
+                                 "initiaux", "progression", "classe", "clt")},
+            "saison": saison, "rangs": rangs, "phases": _phases_fftt(histo), "parties": parties,
+            "bilan": {"victoires": sum(p["victoire"] for p in jouees),
+                      "defaites": sum(not p["victoire"] for p in jouees)}}

@@ -61,7 +61,9 @@ def controler(env: Mapping[str, str], production: bool) -> Tuple[List[str], List
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", lire("ADMIN_EMAIL")):
         alertes.append("ADMIN_EMAIL absente ou invalide : pas de compte de secours si le club perd ses admins.")
     if production:
-        for nom, effet in (("CLOUDINARY_URL", "photos désactivées"), ("VAPID_PRIVE", "pas de notification web")):
+        for nom, effet in (("CLOUDINARY_URL", "photos désactivées"), ("VAPID_PRIVE", "pas de notification web"),
+                           ("FFTT_ID", "données FFTT indisponibles"), ("FFTT_MDP", "données FFTT indisponibles"),
+                           ("FFTT_SERIE", "données FFTT indisponibles")):
             if not lire(nom):
                 alertes.append(f"{nom} absente : {effet}.")
         if lire("PUSH_POUR"):

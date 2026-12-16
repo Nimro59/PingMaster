@@ -105,7 +105,7 @@ export function LicenciesTab(p: Props) {
           isShown ? (
             <View style={s.head}>
               {!!p.err && <Notice text={p.err} />}
-              <LastImport d={p.last} onImp={() => setImp(true)} onAdd={openAdd} />
+              <LastImport d={p.last} parFftt={p.parFftt} onImp={() => setImp(true)} onAdd={openAdd} />
               {p.sansCat > 0 && (
                 <Notice
                   tone="live"
@@ -152,19 +152,20 @@ export function LicenciesTab(p: Props) {
   );
 }
 
-type LastProps = { d: DernierImport | null; onImp: () => void; onAdd: () => void };
+type LastProps = { d: DernierImport | null; parFftt: boolean; onImp: () => void; onAdd: () => void };
 
-function LastImport({ d, onImp, onAdd }: LastProps) {
+// Points always come from the FFTT; with the register held by the FFTT, its daily sync replaces the file import.
+function LastImport({ d, parFftt, onImp, onAdd }: LastProps) {
   return (
     <Card style={s.card}>
       <View style={gs.between}>
-        <Text style={txt.caption}>Dernier import</Text>
+        <Text style={txt.caption}>{parFftt ? 'Dernière mise à jour' : 'Dernier import'}</Text>
         {!!d && <Text style={[txt.body, txt.num]}>{dmy(d.date)}</Text>}
       </View>
       {d ? (
         <>
           <Text style={txt.sub} numberOfLines={1}>
-            Par {d.par ?? 'un compte supprimé'}
+            {d.par ? `Par ${d.par}` : parFftt ? 'Par la FFTT' : 'Par un compte supprimé ou la FFTT'}
           </Text>
           <View style={[gs.row, s.badges]}>
             <Badge label={plural(d.lignes, 'ligne')} tone="muted" />
@@ -179,7 +180,12 @@ function LastImport({ d, onImp, onAdd }: LastProps) {
           s’affiche avant toute modification.
         </Text>
       )}
-      <Btn label="Importer un fichier" icon="cloud-upload-outline" onPress={onImp} />
+      <Text style={[txt.sub, txt.para]}>
+        {parFftt
+          ? 'La liste suit celle de la FFTT chaque nuit : l’import de fichier est désactivé. Points et classements viennent de la FFTT.'
+          : 'Points et classements viennent de la FFTT : ceux du fichier sont ignorés.'}
+      </Text>
+      {!parFftt && <Btn label="Importer un fichier" icon="cloud-upload-outline" onPress={onImp} />}
       <Btn label="Ajouter un non-licencié" icon="person-add-outline" variant="secondary" onPress={onAdd} />
     </Card>
   );

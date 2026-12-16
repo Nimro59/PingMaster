@@ -2,11 +2,11 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (barème des points, catégories, types de licence, phases), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.7.0 |
+| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
+| **Version** | 1.13.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
-| **Dernière mise à jour** | 12 novembre 2026 (lot 6) |
+| **Dernière mise à jour** | 16 décembre 2026 (lot 10) |
 
 ## Sommaire
 
@@ -24,6 +24,7 @@
 12. [Scores en direct](#12-scores-en-direct)
 13. [Correspondance écrans de l'application ↔ routes](#13-correspondance-écrans-de-lapplication--routes)
 14. [Notifications et tâche quotidienne](#14-notifications-et-tâche-quotidienne)
+15. [Données de la FFTT](#15-données-de-la-fftt)
 
 ---
 
@@ -35,7 +36,7 @@ Toutes les requêtes et réponses sont en JSON (`Content-Type: application/json`
 
 ### Authentification
 
-* **Routes publiques** : `GET /`, `POST /auth/inscription`, `POST /auth/connexion` (ainsi que `/docs`, `/redoc`, `/openapi.json`). **Toutes les autres routes exigent un jeton.**
+* **Routes publiques** : `GET /`, `POST /auth/inscription`, `POST /auth/connexion`, `GET /public/joueurs` et `GET /public/joueurs/{id}` (§15) (ainsi que `/docs`, `/redoc`, `/openapi.json`). **Toutes les autres routes exigent un jeton.**
 * **En-tête** : `Authorization: Bearer <jeton>`.
 * **Jeton** : JWT signé HS256 avec la variable d'environnement `JWT_SECRET`, valable **30 jours**. Contenu : `{"sub": "<id du compte>", "ver": <jeton_version>, "exp": <expiration>}`. Il est délivré par `POST /auth/inscription`, `POST /auth/connexion` et renouvelé par `POST /moi/mdp` et `POST /moi/deconnexion`.
 * **Jeton refusé (401)** s'il est absent, mal formé, mal signé ou expiré, si le compte n'existe plus ou est désactivé, ou si `ver` ne correspond plus à `utilisateurs.jeton_version`. Cette version augmente lors d'un changement de mot de passe, d'un mot de passe temporaire, de « Déconnecter mes autres appareils » ou d'une désactivation : toutes les sessions ouvertes du compte sont alors déconnectées. Elle n'est jamais réécrite avec une valeur relue : toujours `jeton_version = jeton_version + 1` en SQL, pour que deux actions simultanées ferment chacune les sessions.
@@ -226,12 +227,12 @@ Rattachement = { id, utilisateur_id, utilisateur: "Prénom Nom", email, joueur_i
 
 | Méthode | Route | Rôle | Description | Corps / paramètres |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/joueurs` | membre | Joueurs **actifs** du club, par points décroissants (**sans points en dernier**), puis par nom : `Joueur[]`. | — |
+| `GET` | `/joueurs` | membre | Joueurs **actifs** du club, par points FFTT décroissants (**sans points en dernier**), puis par nom : `Joueur[]`. | — |
 | `GET` | `/joueur/{nom}` | membre | Premier joueur actif du club dont le nom contient `nom` (sans tenir compte de la casse) : `Joueur`. Aucun : `404`. | `nom` dans l'URL |
-| `GET` | `/classement` | membre | Classement du club en une seule requête : joueurs actifs avec classement, progression de la phase en cours et assiduité. Même ordre que `GET /joueurs` (puis prénom). | — |
+| `GET` | `/classement` | membre | Classement du club en une seule requête : joueurs actifs avec points, classement et progression de la FFTT, et assiduité. Même ordre que `GET /joueurs` (puis prénom). | — |
 | `GET` | `/joueurs/{id}` | membre | Fiche d'un joueur : `Fiche`. `404` « Joueur introuvable » : autre club, ou joueur inactif non visible (§1). | `id` dans l'URL |
-| `POST` | `/joueur/ajouter` | bureau | Ajoute un joueur au club. Licence facultative mais unique (`400` « Cette licence existe déjà. ») ; vide = `null`. `points` : 500 par défaut. `club` vaut par défaut le nom du club (table `club`). `sexe` et `categorie` sont enregistrés tels quels, sans contrôle (contrairement à `POST /admin/licencies`, §6). | `{"licence": "1234567", "nom": "DUPONT", "prenom": "Léa", "points": 620, "sexe"?: "F", "categorie"?: "B2", "type_licence"?: "competition"}` (`type_licence` : `competition`, `loisir` ou `non_licencie` ; une ancienne valeur comme `traditionnelle` donne `422`) |
-| `POST` | `/match` | membre | **Retirée au lot 7** : `410` « Les matchs libres ne sont plus enregistrés : les points du club viennent de l'import des licenciés. ». La table `matchs` garde les anciens matchs. | — |
+| `POST` | `/joueur/ajouter` | bureau | Ajoute un joueur au club. Licence facultative mais unique (`400` « Cette licence existe déjà. ») ; vide = `null`. Pas de points (lot 10 : ceux de la FFTT, d'après la licence ; un champ `points` envoyé est ignoré). `club` vaut par défaut le nom du club (table `club`). `sexe` et `categorie` sont enregistrés tels quels, sans contrôle (contrairement à `POST /admin/licencies`, §6). | `{"licence": "1234567", "nom": "DUPONT", "prenom": "Léa", "sexe"?: "F", "categorie"?: "B2", "type_licence"?: "competition"}` (`type_licence` : `competition`, `loisir` ou `non_licencie` ; une ancienne valeur comme `traditionnelle` donne `422`) |
+| `POST` | `/match` | membre | **Retirée au lot 7** : `410` « Les matchs libres ne sont plus enregistrés : les points des joueurs viennent de la FFTT. ». La table `matchs` garde les anciens matchs. | — |
 | `GET` | `/joueur/{id}/historique` | membre | **Retirée au lot 7** (statistiques des matchs libres) : `410`, même message. | — |
 
 ### Types renvoyés
@@ -242,24 +243,24 @@ Joueur     = { id, licence?: str|null, nom, prenom, points: float|null, club, se
 Phase      = { saison: int, numero: 1|2, debut: "AAAA-MM-JJ", fin: "AAAA-MM-JJ" }
 Assiduite  = { total: int, present: int, pourcentage: int }
 Classe     = { id, nom, prenom, points: float|null, categorie: str|null, sexe: "M"|"F"|null, classe: bool,
-               clt: int|null, progression: float|null, depuis: "AAAA-MM-JJ"|null, assiduite?: Assiduite|null }
-Classement = { phase: Phase, maj: "AAAA-MM-JJ"|null, joueurs: Classe[] }
-Fiche      = Joueur + { classe, clt, progression, depuis, rang: int|null, phase: Phase,
-               phases: [{ saison, numero, points, delta: float|null }], historique: [{ date, points }],
+               clt: int|null, progression: float|null, fftt_id: str|null, assiduite?: Assiduite|null }
+Classement = { phase: Phase, maj: "AAAA-MM-JJTHH:MM:SSZ"|null, joueurs: Classe[] }
+Fiche      = Joueur + { classe, clt, progression, fftt_id, rang: int|null, phase: Phase, maj,
                assiduite?: Assiduite|null, tournois: [{ id, nom, date, status, place }], equipes: [] }
 ```
 
 `?` : clé absente quand le compte ne voit pas la donnée (§1).
 
-* **`points`** : `null` = non classé (import sans colonne de points, non-licencié) ; l'application affiche « NC ». Arrondis à 2 décimales.
-* **`classe`** : `true` si le joueur est actif, a des points, et n'a ni licence `loisir` ni le type `non_licencie` (type inconnu accepté). Sinon `clt`, `progression`, `depuis` et `rang` valent `null`. Les joueurs non classés restent dans la liste (tri par assiduité).
-* **`clt`** : classement affiché, centaines de points, 5 au minimum (`max(5, points // 100)`).
+* **Points (lot 10)** : ils viennent **uniquement de l'API de la FFTT** (§15, CGU de l'API, art. 4.1), d'après le numéro de licence, et ne sont **jamais enregistrés** dans la table `joueurs`. Un joueur sans licence, ou que la FFTT ne connaît pas, n'a pas de points.
+* **`points`** : situation mensuelle de la FFTT (`pointm`), à défaut points officiels de la phase (`point`) ; `null` = non classé (non-licencié, inconnu de la FFTT, données FFTT indisponibles) ; l'application affiche « NC ». Arrondis à 2 décimales.
+* **`classe`** : `true` si le joueur est actif, a des points, et n'a ni licence `loisir` ni le type `non_licencie` (type inconnu accepté). Sinon `clt`, `progression` et `rang` valent `null`. Les joueurs non classés restent dans la liste (tri par assiduité).
+* **`clt`** : classement officiel, d'après les points officiels de la phase : centaines de points, 5 au minimum (`max(5, points // 100)`).
 * **Phases** : phase 1 du 1er juillet au 31 décembre, phase 2 du 1er janvier au 30 juin (`fftt.DEBUT_PHASES`). `saison` = année de début (2026 pour 2026-2027). La date du jour est prise en UTC.
-* **`progression`** = points actuels − points de référence. Référence : dernière valeur de l'historique **avant** le début de la phase ; à défaut, première valeur **dans** la phase (premier import en cours de phase). `depuis` = date de cette référence : quand elle tombe dans la phase, l'application affiche « depuis le JJ/MM ». Sans historique : `null`.
-* **`maj`** : date du dernier import appliqué (`null` avant le premier).
+* **`progression`** = points mensuels − points officiels de la phase (`pointm − point`) ; `null` sans l'un des deux.
+* **`fftt_id`** : identifiant FFTT du licencié (`idlicence`), qui ouvre sa fiche FFTT publique (§15) ; `null` si sa licence n'est pas validée cette saison ou s'il est inconnu de la FFTT.
+* **`maj`** : réception des données de la FFTT (UTC) ; `null` si elles sont indisponibles (non configurées, coupées, en panne depuis plus de 24 h) : les points valent alors `null` et le reste de la réponse est servi.
 * **`rang`** (fiche) : 1 + nombre de joueurs classés actifs ayant strictement plus de points (ex æquo au même rang).
-* **`phases`** (fiche) : dernière valeur connue de chaque phase, les 8 plus récentes, avec l'écart à la phase précédente (`delta`, `null` pour la toute première).
-* **`historique`** (fiche) : toutes les valeurs de `points_historique`, par date.
+* Les points par phase, l'historique et les parties ne sont plus dans la fiche du club : fiche FFTT publique (§15, `fftt_id`). La table `points_historique` est vidée par la migration 13.
 * **`tournois`** (fiche) : tournois du club où le joueur est inscrit (seul ou en paire), du plus récent au plus ancien, avec sa `place` finale (`null` tant qu'il n'est pas classé).
 * **`equipes`** (fiche) : équipes de la saison en cours, de son effectif ou en renfort dans une composition, `[{id, nom, phase, division, titulaire (null : renfort), rencontres}]` (§8).
 * **`assiduite`** : `null` = jamais pointé ; clé absente = masquée (§1).
@@ -269,15 +270,15 @@ Exemple de réponse de `GET /classement`, vue par un membre sans lien avec ces j
 ```json
 {
   "phase": { "saison": 2026, "numero": 1, "debut": "2026-07-01", "fin": "2026-12-31" },
-  "maj": "2026-11-09",
+  "maj": "2026-12-16T07:42:10Z",
   "joueurs": [
     { "id": 4, "nom": "MARTIN", "prenom": "Hugo", "points": 718.0, "categorie": "V40", "sexe": "M",
-      "classe": true, "clt": 7, "progression": 18.0, "depuis": "2026-06-15",
+      "classe": true, "clt": 7, "progression": 18.0, "fftt_id": "123456",
       "assiduite": { "total": 12, "present": 10, "pourcentage": 83 } },
     { "id": 7, "nom": "DUPONT", "prenom": "Léa", "points": 612.0, "categorie": "B2", "sexe": "F",
-      "classe": true, "clt": 6, "progression": 0.0, "depuis": "2026-11-09" },
+      "classe": true, "clt": 6, "progression": 0.0, "fftt_id": "123789" },
     { "id": 12, "nom": "PETIT", "prenom": "Zoé", "points": null, "categorie": "S", "sexe": "F",
-      "classe": false, "clt": null, "progression": null, "depuis": null, "assiduite": null }
+      "classe": false, "clt": null, "progression": null, "fftt_id": null, "assiduite": null }
   ]
 }
 ```
@@ -288,32 +289,16 @@ Exemple de réponse de `GET /joueurs/4`, vue par le même membre (ni `licence` n
 {
   "id": 4, "nom": "MARTIN", "prenom": "Hugo", "points": 718.0, "club": "J.S. Ouroux TT", "sexe": "M",
   "categorie": "V40", "actif": true,
-  "classe": true, "clt": 7, "progression": 18.0, "depuis": "2026-06-15", "rang": 1,
+  "classe": true, "clt": 7, "progression": 18.0, "fftt_id": "123456", "rang": 1,
   "phase": { "saison": 2026, "numero": 1, "debut": "2026-07-01", "fin": "2026-12-31" },
-  "phases": [ { "saison": 2025, "numero": 2, "points": 700.0, "delta": null },
-              { "saison": 2026, "numero": 1, "points": 718.0, "delta": 18.0 } ],
-  "historique": [ { "date": "2026-06-15", "points": 700.0 }, { "date": "2026-11-09", "points": 718.0 } ],
+  "maj": "2026-12-16T07:42:10Z",
   "assiduite": { "total": 12, "present": 10, "pourcentage": 83 },
   "tournois": [ { "id": 2, "nom": "Tournoi d'automne", "date": "2026-10-18 14:00:00", "status": "termine", "place": 3 } ],
   "equipes": []
 }
 ```
 
-> **Points de la fiche.** Les points d'un joueur sont ceux du dernier import (le tableur du club). Les matchs libres, qui les modifiaient sans valeur officielle, sont retirés au lot 7 (le calculateur de points prévu est abandonné). Le barème reste dans `fftt.py` :
-
-**Barème** (grille FFTT, coefficient 1). Une victoire est « normale » si le vainqueur avait autant ou plus de points que le perdant, « anormale » (performance) dans le cas contraire.
-
-| Écart de points | Victoire normale | Défaite normale | Victoire anormale | Défaite anormale |
-| :--- | :---: | :---: | :---: | :---: |
-| 0 à 24 | +6 | −5 | +6 | −5 |
-| 25 à 49 | +5,5 | −4,5 | +7 | −6 |
-| 50 à 99 | +5 | −4 | +8 | −7 |
-| 100 à 149 | +4 | −3 | +10 | −8 |
-| 150 à 199 | +3 | −2 | +13 | −10 |
-| 200 à 299 | +2 | −1 | +17 | −12,5 |
-| 300 à 399 | +1 | −0,5 | +22 | −16 |
-| 400 à 499 | +0,5 | 0 | +28 | −20 |
-| 500 et plus | 0 | 0 | +40 | −29 |
+> **Points de la fiche.** Depuis le lot 10, les points d'un joueur sont ceux de la FFTT (API Smartping, §15), jamais ceux d'un fichier. Les matchs libres sont retirés au lot 7 ; le barème des points, inutilisé, est retiré de `fftt.py` au lot 10.
 
 ---
 
@@ -321,15 +306,17 @@ Exemple de réponse de `GET /joueurs/4`, vue par le même membre (ni `licence` n
 
 Routes de `routers/licencies.py` ; lecture des fichiers et calcul de l'aperçu dans `import_licencies.py` (sans base de données). Toutes exigent le rôle `bureau` (ou `admin`).
 
+**Depuis le lot 10, l'import ne touche plus aux points** : les colonnes de points et de classement du fichier sont reconnues puis ignorées (avertissement « Points et classement du fichier ignorés : ils viennent de la FFTT. »), et plus aucun historique de points n'est écrit. Les points affichés viennent de la FFTT (§15). Quand la variable `FFTT_REGISTRE=1` est posée (après l'accord écrit de la FFTT), la liste des licenciés est tenue par l'API de la FFTT : synchronisation chaque jour par la tâche quotidienne (§14), et `POST /admin/licencies/import` répond `409` « La liste des licenciés est tenue par la FFTT : l'import de fichier est désactivé. ».
+
 | Méthode | Route | Corps / paramètres | Réponse |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/admin/licencies/import` | `multipart/form-data`, champ `fichier` ; paramètres d'URL `simulation` (`true` par défaut), `empreinte`, `refuser` (répétable : `refuser=12&refuser=15`) | `Apercu` |
-| `GET` | `/admin/licencies` | — | `{ dernier_import: Import\|null, sans_categorie: int, licencies: Licencie[] }` |
+| `GET` | `/admin/licencies` | — | `{ dernier_import: Import\|null, sans_categorie: int, par_fftt: bool, licencies: Licencie[] }` |
 | `POST` | `/admin/licencies` | `{"nom": "DUPONT", "prenom": "Léa", "sexe"?: "F", "categorie"?: "B2", "forcer"?: false}` | `Licencie` |
 | `PATCH` | `/admin/licencies/{id}` | `{"nom"?, "prenom"?, "sexe"?, "categorie"?, "actif"?: bool}` | `Licencie` |
 
 ```text
-Licencie = { id, licence: str|null, nom, prenom, points: float|null, sexe: "M"|"F"|null, categorie: str|null,
+Licencie = { id, licence: str|null, nom, prenom, points: float|null (FFTT), sexe: "M"|"F"|null, categorie: str|null,
              type_licence: "competition"|"loisir"|"non_licencie"|null, actif: bool, maj_le: "AAAA-MM-JJ"|null }
 Import   = { id, date, lignes, nouveaux, modifies, rapproches, reactives, desactives, erreurs, par: "Prénom Nom"|null }
 Apercu   = { simulation: bool, date: "AAAA-MM-JJ", empreinte: str, fichier: Fichier, resume: Resume,
@@ -337,18 +324,18 @@ Apercu   = { simulation: bool, date: "AAAA-MM-JJ", empreinte: str, fichier: Fich
              erreurs: Motif[], avertissements: Motif[], import_id?: int }
 Fichier  = { format: "xlsx"|"csv", encodage: str|null, separateur: ";"|","|null, ligne_entete: int, lignes: int,
              colonnes: { <champ>: "intitulé lu" }, ignorees: ["intitulé"] }
-Resume   = { nouveaux, modifies, rapproches, reactives, absents, inchanges, erreurs, historique }
-Nouveau  = { ligne, licence, nom, prenom, sexe, categorie, type_licence, points }
+Resume   = { nouveaux, modifies, rapproches, reactives, absents, inchanges, erreurs }
+Nouveau  = { ligne, licence, nom, prenom, sexe, categorie, type_licence }
 Maj      = { id, ligne, nom, prenom, changements: { <champ>: [avant, après] } }
 Absent   = { id, nom, prenom, licence }
 Motif    = { ligne: int|null, motif: str }
 ```
 
 * `ligne` : numéro de la ligne dans le fichier (celui d'Excel) ; `null` pour un avertissement qui concerne tout le fichier.
-* `fichier.colonnes` : rôle reconnu → intitulé lu (ou « Colonne F » sans intitulé). Rôles : `licence`, `nom`, `prenom`, `sexe`, `categorie`, `points`, `classement`, `type_licence`, `naissance`. `fichier.ignorees` : colonnes remplies **non importées**. `fichier.lignes` : lignes de données lues.
-* `changements` : champs parmi `licence`, `nom`, `prenom`, `sexe`, `categorie`, `type_licence`, `points`, `actif`.
-* `resume.reactives` : modifiés ou rapprochés qui étaient inactifs. `resume.absents` : joueurs qui passeront inactifs. `resume.historique` : lignes d'historique de points à écrire.
-* `Import.par` : `null` si le compte auteur a été supprimé.
+* `fichier.colonnes` : rôle reconnu → intitulé lu (ou « Colonne F » sans intitulé). Rôles : `licence`, `nom`, `prenom`, `sexe`, `categorie`, `type_licence`, `naissance`. `fichier.ignorees` : colonnes remplies **non importées**, dont les colonnes de points et de classement. `fichier.lignes` : lignes de données lues.
+* `changements` : champs parmi `licence`, `nom`, `prenom`, `sexe`, `categorie`, `type_licence`, `actif`.
+* `resume.reactives` : modifiés ou rapprochés qui étaient inactifs. `resume.absents` : joueurs qui passeront inactifs.
+* `Import.par` : `null` si le compte auteur a été supprimé, ou pour une synchronisation faite par la FFTT (registre, tâche quotidienne : l'application affiche « Par la FFTT »).
 
 ### Import en deux temps
 
@@ -357,7 +344,7 @@ Le serveur ne garde aucun état entre les deux appels, et le fichier n'est jamai
 1. **Aperçu** : `POST /admin/licencies/import?simulation=true` avec le fichier. Rien n'est écrit. La réponse contient `empreinte`.
 2. **Application** : le même fichier est renvoyé avec `simulation=false&empreinte=<empreinte de l'aperçu>`, et `refuser=<id>` pour chaque rapprochement refusé. L'API recalcule l'empreinte : si le fichier ou les joueurs du club ont changé depuis l'aperçu, `409` « Les licenciés ont changé depuis l'aperçu : relance l'aperçu. » et rien n'est écrit. Sinon tout est écrit en **une seule transaction** (envois groupés), une ligne est ajoutée au journal `imports`, et la réponse est l'aperçu appliqué, avec `import_id`.
 
-L'empreinte (32 caractères hexadécimaux) condense le fichier, l'état des joueurs du club et la liste des joueurs qui ont déjà un historique. Ni la date ni les refus n'y entrent. Sous PostgreSQL, l'application verrouille le club (`SELECT … FOR UPDATE`) : un import ou une modification simultanés attendent, puis trouvent une empreinte périmée.
+L'empreinte (32 caractères hexadécimaux) condense le fichier et l'état des joueurs du club. Ni la date ni les refus n'y entrent. Sous PostgreSQL, l'application verrouille le club (`SELECT … FOR UPDATE`) : un import ou une modification simultanés attendent, puis trouvent une empreinte périmée.
 
 ### Lecture du fichier
 
@@ -366,14 +353,14 @@ L'empreinte (32 caractères hexadécimaux) condense le fichier, l'état des joue
 | Formats | `.xlsx` (première feuille) et CSV, reconnus par le **contenu**, pas par l'extension. Ancien `.xls` ou classeur protégé : `400` « … enregistre-le en .xlsx (sans mot de passe) ou en CSV. » |
 | CSV | UTF-8 avec ou sans BOM, sinon Windows-1252 (Excel français). Séparateur `;` ou `,` : celui qui reconnaît le plus d'intitulés (`;` à égalité). |
 | Ligne d'en-tête | Cherchée dans les 15 premières lignes : celle qui reconnaît le plus d'intitulés (2 au moins). Les lignes de titre au-dessus sont ignorées. |
-| Colonnes | Intitulés comparés sans accents, casse, espaces ni ponctuation : licence (`N° licence`, `Licence`, `Numéro`…), nom, prénom, sexe (`Sexe`, `Civilité`…), catégorie, points (`Points`, `Pts`, `Points mensuels`, `Points licence`…), classement (`Clt`), type de licence (`Type`…), date de naissance. **Licence, nom et prénom sont obligatoires** (`400` sinon). Une colonne « licence » remplie de `Compétition` / `Loisir` est lue comme le type. Repli : une colonne sans intitulé reconnu, dont 90 % des cases ont 5 à 9 chiffres presque tous différents, est prise pour la licence (avertissement). |
+| Colonnes | Intitulés comparés sans accents, casse, espaces ni ponctuation : licence (`N° licence`, `Licence`, `Numéro`…), nom, prénom, sexe (`Sexe`, `Civilité`…), catégorie, type de licence (`Type`…), date de naissance. Les colonnes de points (`Points`, `Pts`, `Points mensuels`…) et de classement (`Clt`) sont reconnues, pour ne jamais être prises pour la licence, puis ignorées. **Licence, nom et prénom sont obligatoires** (`400` sinon). Une colonne « licence » remplie de `Compétition` / `Loisir` est lue comme le type. Repli : une colonne sans intitulé reconnu, dont 90 % des cases ont 5 à 9 chiffres presque tous différents, est prise pour la licence (avertissement). |
 | Licence | Texte de 4 à 9 chiffres ; `0712345` et `712345` désignent le même joueur. |
-| Points | `1 234,5` accepté ; vide, `NC` ou `-` = pas de valeur ; hors 100 à 4 000 : avertissement, champ ignoré. Sans points mais avec un classement (5 à 40) : points estimés à `classement × 100`, avec avertissement, jamais dans l'historique ; des points connus de même classement sont gardés. |
+| Points, classement | Ignorés depuis le lot 10 (avertissement) : seule la FFTT les donne. |
 | Catégorie | Code (`B2`, `S`, `V45`…) ou libellé (`Benjamin 2`, `Vétéran 45`…), enregistrée en code court. À défaut, déduite de l'année de naissance (âge atteint dans l'année où commence la saison) ; la date de naissance n'est **jamais enregistrée**. |
 | Sexe, type | Sexe `M` / `F` (depuis `H`, `Homme`, `M.`, `F`, `Femme`, `Mme`, `Mlle`…). Type : `Compétition` (ou `Traditionnelle`) → `competition`, `Loisir` (ou `Promotionnelle`) → `loisir`. |
 | Valeur invalide d'un champ secondaire | Avertissement avec le numéro de ligne : **seul ce champ est ignoré**, la ligne reste importée. |
 | Ligne en erreur | Licence manquante ou invalide, licence déjà présente plus haut (« Licence déjà présente ligne N. »), nom ou prénom manquant ou de plus de 100 caractères, homonymes (voir plus bas). La ligne est ignorée. |
-| Avertissements généraux | Licence reconnue d'après le contenu ; pas de colonne de points (les nouveaux joueurs restent sans points) ; points estimés ; pas de colonne de catégorie (assiduité masquée aux autres membres) ; plus de 30 % de licenciés actifs passeraient inactifs. Aucun ne bloque l'import. |
+| Avertissements généraux | Licence reconnue d'après le contenu ; points et classement du fichier ignorés ; pas de colonne de catégorie (assiduité masquée aux autres membres) ; plus de 30 % de licenciés actifs passeraient inactifs. Aucun ne bloque l'import. |
 | Limites | 1 000 000 octets, 2 000 lignes de données, 60 colonnes. Classeur : 200 éléments et 1 Mo décompressé au plus, quel que soit le nom des parties, dont 250 Ko de styles, comptés pendant la lecture (anti « bombe zip » et « bombe XML » ; un export de 150 licenciés sur 60 colonnes en fait 0,6 Mo, au-delà le message conseille le CSV) ; seule la première feuille de calcul est ouverte ; compressions d'Excel seulement ; 100 000 lignes de feuille parcourues au plus, vides comprises ; XML lu avec `defusedxml`. |
 | Messages | Aucun message ni journal du serveur ne reprend une valeur du fichier : numéro de ligne et motif seulement. |
 
@@ -381,18 +368,18 @@ L'empreinte (32 caractères hexadécimaux) condense le fichier, l'état des joue
 
 1. **Par numéro de licence** (seulement un vrai numéro FFTT, 4 à 9 chiffres) : le joueur est mis à jour (`modifies`) et réactivé s'il était inactif ; sans aucun changement, il compte dans `inchanges`.
 2. Sinon, **par nom et prénom** (sans accents, casse ni ponctuation) avec un joueur **sans numéro FFTT** : non-licencié, essai, ancienne fiche dont la licence n'est pas un numéro FFTT. Il garde son identifiant, ses présences et ses rattachements, et reçoit la licence (`rapproches`). Refusable avec `refuser=<id>` : la ligne devient alors un nouveau joueur.
-3. Sinon, **nouveau joueur** (`nouveaux`), avec les points du fichier ou sans points.
+3. Sinon, **nouveau joueur** (`nouveaux`).
 4. **Homonymes** (plusieurs fiches sans numéro FFTT portent ce nom, ou une seule mais plusieurs lignes du fichier, hors licences déjà connues, portent ce nom) : ligne en erreur, rien n'est rapproché. Sans aucune fiche à ce nom, des lignes homonymes deviennent simplement des nouveaux joueurs.
 5. **Absents** : un joueur actif qui a une licence, hors `non_licencie`, dont la licence ne figure **nulle part** dans le fichier (lignes en erreur comprises) passe inactif, jamais supprimé. Les fiches rapprochées ou visées par une ligne d'homonymes ne le sont jamais. Les joueurs sans licence ne sont jamais touchés.
-6. **Une case vide ou invalide n'efface jamais** une valeur existante : réimporter le même fichier donne 0 modification et aucune ligne d'historique. Le nom et le prénom viennent toujours du fichier. Un `non_licencie` rapproché prend le type du fichier, sinon `null`.
-7. **Historique des points** : une ligne par joueur et par jour, quand les points viennent d'une vraie colonne de points et que le joueur est nouveau, que ses points changent ou qu'il n'a pas encore d'historique.
+6. **Une case vide ou invalide n'efface jamais** une valeur existante : réimporter le même fichier donne 0 modification. Le nom et le prénom viennent toujours du fichier. Un `non_licencie` rapproché prend le type du fichier, sinon `null`.
+7. **Registre tenu par la FFTT** (`FFTT_REGISTRE=1`) : mêmes règles, appliquées chaque jour aux licences **validées** de la saison renvoyées par la FFTT (`xml_licence_b`), sans aperçu. Rien n'est appliqué si la liste est vide ou si plus de 30 % des licenciés actifs passeraient inactifs (réponse incomplète ?) : `applique: false`.
 
 ### Erreurs propres à l'import
 
 | Code | Cas |
 | :--- | :--- |
 | `400` | Fichier refusé en entier (vide, format, encodage, en-tête ou colonnes obligatoires introuvables, trop de lignes ou de colonnes, classeur trop gros une fois décompressé…) ; `empreinte` manquante avec `simulation=false`. |
-| `409` | Empreinte périmée (« relance l'aperçu ») ; numéro de licence déjà utilisé au moment d'écrire (« Import annulé : … Relance l'aperçu. »). Rien n'est écrit. |
+| `409` | Empreinte périmée (« relance l'aperçu ») ; numéro de licence déjà utilisé au moment d'écrire (« Import annulé : … Relance l'aperçu. ») ; registre tenu par la FFTT (`FFTT_REGISTRE=1`). Rien n'est écrit. |
 | `411` | En-tête `Content-Length` absent, ou `Transfer-Encoding` présent : taille de l'envoi inconnue. |
 | `413` | « Fichier trop volumineux (1 Mo au maximum). » : envoi de plus de 1 Mio (1 048 576 octets), annoncé ou réellement reçu, ou fichier de plus de 1 000 000 octets. |
 | `422` | Champ `fichier` absent. |
@@ -408,18 +395,19 @@ Exemple de réponse d'un aperçu (fichier inventé de trois lignes de données, 
   "date": "2026-11-09",
   "empreinte": "3f9c0a7e5b2d4c18a6e1f0b9d8c7a6e5",
   "fichier": { "format": "csv", "encodage": "utf-8", "separateur": ";", "ligne_entete": 1, "lignes": 3,
-               "colonnes": { "licence": "N° licence", "nom": "Nom", "prenom": "Prénom", "points": "Points" },
-               "ignorees": ["Téléphone"] },
+               "colonnes": { "licence": "N° licence", "nom": "Nom", "prenom": "Prénom", "sexe": "Sexe" },
+               "ignorees": ["Points", "Téléphone"] },
   "resume": { "nouveaux": 1, "modifies": 1, "rapproches": 0, "reactives": 0, "absents": 1, "inchanges": 0,
-              "erreurs": 1, "historique": 2 },
-  "nouveaux": [ { "ligne": 2, "licence": "1234567", "nom": "DUPONT", "prenom": "Léa", "sexe": null,
-                  "categorie": null, "type_licence": null, "points": 612.0 } ],
-  "modifies": [ { "id": 4, "ligne": 3, "nom": "MARTIN", "prenom": "Hugo", "changements": { "points": [700.0, 718.0] } } ],
+              "erreurs": 1 },
+  "nouveaux": [ { "ligne": 2, "licence": "1234567", "nom": "DUPONT", "prenom": "Léa", "sexe": "F",
+                  "categorie": null, "type_licence": null } ],
+  "modifies": [ { "id": 4, "ligne": 3, "nom": "MARTIN", "prenom": "Hugo", "changements": { "sexe": [null, "M"] } } ],
   "rapproches": [],
   "absents": [ { "id": 9, "nom": "PETIT", "prenom": "Zoé", "licence": "7654321" } ],
   "erreurs": [ { "ligne": 4, "motif": "Numéro de licence manquant." } ],
   "avertissements": [
     { "ligne": null, "motif": "1 licencié passerait inactif (50 %) : vérifie que le fichier est complet et de la saison en cours." },
+    { "ligne": null, "motif": "Points et classement du fichier ignorés : ils viennent de la FFTT." },
     { "ligne": null, "motif": "Pas de colonne de catégorie : l'assiduité de ces joueurs reste masquée aux autres membres." }
   ]
 }
@@ -879,6 +867,8 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Réglages → Présences (encadrement) | `usePresences` | `GET /stats/presences`, `GET /stats/presences.csv` (bureau) |
 | Stats (classement du club) | `useStats` | `GET /classement` |
 | Fiche joueur | `useFiche` | `GET /joueurs/{id}` |
+| Joueurs du club et fiche FFTT (pages publiques `/public/joueurs`, `/public/joueur/{id}`, sans compte ; liens depuis Bienvenue et la fiche joueur) | `useJoueursFFTT`, `useFicheFFTT` | `GET /public/joueurs`, `GET /public/joueurs/{id}` |
+| Réglages → Administration → Club : « Données de la FFTT » (interrupteur, état) | `useAdmin` (`useFFTT`) | `GET`/`PUT /admin/fftt` |
 | Équipes (onglet), équipe, rencontre, composition du capitaine, mes disponibilités, carte de l'accueil | `useEquipes` | `GET /championnat`, `GET /equipes/{id}`, `GET /rencontres/{id}`, `GET …/candidats`, `POST …/controle`, `PUT …/composition`, `POST …/reponse`, `PUT`/`DELETE …/resultat`, `PUT /equipes/{id}/rang`, `PATCH /rencontres/{id}`, covoiturage, `GET`/`PUT /dispos` |
 | Réglages → Championnat (bureau) : équipes, calendrier, règles, officiels, statuts | `useEquipes`, `usePlayers` | `/equipes…`, `/rencontres`, `POST /championnat/import`, `POST /championnat/copie`, `GET /championnat/comptes`, `/championnat/regles`, `/championnat/joueurs…`, `/officiels…`, `GET /joueurs` |
 | Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
@@ -890,7 +880,7 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Live & arbitrage | `useLive`, `useTournoi` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` ; direct d'un match de tournoi (`tournoi-{id}`) : `POST /tournois/match` à la fin (organisateur) ; direct d'une rencontre : `rencontre_id` |
 | Indicateur serveur | `useServer` | `GET /` |
 
-Toutes ces routes, sauf `GET /` et `/auth/*`, sont appelées avec l'en-tête `Authorization` ajouté par `useApi.ts` ; l'envoi du fichier d'import passe par `api.send` (`FormData`, sans `Content-Type` imposé : la plateforme ajoute la limite multipart). `POST /match` et `GET /joueur/{id}/historique` répondent `410` depuis le lot 7 ; `GET`/`POST /chat` ne servent plus qu'aux versions précédentes de l'application. Elle n'appelle plus non plus `GET /stats/assiduite` (le classement passe par `GET /classement`), qui reste disponible ; `GET /joueur/{nom}` n'est appelée par aucun écran.
+Toutes ces routes, sauf `GET /`, `/auth/*` et `/public/*`, sont appelées avec l'en-tête `Authorization` ajouté par `useApi.ts` ; l'envoi du fichier d'import passe par `api.send` (`FormData`, sans `Content-Type` imposé : la plateforme ajoute la limite multipart). `POST /match` et `GET /joueur/{id}/historique` répondent `410` depuis le lot 7 ; `GET`/`POST /chat` ne servent plus qu'aux versions précédentes de l'application. Elle n'appelle plus non plus `GET /stats/assiduite` (le classement passe par `GET /classement`), qui reste disponible ; `GET /joueur/{nom}` n'est appelée par aucun écran.
 
 ---
 
@@ -906,6 +896,69 @@ Service d'envoi : `push.py`, en tâche de fond après la réponse : téléphones
 | `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat`, `tournois`, `agenda` (« Mes inscriptions à l'agenda »), `sondages` et `messages` (« Messages des canaux suivis ») activées par défaut ; `evenements` et `mentions` coupées par défaut ; pour un admin seulement, `securite` (« Alertes de sécurité » du journal, §4), activée par défaut, en dernier. | — |
 | `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue, ou `securite` pour un compte qui n'est pas admin). | `{"active": true}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo ; `VAPID absente` : notifications web pas configurées). | — |
-| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
+| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours, réponses FFTT de plus de 24 h supprimées (`fftt_purges`) et, avec `FFTT_REGISTRE=1` seulement, synchronisation des licenciés avec la FFTT (`fftt_registre` : résumé `Resume` + `applique`, ou `"indisponible"` sans faire échouer le reste). Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
 Sur le web, le service worker de l'app (`public/sw.js`) affiche le message `{"title", "body", "lien", "categorie", "tag"?}` et, à l'appui, passe le lien à l'app déjà ouverte ou ouvre cette adresse. Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier), `/sondages` (nouveau sondage), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 · Léa M. », aux joueurs appelés et à l'arbitre).
+
+---
+
+## 15. Données de la FFTT
+
+Source : **API Smartping 2.0 de la FFTT**, accès accordé au club le 16 décembre 2026 (lot 10). Appels dans `smartping.py`, lecture des réponses dans `fftt.py`, routes dans `routers/fftt.py`. Conditions de l'accès (CGU de l'API, dossier de demande) : appels **par le serveur seulement**, avec les seuls paramètres du club (son numéro d'affiliation, les licences de ses joueurs, les identifiants renvoyés par l'API) ; réponses gardées **24 h au plus** ; **source FFTT affichée** avec la date des données ; points jamais enregistrés hors du cache.
+
+### Configuration
+
+| Variable (Render) | Rôle |
+| :--- | :--- |
+| `FFTT_ID`, `FFTT_MDP`, `FFTT_SERIE` | Identifiants de l'accès : jamais dans le code, ni dans les journaux, ni dans les réponses. Sans eux : `503` « Données FFTT non configurées sur le serveur. » (et alerte au démarrage en production). |
+| `FFTT_ACTIF=0` | Coupe tout, comme l'interrupteur de l'admin. |
+| `FFTT_REGISTRE=1` | Registre des licenciés tenu par l'API (§6) ; à poser seulement après l'accord écrit de la FFTT. |
+| `FFTT_URL`, `FFTT_MAX_JOUR` | Adresse de l'API (`https://www.fftt.com/mobile/pxml`) et plafond d'appels par jour (1 500). |
+
+Le numéro d'affiliation du club (8 chiffres, Admin › Club, `PUT /admin/club`) est indispensable : sans lui, `503` « Numéro d'affiliation du club manquant ou invalide (Admin › Club). ». Un nouveau numéro de série s'initialise une fois : `python smartping.py` dans `src/backend`, avec les variables posées.
+
+### Appels et cache
+
+* **Signature** : `tm` = horodatage `AAAAMMJJHHMMSSmmm` (heure de Paris), `tmc` = HMAC-SHA1 de `tm` avec pour clé le MD5 hexadécimal du mot de passe ; le mot de passe ne quitte jamais le serveur.
+* **Un appel à la fois** (verrou), 0,3 s au moins entre deux, délai de 10 s, réponse de 2 Mo au plus, XML lu avec `defusedxml`. Une panne (réseau, statut HTTP, XML illisible) est relancée **une fois** 2 s après ; un refus de la FFTT ne l'est jamais et s'inscrit au journal de sécurité (`fftt_refus`, alerte, sans identifiants).
+* **Minimisation** : de chaque réponse, seuls les champs utilisés sont gardés (ni certificat médical, ni nationalité, ni mutation, ni grades, ni coordonnées) :
+
+| Flux | Paramètre | Usage | Champs gardés |
+| :--- | :--- | :--- | :--- |
+| `xml_licence_b` | numéro du club | Licenciés du club et leurs points | `idlicence`, `licence`, `nom`, `prenom`, `sexe`, `cat`, `type`, `validation`, `point`, `pointm`, `apointm`, `initm` |
+| `xml_joueur` | licence | Rangs départemental, régional, national | `licence`, `point`, `valcla`, `valinit`, `apoint`, `clast`, `rangdep`, `rangreg`, `clnat` |
+| `xml_histo_classement` | licence | Points de chaque phase | `saison`, `phase`, `point`, `echelon`, `place` |
+| `xml_partie_mysql` | licence | Parties validées (points gagnés ou perdus) | `idpartie`, `date`, `advnompre`, `advclaof`, `vd`, `pointres`, `coefchamp` |
+| `xml_partie` | licence | Parties de la saison (épreuve, forfait) | `idpartie`, `date`, `nom`, `classement`, `epreuve`, `victoire`, `forfait`, `coefchamp` |
+
+* **Cache** (table `fftt_cache`, une ligne par flux et paramètres) : une réponse de moins de 20 h est servie telle quelle ; au-delà, l'API est rappelée ; si elle est en panne, la réponse gardée sert encore jusqu'à 24 h, puis `503` « Données FFTT momentanément indisponibles : réessaie plus tard. ». Plafond du jour atteint : `503` « Données FFTT : trop d'appels aujourd'hui, réessaie demain. ». La tâche quotidienne supprime les réponses de plus de 24 h (§14).
+* **Lecture** (`fftt.licencie`) : `points` = situation mensuelle (`pointm`), à défaut points officiels (`point`) ; `officiels` = points de la phase ; `clt` d'après les points officiels ; `progression` = mensuels − officiels ; `initiaux` = points de début de saison (`initm`) ; type `T` → `competition`, `P` → `loisir`, autre → `null` ; licence validée cette saison (`validation` remplie) → joueur actif des pages publiques.
+
+### Routes
+
+| Méthode | Route | Rôle | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/public/joueurs` | **sans compte** | Licenciés du club dont la licence est validée cette saison, par points décroissants (sans points en dernier), puis nom et prénom : `JoueursFFTT`. |
+| `GET` | `/public/joueurs/{id}` | **sans compte** | Fiche FFTT d'un licencié actif du club : `FicheFFTT`. `id` = identifiant FFTT (1 à 12 chiffres, `422` sinon), **jamais le numéro de licence**. `404` « Joueur introuvable parmi les licenciés du club. » (autre club, licence non validée). |
+| `GET` | `/admin/fftt` | admin | État de l'accès : `EtatFFTT`. |
+| `PUT` | `/admin/fftt` | admin | Interrupteur `{"coupe": true}` : coupé, plus aucun appel et le cache est vidé sur-le-champ, sans redéploiement ; `false` rétablit. Journal de sécurité `fftt_coupe` (« coupées » / « rétablies »). Réponse : `EtatFFTT`. |
+
+```text
+JoueurFFTT  = { id: str, prenom, nom, points: float|null, clt: int|null, categorie: str|null, sexe: "M"|"F"|null,
+                classe: bool, progression: float|null }
+JoueursFFTT = { club: str, source: "FFTT", maj: "AAAA-MM-JJTHH:MM:SSZ", phase: Phase, joueurs: JoueurFFTT[] }
+FicheFFTT   = JoueurFFTT + { type_licence, officiels: float|null, initiaux: float|null, saison: float|null,
+                rangs: { departement, region, national: int|null }|null,
+                phases: [{ saison, numero, points, delta: float|null }], parties: PartieFFTT[],
+                bilan: { victoires: int, defaites: int }, club, source: "FFTT", maj, incomplet: bool, phase: Phase }
+PartieFFTT  = { date: "AAAA-MM-JJ"|null, adversaire: str, classement: str, epreuve: str, victoire: bool, forfait: bool,
+                points: float|null, coefficient: float|null }
+EtatFFTT    = { configure: bool, coupe: bool, registre: bool, appels_jour: int, dernier_succes: str|null,
+                derniere_erreur: str|null, numero: bool }
+```
+
+* **`maj`** : réception de la liste des licenciés (UTC), affichée « Source : FFTT · données du … ».
+* **`saison`** : points gagnés depuis le début de la saison (`points − initiaux`). **`phases`** : les 8 dernières phases, avec l'écart à la précédente. **`parties`** : celles de la saison, les plus récentes d'abord ; `points` (gagnés ou perdus) une fois la partie validée par la FFTT ; le préfixe d'épreuve (`FED_`…) est retiré ; jamais l'identifiant d'un adversaire. **`bilan`** : forfaits exclus.
+* **`incomplet`** : `true` si l'un des 4 flux de la fiche est indisponible (la partie concernée est vide) ; la fiche reste servie.
+* Ces pages ne montrent que des données sportives publiques : ni numéro de licence, ni assiduité, ni coordonnées. Les limites de débit communes s'appliquent (§1).
+* `503` (non configuré, coupé, en panne, plafond, numéro manquant) : `{"detail": "<message>"}`, affiché tel quel par l'application.

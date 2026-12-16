@@ -10,9 +10,11 @@ from pydantic import BaseModel, Field
 
 import entrainements as ent
 import push
+import smartping
 from championnat import comptes_de
 from comptes import horodatage, joueurs_rattaches
 from database import IS_PG, get_db_connection, insert, one, rows
+from import_licencies import cle_licence
 from securite import a_le_role, exiger, utilisateur_courant
 
 router = APIRouter(dependencies=[Depends(utilisateur_courant)])
@@ -50,7 +52,7 @@ class InscriptionModel(BaseModel):
     tournoi_id: int
     joueur_id: Optional[int] = None
     nom_invite: Optional[str] = Field(default=None, max_length=80)
-    points: int = 500
+    points: int = 500  # invité seulement (0 à POINTS_INVITE) : un licencié a ceux de la FFTT
     partenaire_id: Optional[int] = None
     nom_invite2: Optional[str] = Field(default=None, max_length=80)
     points2: int = 500
@@ -773,6 +775,7 @@ def inscrire_joueur(i: InscriptionModel, u: dict = Depends(utilisateur_courant))
         orga = a_le_role(u, "entraineur")
         if not orga and (invite1 or invite2 or not ({i.joueur_id, i.partenaire_id} & joueurs_rattaches(cursor, u["id"]))):
             raise HTTPException(status_code=403, detail="Tu ne peux inscrire que toi ou tes enfants rattachés.")
+        officiels, _ = smartping.officiels(cursor, u["club_id"])  # avant le verrou : peut appeler la FFTT
         t = _tournoi(cursor, i.tournoi_id, u["club_id"], verrou=True)
         if t["status"] != "inscription" or (not orga and _clos(t)):
             raise HTTPException(status_code=409, detail="Les inscriptions de ce tournoi sont closes.")
@@ -790,11 +793,12 @@ def inscrire_joueur(i: InscriptionModel, u: dict = Depends(utilisateur_courant))
                 points += pts
                 joueurs.append((None, invite))
                 continue
-            cursor.execute("SELECT points FROM joueurs WHERE id = ? AND club_id = ?", (jid, u["club_id"]))
+            cursor.execute("SELECT licence FROM joueurs WHERE id = ? AND club_id = ?", (jid, u["club_id"]))
             fiche = cursor.fetchone()
             if not fiche:
                 raise HTTPException(status_code=404, detail="Licencié introuvable.")
-            points += math.floor((fiche[0] or 0) + 0.5)  # points de la fiche, jamais ceux envoyés
+            o = officiels.get(cle_licence(fiche[0])) if fiche[0] else None
+            points += math.floor(((o or {}).get("points") or 0) + 0.5)  # points FFTT, jamais ceux envoyés
             cursor.execute("SELECT id FROM participants_tournoi WHERE tournoi_id = ? AND (joueur_id = ? OR joueur2_id = ?)",
                            (i.tournoi_id, jid, jid))
             if cursor.fetchone():

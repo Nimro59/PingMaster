@@ -18,9 +18,10 @@ from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 import championnat as champ
 import entrainements as ent
 import push
+import smartping
 from comptes import joueurs_rattaches
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one, rows
-from fftt import arrondi, cle
+from fftt import cle
 from import_licencies import MAX_OCTETS, FichierInvalide
 from routers import photos
 from routers.groupes import Heure, Lieu, _lieu, noms_comptes
@@ -32,7 +33,7 @@ CHEMIN_CALENDRIER = "/championnat/import"
 SAISON = r"^\d{4}-\d{4}$"
 RESERVE = "Action réservée : capitaine de l'équipe ou bureau."
 INTROUVABLE = "Licencié introuvable."
-J_CHAMPS = ("id, nom, prenom, points, categorie, sexe, type_licence, actif, etranger, mute_saison, "
+J_CHAMPS = ("id, licence, nom, prenom, categorie, sexe, type_licence, actif, etranger, mute_saison, "
             "mutation_exceptionnelle, club_quitte")
 R_CHAMPS = ("id", "equipe_id", "journee", "date", "heure", "adversaire", "lieu", "statut", "issue", "score_pour",
             "score_contre")
@@ -227,9 +228,13 @@ def _encadre(cursor, u: dict, saison: str, phase: int) -> bool:
     return cursor.fetchone() is not None
 
 
-def _joueurs(cursor, club_id: int) -> Dict[int, dict]:
+def _joueurs(cursor, club_id: int, points: bool = False) -> Dict[int, dict]:
+    """points : ceux de la FFTT (smartping.avec_points), jamais pendant une écriture non validée (cache écrit à part)."""
     cursor.execute(f"SELECT {J_CHAMPS} FROM joueurs WHERE club_id = ?", (club_id,))
-    return {j["id"]: {**j, "points": arrondi(j["points"])} for j in rows(cursor)}
+    joueurs = [{**j, "points": None} for j in rows(cursor)]
+    if points:
+        smartping.avec_points(cursor, club_id, joueurs)
+    return {j["id"]: j for j in joueurs}
 
 
 def _actifs(joueurs: Dict[int, dict], ids) -> None:
@@ -298,9 +303,10 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
     le covoiturage si je suis concerné, le juge-arbitre désigné."""
     gere = _gere(u, e)
     proches = joueurs_rattaches(cursor, u["id"])
-    cursor.execute("SELECT c.joueur_id, c.position, c.statut, j.prenom, j.nom, j.points FROM compositions c "
+    cursor.execute("SELECT c.joueur_id, c.position, c.statut, j.prenom, j.nom, j.licence FROM compositions c "
                    "JOIN joueurs j ON j.id = c.joueur_id WHERE c.rencontre_id = ? ORDER BY c.position", (r["id"],))
     compo = rows(cursor)
+    smartping.avec_points(cursor, u["club_id"], compo)
     publiee = bool(r["compo_publiee_le"]) or r["statut"] == "jouee"
     cursor.execute("SELECT * FROM covoiturages WHERE rencontre_id = ? ORDER BY id", (r["id"],))
     covs = rows(cursor)
@@ -329,7 +335,7 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
     return {
         **_resume(r), "adresse": r["adresse"], "compte_rendu": r["compte_rendu"], "equipe": _equipe_pub(e, noms),
         "gere": gere, "bureau": a_le_role(u, "bureau"), "juge_arbitre": ja,
-        "compo": [{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "nom": c["nom"], "points": arrondi(c["points"]),
+        "compo": [{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "nom": c["nom"], "points": c["points"],
                    "position": c["position"], **({"statut": c["statut"]} if gere or c["joueur_id"] in proches else {})}
                   for c in compo] if publiee or gere else [],
         "mes": [{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "statut": c["statut"]}
@@ -349,7 +355,7 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
 
 def _controle(cursor, u: dict, r: dict, e: dict, alignes: List[int]) -> List[dict]:
     ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
-    return champ.controler(ctx, ctx.rencontres[r["id"]], alignes, _joueurs(cursor, u["club_id"]),
+    return champ.controler(ctx, ctx.rencontres[r["id"]], alignes, _joueurs(cursor, u["club_id"], points=True),
                            champ.regles(cursor, u["club_id"]), _dispos(cursor, u["club_id"], e["saison"], e["phase"]),
                            ent.aujourdhui())
 
@@ -446,7 +452,7 @@ def lire_equipe(equipe_id: int, u: dict = Depends(utilisateur_courant)):
     try:
         e = _equipe(cursor, equipe_id, u["club_id"])
         ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
-        joueurs = _joueurs(cursor, u["club_id"])
+        joueurs = _joueurs(cursor, u["club_id"], points=True)
         voit = _encadre(cursor, u, e["saison"], e["phase"])
         noms = noms_comptes(cursor, [e["capitaine_id"]])
     finally:
@@ -552,7 +558,7 @@ def candidats(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
         r, e = _rencontre(cursor, rencontre_id, u["club_id"])
         _exiger_gere(u, e)
         ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
-        joueurs = _joueurs(cursor, u["club_id"])
+        joueurs = _joueurs(cursor, u["club_id"], points=True)
         dispos = _dispos(cursor, u["club_id"], e["saison"], e["phase"])
         vals = champ.regles(cursor, u["club_id"])
     finally:
@@ -1118,7 +1124,7 @@ def lire_statuts(u: dict = Depends(exiger("bureau"))):
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        joueurs = _joueurs(cursor, u["club_id"])
+        joueurs = _joueurs(cursor, u["club_id"], points=True)
     finally:
         conn.close()
     liste = [{"joueur_id": j["id"], "prenom": j["prenom"], "nom": j["nom"], "points": j["points"], **_statuts(j, s)}
