@@ -246,7 +246,7 @@ Contrainte `UNIQUE (utilisateur_id, joueur_id)`. Règles appliquées par l'API :
 | `competition` | Licence compétition | oui | `Compétition`, `Traditionnelle`, `T` | `traditionnelle` |
 | `loisir` | Licence loisir | non | `Loisir`, `Promotionnelle`, `P` | `promotionnelle` |
 | `non_licencie` | Personne sans licence (parent, essai), ajoutée à la main par le bureau | non | jamais importé | `loisir` |
-| `NULL` | Type inconnu | oui | — | — |
+| `NULL` | Type inconnu (dont la licence Dirigeant, `A` à la FFTT, qui permet la compétition) | oui | — | — |
 
 La conversion se fait en une seule instruction `UPDATE … CASE`, pour que l'ancien `loisir` (sans licence) ne soit pas confondu avec le nouveau. Les autres valeurs ne sont pas touchées. Un joueur hors classement par points (`loisir`, `non_licencie` ou points `NULL`) reste dans les listes et dans le tri par assiduité. Un `non_licencie` rapproché par l'import prend le type du fichier, sinon `NULL`.
 

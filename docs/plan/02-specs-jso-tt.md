@@ -360,5 +360,5 @@ Réalisé le 16/12/2026 : module Smartping et cache, classement et fiches avec l
 - [x] Hébergeur de la version web. → Render, site statique (13/11/2026) : `render.yaml`.
 - [ ] Données FFTT (si l'API est accordée) : les CGU excluent les « espaces réservés » ; décider si ces écrans restent visibles sans compte, ou faire valider le fonctionnement par la FFTT.
 - [ ] Accord écrit de la FFTT sur le registre minimal des licenciés et les usages internes (mutation, étranger, grades), demandé le 16/12/2026 : à l'accord, `FFTT_REGISTRE=1` sur Render (lot 10) et usages internes au lot 11.
-- [x] Type de licence `A` renvoyé par la FFTT (ni `T` ni `P`) : sens à confirmer. → 3 licences validées d'adultes avec points : gardées comme type inconnu, donc classées (16/12/2026).
+- [x] Type de licence `A` renvoyé par la FFTT (ni `T` ni `P`) : sens à confirmer. → Licence Dirigeant (président, trésorier, secrétaire), qui permet la compétition : classée, lue comme type inconnu (Gabriel, 16/12/2026).
 - [x] Points des compositions (R10) et des têtes de série : situation mensuelle (`pointm`) ou points officiels de la phase (`point`) ? → Situation mensuelle (Gabriel, 16/12/2026).

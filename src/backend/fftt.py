@@ -136,7 +136,8 @@ def phase_de(jour: Union[date, str]) -> Phase:
 # ---------------------------------------------------------------------------
 # Données de l'API Smartping (smartping.py) : textes bruts de la FFTT vers les valeurs de PingMaster
 # ---------------------------------------------------------------------------
-TYPES_FFTT = {"T": "competition", "P": "loisir"}  # traditionnelle, promotionnelle ; autre lettre : type inconnu
+# Traditionnelle, promotionnelle. « A » (licence Dirigeant) permet la compétition : gardée comme type inconnu, classée
+TYPES_FFTT = {"T": "competition", "P": "loisir"}
 
 
 def nombre(v) -> Optional[float]:

@@ -95,6 +95,6 @@ Faits avant le commit (16/12/2026) :
 - **Licences de la liste du club** : 68 licences renvoyées par la FFTT, dont 52 validées cette saison (le compte de
   Gabriel) : 37 de type `T`, 12 `P` et 3 `A`. Les 16 autres, non validées, n'ont ni type ni points mensuels : elles
   sont écartées des pages publiques et n'ont pas de fiche FFTT.
-- **Type `A`** : sens non documenté ; les 3 licences `A` sont validées, d'adultes, avec de vrais points. Gabriel
-  (« fais ce qui te semble le plus juste ») : gardées comme **type inconnu**, donc classées par points.
+- **Type `A`** = licence **Dirigeant** (président, trésorier et secrétaire du club, selon Gabriel). Elle permet de
+  jouer en compétition : ces licences restent classées par points (lues comme type inconnu, sans libellé).
 - **Points des compositions (R10) et des têtes de série** : **situation mensuelle** (`pointm`), confirmée par Gabriel.

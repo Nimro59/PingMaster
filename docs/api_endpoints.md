@@ -932,7 +932,7 @@ Le numéro d'affiliation du club (8 chiffres, Admin › Club, `PUT /admin/club`)
 | `xml_partie` | licence | Parties de la saison (épreuve, forfait) | `idpartie`, `date`, `nom`, `classement`, `epreuve`, `victoire`, `forfait`, `coefchamp` |
 
 * **Cache** (table `fftt_cache`, une ligne par flux et paramètres) : une réponse de moins de 20 h est servie telle quelle ; au-delà, l'API est rappelée ; si elle est en panne, la réponse gardée sert encore jusqu'à 24 h, puis `503` « Données FFTT momentanément indisponibles : réessaie plus tard. ». Plafond du jour atteint : `503` « Données FFTT : trop d'appels aujourd'hui, réessaie demain. ». La tâche quotidienne supprime les réponses de plus de 24 h (§14).
-* **Lecture** (`fftt.licencie`) : `points` = situation mensuelle (`pointm`), à défaut points officiels (`point`) ; `officiels` = points de la phase ; `clt` d'après les points officiels ; `progression` = mensuels − officiels ; `initiaux` = points de début de saison (`initm`) ; type `T` → `competition`, `P` → `loisir`, autre → `null` ; licence validée cette saison (`validation` remplie) → joueur actif des pages publiques.
+* **Lecture** (`fftt.licencie`) : `points` = situation mensuelle (`pointm`), à défaut points officiels (`point`) ; `officiels` = points de la phase ; `clt` d'après les points officiels ; `progression` = mensuels − officiels ; `initiaux` = points de début de saison (`initm`) ; type `T` → `competition`, `P` → `loisir`, autre (dont `A`, licence Dirigeant, qui permet la compétition) → `null`, classé ; licence validée cette saison (`validation` remplie) → joueur actif des pages publiques.
 
 ### Routes
 
