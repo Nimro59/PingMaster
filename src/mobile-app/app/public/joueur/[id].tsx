@@ -15,8 +15,20 @@ import { Screen } from '@/components/ui/Screen';
 import { gs, sp, txt } from '@/constants/theme';
 import { useFicheFFTT } from '@/hooks/useFiche';
 import { progTone } from '@/hooks/useStats';
-import type { FicheFFTT, PartieFFTT } from '@/types';
-import { catLabel, cltLabel, deltaDec, deltaLabel, dmy, plural, ptsLabel, SEXE_LABEL, sourceFFTT, TYPE_LABEL } from '@/utils/fmt';
+import type { CritTour, FicheFFTT, PartieFFTT } from '@/types';
+import {
+  catLabel,
+  cltLabel,
+  critPlace,
+  deltaDec,
+  deltaLabel,
+  dmy,
+  plural,
+  ptsLabel,
+  SEXE_LABEL,
+  sourceFFTT,
+  TYPE_LABEL,
+} from '@/utils/fmt';
 
 const MAX_PARTIES = 60;
 
@@ -65,7 +77,7 @@ export default function FicheFFTTScreen() {
           showsVerticalScrollIndicator={false}
           refreshControl={pull(isRefresh, refresh)}
         >
-          <Body f={fiche} />
+          <Body f={fiche} onTour={t => router.push({ pathname: '/public/criterium/[id]', params: { id: t.tableau } })} />
         </ScrollView>
       ) : (
         <LoadState isReady={isReady} err={isGone ? null : err} isLoad={isLoad} onRetry={retry} empty={GONE} />
@@ -74,7 +86,7 @@ export default function FicheFFTTScreen() {
   );
 }
 
-function Body({ f }: { f: FicheFFTT }) {
+function Body({ f, onTour }: { f: FicheFFTT; onTour: (t: CritTour) => void }) {
   const r = f.rangs;
   const jouees = f.parties.slice(0, MAX_PARTIES);
   return (
@@ -115,6 +127,22 @@ function Body({ f }: { f: FicheFFTT }) {
             <PtsBars data={f.phases} />
           </Card>
         </Section>
+      )}
+
+      {!!f.criterium?.length && (
+        <Group title="Critérium fédéral">
+          {f.criterium.map(t => (
+            <Row
+              key={t.tableau}
+              icon="trophy-outline"
+              t="live"
+              label={`Tour ${t.tour} · ${t.division}`}
+              sub={[t.niveau, t.date ? dmy(t.date) : null, t.points != null ? `${t.points} pts` : null].filter(Boolean).join(' · ')}
+              right={<Text style={[txt.body, txt.num]}>{critPlace(t.rang)}</Text>}
+              onPress={() => onTour(t)}
+            />
+          ))}
+        </Group>
       )}
 
       {jouees.length ? (

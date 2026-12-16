@@ -65,7 +65,7 @@ class Categorie(NamedTuple):
 CATEGORIES = (
     Categorie("annonces", "Annonces importantes", True, "high", 3 * JOUR),
     Categorie("entrainements", "Entraînements", True, "high", JOUR),
-    Categorie("championnat", "Championnat", True, "high", 2 * JOUR),
+    Categorie("championnat", "Championnat et critérium", True, "high", 2 * JOUR),
     Categorie("tournois", "Tournois internes", True, "high", 3600),  # appel d'un match : inutile une heure après
     Categorie("agenda", "Mes inscriptions à l'agenda", True, "high", JOUR),
     Categorie("sondages", "Sondages", True, "normal", 3 * JOUR),

@@ -2,7 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { api, errMsg, errStatus, useFocused } from '@/hooks/useApi';
 import { useRefresh } from '@/hooks/useStats';
-import type { EquipesFFTT, FeuilleFFTT, Fiche, FicheFFTT, JoueursFFTT, PouleFFTT } from '@/types';
+import type { CriteriumFFTT, EquipesFFTT, FeuilleFFTT, Fiche, FicheFFTT, JoueursFFTT, PouleFFTT, TourCritFFTT } from '@/types';
 
 // A card reloaded on focus. A 404 (unknown, or no longer visible to this account) makes it gone, not an error;
 // no path (malformed id) is gone at once.
@@ -74,3 +74,13 @@ export const usePouleFFTT = (cle?: string) => useCarte<PouleFFTT>(isCle(cle) ? `
 
 export const useFeuilleFFTT = (cle?: string, renc?: string) =>
   useCarte<FeuilleFFTT>(isCle(cle) && renc && /^\d{1,12}$/.test(renc) ? `/public/equipes/${cle}/rencontres/${renc}` : null);
+
+export function useCriteriumFFTT() {
+  const { data, isLoad, isReady, err, run } = useFocused<CriteriumFFTT | null>('/public/criterium', null);
+  const { isRefresh, refresh } = useRefresh(() => run(true));
+  return { liste: data, isLoad, isReady, err, retry: () => run(), isRefresh, refresh };
+}
+
+// tableau: FFTT id of a group of a tour played by the club's players.
+export const useTourCritFFTT = (tableau?: string) =>
+  useCarte<TourCritFFTT>(tableau && /^\d{1,9}$/.test(tableau) ? `/public/criterium/${tableau}` : null);

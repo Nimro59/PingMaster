@@ -2,6 +2,32 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.15.0] — Lot 12 : critérium fédéral de la FFTT — 2026-12-16
+
+**Pas de nouvel APK, pas de migration** : `eas update` pour Android, le site web se reconstruit au push. L'API passe en
+1.15.0, sans nouvelle dépendance ni variable. Décisions, appels à la FFTT, règles de lecture, mise en service et essais :
+`docs/plan/15-plan-lot12.md`.
+
+### Serveur
+- `criterium.py` : organismes du club (`xml_organisme`), critérium de la saison (`xml_epreuve`), divisions des quatre
+  niveaux (`xml_division`), tours, classement et parties d'un groupe (`xml_result_indiv`), nom du club à la FFTT
+  (`xml_club_detail`).
+- Repères en base (réglage `criterium` : épreuve, calendrier, divisions et groupes du club ; ni nom ni résultat),
+  parcourus à la première lecture de la saison, du jour d'un tour aux 3 jours suivants et chaque lundi.
+- Pages publiques sans compte : `GET /public/criterium` (joueurs du club tour par tour, prochain tour) et
+  `/public/criterium/{tableau}` (classement complet du groupe, parties des joueurs du club).
+- `/public/joueurs/{id}` : `criterium` (tours du joueur, sans appel de plus) ; `/accueil` : `criterium` (prochain
+  tour, places au dernier tour, cache seul).
+- Tâche quotidienne (`fftt_criterium`) : tours dans l'agenda (type `criterium`, date suivie tant qu'il est à venir),
+  rappel la veille aux joueurs du club et à leurs parents, résultats du tour à tout le club ; une seule fois chacun.
+- Catégorie de notification `championnat` renommée « Championnat et critérium ».
+
+### Application
+- Pages publiques « Critérium fédéral » (`/public/criterium`) et page d'un tour (`/public/criterium/{tableau}`) ;
+  liens depuis Bienvenue, « Joueurs du club » et l'onglet Équipes (« Compétitions individuelles »).
+- Fiche FFTT d'un joueur : section « Critérium fédéral ». Accueil : carte du critérium. Agenda : badge « Critérium ».
+- Confidentialité et « Quoi de neuf » mis à jour.
+
 ## [1.14.0] — Lot 11 : championnat par équipes de la FFTT — 2026-12-16
 
 **Pas de nouvel APK, pas de migration** : `eas update` pour Android, le site web se reconstruit au push. L'API passe en

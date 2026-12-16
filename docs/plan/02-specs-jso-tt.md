@@ -338,6 +338,17 @@ Réalisé le 16/12/2026 : mise à jour des équipes et du calendrier, résultat 
 
 ---
 
+### Lot 12 — Données FFTT : critérium fédéral
+
+- **But** : suivre les joueurs du club au critérium fédéral sans rien saisir, d'après la FFTT.
+- **Pages publiques** sans compte « Critérium fédéral » : prochain tour, joueurs du club tour par tour (division, niveau, place, points) ; page d'un tour : classement complet du groupe, joueurs du club en évidence, leurs parties.
+- **Dans l'app** : section de la fiche FFTT d'un joueur, tours dans l'agenda avec un rappel la veille aux joueurs concernés, notification des résultats après chaque tour, carte d'accueil (décisions de Gabriel du 16/12/2026).
+- **Appels** : repères en base (identifiants des divisions et groupes du club, dates des tours ; ni nom ni résultat) ; divisions parcourues à la première lecture de la saison, du jour d'un tour aux 3 jours suivants et chaque lundi.
+
+Réalisé le 16/12/2026 : pages publiques du critérium, fiche FFTT, agenda, rappel et résultats, carte d'accueil ; décisions, appels, règles de lecture, mise en service et essais : `docs/plan/15-plan-lot12.md`.
+
+---
+
 ## 4. Qualité et exploitation (au fil des lots)
 
 - **Intégration continue** : workflow GitHub Actions (gratuit) qui lance `tests/test_api.py`, `tsc` et `lint` à chaque push.

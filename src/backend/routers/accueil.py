@@ -3,6 +3,7 @@ seule requête (le serveur gratuit met une cinquantaine de secondes à se révei
 from fastapi import APIRouter, Depends
 
 import canaux
+import criterium
 import push
 from database import get_db_connection
 from routers import championnat, dossiers, salle, signalements, sondages, vestiaire
@@ -15,7 +16,7 @@ router = APIRouter()
 def lire_accueil(u: dict = Depends(utilisateur_courant)):
     """À faire : dispos, convocations à confirmer, réponses attendues à l'agenda, droit à l'image à donner, dossiers
     incomplets (une fois le suivi de la saison commencé par le bureau), sondages ouverts sans réponse, signalements
-    ouverts (encadrement)."""
+    ouverts (encadrement). Critérium fédéral : prochain tour et places du club au dernier tour, d'après le cache seul."""
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -33,6 +34,7 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         a_voter = sondages.a_repondre(cursor, u)
         signales = signalements.ouverts(cursor, u["club_id"]) if a_le_role(u, "entraineur") else 0
         etat_salle = salle.etat_du_jour(cursor, u["club_id"])
+        crit = criterium.accueil(cursor)
     finally:
         conn.close()
     return {
@@ -44,4 +46,5 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         "rencontre": champ["rencontre"],
         "non_lus": {"annonces": annonces, "messages": messages},
         "salle": {"etat": etat_salle, "annoncer": salle.annonceur(u)},
+        "criterium": crit,
     }

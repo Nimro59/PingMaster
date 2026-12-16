@@ -74,7 +74,7 @@ const parts = (ofClub: string): Part[] => [
       'Droit à l’image et dossier d’inscription : visibles du bureau, de l’intéressé et de ses parents rattachés.',
       'Sondages : un vote anonyme n’est visible de personne, pas même de l’auteur du sondage (seulement les totaux) ; sinon, les prénoms de ceux qui ont choisi chaque réponse sont visibles des membres.',
       'À une séance, les membres de ton groupe voient seulement les prénoms des présents. Les absences et leur motif ne sont visibles que par l’encadrement, l’intéressé et ses parents rattachés ; le motif n’apparaît jamais dans une notification ni dans l’export du bureau.',
-      'Sans compte, seules les pages « Joueurs du club » et « Équipes du club » sont ouvertes (données publiques de la FFTT, voir plus bas) ; pour tout le reste, il faut un compte et le code du club.',
+      'Sans compte, seules les pages « Joueurs du club », « Équipes du club » et « Critérium fédéral » sont ouvertes (données publiques de la FFTT, voir plus bas) ; pour tout le reste, il faut un compte et le code du club.',
     ],
   },
   {
@@ -82,11 +82,12 @@ const parts = (ofClub: string): Part[] => [
     t: 'accent',
     title: 'Données de la FFTT',
     items: [
-      'Points, classement, progression, rangs et parties de la saison, ainsi que les équipes du club, leurs poules, leurs résultats et les feuilles de match, viennent de l’API de la Fédération française de tennis de table (FFTT), avec son autorisation : ce sont les données sportives que la FFTT publie déjà.',
+      'Points, classement, progression, rangs et parties de la saison, ainsi que les équipes du club, leurs poules, leurs résultats et les feuilles de match, et le critérium fédéral, viennent de l’API de la Fédération française de tennis de table (FFTT), avec son autorisation : ce sont les données sportives que la FFTT publie déjà.',
       'Seul le serveur du club interroge la FFTT, avec le n° d’affiliation du club et les n° de licence de ses joueurs. Il ne garde que ce qui s’affiche : jamais le certificat médical ni les coordonnées. La nationalité, la mutation et les grades d’arbitrage ne sont lus qu’avec l’accord écrit de la FFTT, pour les seuls contrôles du championnat (joueur étranger ou muté, juge-arbitre), et ne sont jamais enregistrés.',
-      'Ces données sont gardées 24 heures au plus, puis relues ou effacées ; elles ne sont jamais copiées dans la base du club, sauf l’organisation du championnat (équipes, divisions, poules, dates et adversaires), recopiée dans le calendrier du club. La source « FFTT » et la date des données sont affichées à côté.',
+      'Ces données sont gardées 24 heures au plus, puis relues ou effacées ; elles ne sont jamais copiées dans la base du club, sauf l’organisation du championnat (équipes, divisions, poules, dates et adversaires), recopiée dans le calendrier du club, et celle du critérium (divisions où jouent des joueurs du club et dates des tours, sans nom ni résultat). La source « FFTT » et la date des données sont affichées à côté.',
       'Les pages « Joueurs du club » sont ouvertes sans compte : les licenciés du club cette saison par points, et la fiche FFTT de chacun (points par phase, parties). Le n° de licence n’y apparaît jamais.',
       'Les pages « Équipes du club » sont ouvertes sans compte : les équipes engagées par le club, le classement et les rencontres de leur poule, et la feuille des rencontres jouées par le club (joueurs, points, parties), telles que la FFTT les publie.',
+      'La page « Critérium fédéral » est ouverte sans compte : le parcours des joueurs du club, tour par tour, et pour chaque tour le classement de leur groupe et leurs parties, tels que la FFTT les publie.',
       'Le bureau peut couper l’accès à la FFTT à tout moment : les données reçues sont alors effacées sur-le-champ.',
     ],
   },

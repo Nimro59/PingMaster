@@ -66,6 +66,11 @@ CHAMPS: Dict[str, Dict[str, Tuple[str, ...]]] = {
                      "partie": ("ja", "scorea", "jb", "scoreb", "detail")},
     "xml_club_detail": {"club": ("numero", "nom", "nomsalle", "adressesalle1", "adressesalle2", "adressesalle3",
                                  "codepsalle", "villesalle", "latitude", "longitude")},
+    "xml_organisme": {"organisme": ("libelle", "id", "code")},
+    "xml_epreuve": {"epreuve": ("idepreuve", "libelle", "typepreuve")},
+    "xml_division": {"division": ("iddivision", "libelle")},
+    "xml_result_indiv": {"tour": ("libelle", "lien", "date"), "classement": ("rang", "nom", "prenom", "clt", "club", "points"),
+                         "partie": ("libelle", "vain", "perd", "forfait")},
 }
 INTERNES = ("mutation", "natio", "arb", "ja")  # xml_licence_b, usages internes seulement (dossier, §6)
 

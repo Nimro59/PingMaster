@@ -12,6 +12,7 @@ import { PostCard } from '@/components/club/PostCard';
 import { SalleCard } from '@/components/club/SalleCard';
 import { SeanceCard } from '@/components/club/SeanceCard';
 import { ServerStatus } from '@/components/club/ServerStatus';
+import { CritCard } from '@/components/criterium/CritCard';
 import { HomeChamp } from '@/components/equipes/HomeChamp';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Chip, Chips } from '@/components/ui/Chip';
@@ -214,6 +215,7 @@ export default function Home() {
               onLink={() => router.push('/qui')}
             />
             <HomeChamp acc={acc} busy={busy} onDispo={setDispo} reload={() => reloadAcc(true)} />
+            {!!acc?.criterium && <CritCard c={acc.criterium} onPress={() => router.push('/public/criterium')} />}
             {!!next && <NextEvent evt={next} onPress={() => setEvtId(next.id)} />}
             <Segmented
               opts={[

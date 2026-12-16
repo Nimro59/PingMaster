@@ -269,6 +269,7 @@ export type FicheFFTT = JoueurFFTT & {
   maj: string;
   incomplet: boolean;
   phase: Phase;
+  criterium: CritTour[] | null;
 };
 
 export type EtatFFTT = {
@@ -342,6 +343,62 @@ export type FeuilleFFTT = {
   score_b: number | null;
   joueurs: { a: string; a_points: number | null; b: string; b_points: number | null }[];
   parties: { a: string; b: string; vainqueur: 'a' | 'b' | null; manches: string[] }[];
+};
+
+// Critérium fédéral (FFTT, no account): the club's players tour by tour. tableau = FFTT id of one group of a tour,
+// rang null = not ranked (absent); points = points of the critérium for the place, not FFTT points.
+export type CritTour = {
+  tour: number;
+  date: string | null;
+  tableau: string;
+  groupe: string | null;
+  division: string;
+  niveau: string;
+  rang: number | null;
+  points: number | null;
+};
+
+export type CritDate = { niveau: string; date: string };
+
+export type CritProchain = { tour: number; dates: CritDate[] };
+
+export type CriteriumFFTT = {
+  club: string;
+  source: 'FFTT';
+  maj: string | null;
+  saison: string;
+  prochain: CritProchain | null;
+  incomplet: boolean;
+  joueurs: { id: string | null; nom: string; prenom: string; tours: CritTour[] }[];
+};
+
+export type LigneCrit = {
+  rang: number | null;
+  nom: string;
+  prenom: string;
+  clt: number | null;
+  club: string;
+  points: number | null;
+  du_club: boolean;
+  id: string | null;
+};
+
+export type TourCritFFTT = {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  tour: number;
+  groupe: string | null;
+  date: string | null;
+  division: string;
+  niveau: string;
+  classement: LigneCrit[];
+  parties: { phase: string; vainqueur: string; perdant: string; forfait: boolean; club: 'vainqueur' | 'perdant' }[];
+};
+
+export type CritAccueil = {
+  prochain: CritProchain | null;
+  dernier: { tour: number; joueurs: { nom: string; division: string; rang: number | null }[] } | null;
 };
 
 // resultats and tournoi: automatic posts (championship, internal tournament), shown under Sportif.
@@ -928,6 +985,7 @@ export type Accueil = {
   rencontre: MaRencontre | null;
   non_lus: { annonces: number; messages: number };
   salle: { etat: SalleEtat | null; annoncer: boolean };
+  criterium: CritAccueil | null;
 };
 
 export type SalleEtat = { statut: 'ouverte' | 'fermee'; message: string | null; le: string; par: string };

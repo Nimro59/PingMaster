@@ -16,6 +16,7 @@ export const EVT = [
   { key: 'fete', label: 'Repas, fête', tone: 'success', rsvp: true },
   { key: 'stage', label: 'Stage', tone: 'primary', rsvp: true },
   { key: 'portes', label: 'Portes ouvertes', tone: 'success', rsvp: false },
+  { key: 'criterium', label: 'Critérium', tone: 'live', rsvp: false },
 ] as const;
 
 export const POST_TYPES: { key: Exclude<PostType, 'resultats' | 'tournoi'>; label: string; tone: Tone }[] = [

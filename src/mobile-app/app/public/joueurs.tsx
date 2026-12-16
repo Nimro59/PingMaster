@@ -55,7 +55,10 @@ export default function JoueursPublics() {
       <Text style={[txt.sub, txt.para]}>
         Licenciés du club cette saison, par points. Touche un joueur pour sa fiche : points par phase et parties.
       </Text>
-      <Btn label="Équipes du club" icon="people-circle-outline" variant="secondary" size="sm" onPress={() => router.push('/public/equipes')} />
+      <View style={[gs.row, s.links]}>
+        <Btn label="Équipes du club" icon="people-circle-outline" variant="secondary" size="sm" onPress={() => router.push('/public/equipes')} />
+        <Btn label="Critérium fédéral" icon="trophy-outline" variant="secondary" size="sm" onPress={() => router.push('/public/criterium')} />
+      </View>
       <SearchInput placeholder="Rechercher un joueur" value={q} onChangeText={setQ} />
       <Text style={[txt.caption, txt.num]}>{plural(list.length, 'joueur')}</Text>
     </View>
@@ -118,6 +121,7 @@ const Gap = () => <View style={s.gap} />;
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl },
   head: { gap: sp.md, paddingBottom: sp.md },
+  links: { gap: sp.sm, flexWrap: 'wrap' },
   row: { gap: sp.md },
   rang: { width: 28, textAlign: 'center', color: C.textMuted },
   end: { alignItems: 'flex-end' },

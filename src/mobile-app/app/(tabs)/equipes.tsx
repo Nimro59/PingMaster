@@ -87,6 +87,15 @@ export default function EquipesScreen() {
             }
           />
         )}
+        <Group title="Compétitions individuelles">
+          <Row
+            icon="trophy-outline"
+            t="live"
+            label="Critérium fédéral"
+            sub="Parcours des joueurs du club, tour par tour (FFTT)"
+            onPress={() => router.push('/public/criterium')}
+          />
+        </Group>
       </>
     );
   };

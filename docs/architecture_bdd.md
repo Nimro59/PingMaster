@@ -432,7 +432,8 @@ valeurs FFTT de `championnat.REGLES` ; une règle sans ligne prend sa valeur FFT
 
 ### `rappels` — rappels déjà envoyés (migration 6)
 
-`cle` (clé primaire : `dispos7:{club}:{saison}:{phase}:{journée}`, `dispos3:…`, `veille:{rencontre}`) et `envoye_le` : la
+`cle` (clé primaire : `dispos7:{club}:{saison}:{phase}:{journée}`, `dispos3:…`, `veille:{rencontre}` ; lot 12 :
+`crit-evt:{épreuve}:{tour}` (événement créé), `crit-veille:{épreuve}:{tour}`, `crit-resultats:{épreuve}:{tour}`) et `envoye_le` : la
 tâche quotidienne n'envoie chaque rappel qu'une fois ; lignes de plus de 400 jours effacées. Aucune donnée personnelle.
 
 
@@ -474,7 +475,7 @@ Plus alimentée depuis le lot 7 (`POST /match` répond 410) : les anciens matchs
 | `titre` | `TEXT` | `NOT NULL` | Intitulé |
 | `date` | `TEXT` | `NOT NULL` | Date `AAAA-MM-JJ` (convertie depuis `JJ-MM-AAAA` si besoin) |
 | `heure` | `TEXT` | `NOT NULL` | Heure de début (`HH:MM`) |
-| `type` | `TEXT` | défaut `'entrainement'` | `entrainement`, `match`, `reunion`, et depuis le lot 7 `ag`, `fete` (repas, galette), `stage`, `portes` (portes ouvertes) ; texte libre accepté |
+| `type` | `TEXT` | défaut `'entrainement'` | `entrainement`, `match`, `reunion`, et depuis le lot 7 `ag`, `fete` (repas, galette), `stage`, `portes` (portes ouvertes), et depuis le lot 12 `criterium` (tours du critérium fédéral, créés par la tâche quotidienne, sans auteur) ; texte libre accepté |
 | `lieu` | `TEXT` | défaut `'Salle du Club'` | Lieu |
 | `description` | `TEXT` | facultatif | Informations complémentaires |
 | `club_id` | `INTEGER` | défaut `1` | Club |
@@ -638,7 +639,11 @@ Renouvelée après 20 h, jamais servie au-delà de 24 h (CGU de l'API, art. 4.2)
 
 ### `reglages` — réglages du serveur (migration 13)
 
-`cle` (clé primaire), `valeur` (texte). Seule clé aujourd'hui : `fftt_coupe` (`1` : données FFTT coupées par l'admin, `PUT /admin/fftt`).
+`cle` (clé primaire), `valeur` (texte). Clés : `fftt_coupe` (`1` : données FFTT coupées par l'admin, `PUT /admin/fftt`) ;
+`criterium` (lot 12, JSON) : **repères du critérium fédéral** de la saison, organisation du club comme le calendrier du
+championnat : épreuve, nom du club à la FFTT, date du dernier parcours, calendrier des tours du comité, divisions où
+jouent des joueurs du club (identifiant FFTT, libellé, niveau, tableaux : tour, groupe, date). Ni nom de joueur ni
+résultat (classements et parties ne vivent que dans `fftt_cache`). Détail : `api_endpoints.md`, §15.
 
 ---
 
@@ -674,7 +679,7 @@ Variables d'environnement (Render) :
 | Date de consentement, dates de création et de dernière connexion | `utilisateurs` | Preuve du consentement, suivi des comptes inactifs |
 | Lien compte ↔ licencié (soi, ses enfants) | `utilisateur_joueurs` | Pointer et inscrire ses enfants ; validé par le bureau |
 | Nom, prénom, numéro de licence, sexe, catégorie, type de licence, date de dernière modification | `joueurs` | Identifier les licenciés |
-| Données publiques de la FFTT (licenciés du club et leurs points, rangs, points par phase, parties de la saison) | `fftt_cache` (24 h au plus) | Classement du club, fiches FFTT, pages publiques « Joueurs du club » |
+| Données publiques de la FFTT (licenciés du club et leurs points, rangs, points par phase, parties de la saison ; critérium fédéral : classements et parties des groupes des joueurs du club) | `fftt_cache` (24 h au plus) | Classement du club, fiches FFTT, pages publiques « Joueurs du club », « Critérium fédéral » |
 | Comptes chiffrés de chaque import et compte auteur | `imports` | Suivi des imports par le bureau (« dernier import ») |
 | Groupes d'entraînement, présences aux séances, absences prévenues et leur motif | `joueur_groupes`, `presences` | Organisation des entraînements, suivi de l'assiduité par l'encadrement |
 | Équipes, disponibilités (et leur mot), compositions et réponses aux convocations, résultats | `equipe_joueurs`, `disponibilites`, `compositions`, `rencontres` | Organisation du championnat par équipes |

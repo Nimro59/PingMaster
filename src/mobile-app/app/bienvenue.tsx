@@ -174,6 +174,9 @@ export default function Bienvenue() {
           <Text style={[s.link, s.help]} accessibilityRole="link" onPress={() => router.push('/public/equipes')}>
             Voir les équipes du club, leurs poules et leurs résultats
           </Text>
+          <Text style={[s.link, s.help]} accessibilityRole="link" onPress={() => router.push('/public/criterium')}>
+            Voir le critérium fédéral des joueurs du club
+          </Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>

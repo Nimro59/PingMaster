@@ -156,6 +156,17 @@ export const catGroup = (c?: string | null) => {
 
 export const placeLabel = (p: number) => (p === 1 ? '1er' : `${p}e`);
 
+// Critérium: place in the group (null = absent, not ranked); dates of a tour by level.
+export const critPlace = (rang: number | null) => (rang == null ? 'Non classé' : placeLabel(rang));
+
+export const tourDates = (dates: { niveau: string; date: string }[]) =>
+  dates
+    .map(x => {
+      const d = parseDay(x.date);
+      return `${d ? dayLabel(d) : x.date} (${x.niveau.toLowerCase()})`;
+    })
+    .join(', ');
+
 export function whenLabel(jour?: string | null, heure?: string | null) {
   const d = parseDay(jour);
   return d ? [dayLabel(d), heure].filter(Boolean).join(' · ') : null;

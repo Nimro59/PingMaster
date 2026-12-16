@@ -3,6 +3,17 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot12',
+    date: '16/12/2026',
+    titre: 'Critérium fédéral',
+    items: [
+      'Page « Critérium fédéral » (onglet Équipes, ou sans compte) : le parcours de chaque joueur du club, tour par tour, avec sa division, sa place et ses points.',
+      'Pour chaque tour : le classement complet du groupe et les parties des joueurs du club. Le critérium apparaît aussi dans la fiche FFTT de chaque joueur.',
+      'Les tours du critérium s’ajoutent à l’agenda du club ; la veille, les joueurs du club (et leurs parents) reçoivent un rappel.',
+      'Après chaque tour, une notification donne les places des joueurs du club ; l’accueil montre le prochain tour et les derniers résultats.',
+    ],
+  },
+  {
     cle: 'lot11',
     date: '16/12/2026',
     titre: 'Championnat par équipes de la FFTT',
