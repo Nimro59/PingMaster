@@ -279,6 +279,69 @@ export type EtatFFTT = {
   dernier_succes: string | null;
   derniere_erreur: string | null;
   numero: boolean;
+  interne?: boolean;
+};
+
+// Public team pages (FFTT, no account): club teams, their poule, the sheets of the club's played matches.
+// cle = "<FFTT team id>-<poule id>"; nothing here is stored by the app beyond the 24 h cache.
+export type EquipeFFTTBase = {
+  cle: string;
+  libelle: string;
+  epreuve: string;
+  division: string;
+  poule: string | null;
+  phase: number | null;
+  numero: number | null;
+};
+
+export type EquipeFFTT = EquipeFFTTBase & { championnat: Championnat | null; rang: number | null; pts: number | null };
+
+export type EquipesFFTT = { club: string; source: 'FFTT'; maj: string; equipes: EquipeFFTT[] };
+
+export type LignePoule = {
+  rang: number | null;
+  equipe: string;
+  joue: number | null;
+  pts: number | null;
+  vic: number | null;
+  nul: number | null;
+  def: number | null;
+  club: boolean;
+};
+
+export type RencontreFFTT = {
+  id: string | null;
+  journee: number;
+  date: string | null;
+  heure: string | null;
+  a: string;
+  b: string;
+  score_a: number | null;
+  score_b: number | null;
+  club: 'a' | 'b' | null;
+};
+
+export type PouleFFTT = EquipeFFTTBase & {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  classement: LignePoule[];
+  rencontres: RencontreFFTT[];
+};
+
+export type FeuilleFFTT = {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  equipe: EquipeFFTTBase;
+  journee: number;
+  date: string | null;
+  a: string;
+  b: string;
+  score_a: number | null;
+  score_b: number | null;
+  joueurs: { a: string; a_points: number | null; b: string; b_points: number | null }[];
+  parties: { a: string; b: string; vainqueur: 'a' | 'b' | null; manches: string[] }[];
 };
 
 // resultats and tournoi: automatic posts (championship, internal tournament), shown under Sportif.
@@ -662,6 +725,7 @@ export type Rencontre = {
   score_contre: number | null;
   resultat: Resultat | null;
   publiee: boolean;
+  officiel?: boolean;
 };
 
 export type MaConvoc = { joueur_id: number; prenom: string; statut: Convoc };
@@ -672,7 +736,11 @@ export type EquipeVue = EquipeBase & {
   capitaine_moi: boolean;
   prochaine: Rencontre | null;
   derniere: Rencontre | null;
+  fftt?: RangFFTT | null;
 };
+
+// Place in the poule, from the FFTT classement (cache).
+export type RangFFTT = { cle: string; rang: number | null; pts: number | null; equipes: number };
 
 export type Convocation = Rencontre & { equipe: string; mes: MaConvoc[] };
 
@@ -700,7 +768,13 @@ export type MembreEquipe = Partial<Statuts> & {
   rencontres: number;
 };
 
-export type EquipeDetail = EquipeBase & { bilan: Bilan; gere: boolean; joueurs: MembreEquipe[]; rencontres: Rencontre[] };
+export type EquipeDetail = EquipeBase & {
+  bilan: Bilan;
+  gere: boolean;
+  joueurs: MembreEquipe[];
+  rencontres: Rencontre[];
+  fftt?: (Partial<RangFFTT> & { cle: string; classement?: LignePoule[] }) | null;
+};
 
 export type Aligne = { joueur_id: number; prenom: string; nom: string; points: number | null; position: number; statut?: Convoc };
 
@@ -736,6 +810,38 @@ export type RencontreDetail = Rencontre & {
   photos_ajout: boolean;
   sans_accord?: string[];
   alertes?: Alerte[];
+  fftt?: { equipe: string; rencontre: string | null; feuille: boolean } | null;
+  salle?: { nom: string | null; adresse: string | null } | null;
+};
+
+export type Suggestion = { joueurs: number[]; alertes: Alerte[] };
+
+export type SyncLigne = {
+  equipe: string;
+  journee: number;
+  date: string;
+  heure: string | null;
+  domicile: boolean;
+  adversaire: string;
+};
+
+export type SyncFFTT = {
+  simulation: boolean;
+  saison: string;
+  equipes: {
+    equipe: string;
+    phase: number;
+    championnat: Championnat;
+    division: string;
+    poule: string | null;
+    nouvelle: boolean;
+    modifiee: boolean;
+  }[];
+  nouvelles: SyncLigne[];
+  modifiees: SyncLigne[];
+  inchangees: number;
+  autres: string[];
+  ecartees: string[];
 };
 
 export type Candidat = Statuts & {
@@ -772,9 +878,11 @@ export type Regle = {
   divisions?: { division: string; valeur: number | null }[];
 };
 
-export type Officiel = { id: number; joueur_id: number; grade: string; prenom: string; nom: string };
+// id null: grade read from the FFTT (internal uses), not removable here.
+export type Officiel = { id: number | null; joueur_id: number; grade: string; prenom: string; nom: string; fftt?: boolean };
 
-export type StatutJoueur = Statuts & { joueur_id: number; prenom: string; nom: string; points: number | null };
+// fftt: étranger and muté come from the FFTT (internal uses) and are corrected in SPID.
+export type StatutJoueur = Statuts & { joueur_id: number; prenom: string; nom: string; points: number | null; fftt?: boolean };
 
 export type CompteMini = { id: number; prenom: string; nom: string };
 

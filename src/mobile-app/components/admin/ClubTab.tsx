@@ -221,8 +221,9 @@ function FFTTBlock({ etat, sw, setCoupe }: Props['fftt']) {
           />
         </View>
         <Text style={[txt.sub, txt.para]}>
-          Points, classements et fiches des joueurs viennent de l’API de la FFTT, gardés 24 heures au plus. Couper
-          arrête tout appel et efface ces données sur-le-champ.
+          Points, fiches des joueurs, équipes, calendrier, résultats et feuilles de match viennent de l’API de la FFTT ;
+          scores et classements sont gardés 24 heures au plus. Couper arrête tout appel et efface ces données
+          sur-le-champ.
         </Text>
         {!etat.configure && (
           <Notice tone="live" text="Identifiants FFTT absents du serveur : variables FFTT_ID, FFTT_MDP, FFTT_SERIE." />
@@ -233,6 +234,9 @@ function FFTTBlock({ etat, sw, setCoupe }: Props['fftt']) {
         {isOn && !!etat.derniere_erreur && <Notice text={`Dernier incident : ${etat.derniere_erreur}`} />}
         {etat.registre && (
           <Badge label="Liste des licenciés tenue par la FFTT" tone="primary" icon="sync-outline" />
+        )}
+        {!!etat.interne && (
+          <Badge label="Mutés, étrangers et arbitres tenus par la FFTT" tone="primary" icon="sync-outline" />
         )}
         <Text style={[txt.sub, txt.num]}>
           {plural(etat.appels_jour, 'appel')} aujourd’hui

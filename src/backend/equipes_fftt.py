@@ -1,0 +1,476 @@
+"""Championnat par équipes d'après la FFTT (lot 11) : équipes du club, poules (calendrier, résultats, classement),
+feuilles de rencontre et salles des adversaires ; synchronisation des équipes et du calendrier de l'app ; résultats et
+joueurs officiels des rencontres, pour l'affichage et les contrôles des compositions.
+
+Seul ce qui organise le club est gardé en base : équipes de la phase et calendrier (journée, date, heure, adversaire,
+domicile). Scores, classements et feuilles restent dans le cache de 24 h (smartping.py). Une équipe de l'app est celle
+de la FFTT de même phase, même championnat et même numéro ; une rencontre, celle de même équipe et même journée.
+Les écrans des membres et les contrôles lisent le cache seul (aucune attente) ; la tâche quotidienne le remplit, les
+pages publiques et la synchronisation appellent l'API au besoin.
+"""
+import re
+from collections import Counter, defaultdict
+from datetime import date
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
+from urllib.parse import parse_qsl
+
+import championnat as champ
+import entrainements as ent
+import push
+import smartping
+from database import get_db_connection, insert, one, rows
+from fftt import cle, date_fr, entier, phases
+from import_licencies import cle_licence
+
+FEUILLE = ("renc_id", "is_retour", "phase", "res_1", "res_2", "equip_1", "equip_2", "equip_id1", "equip_id2",
+           "clubnum_1", "clubnum_2")
+ABREGES = {"nationale": "N", "prenationale": "PN", "regionale": "R", "preregionale": "PR", "departementale": "D"}
+
+
+# ---------------------------------------------------------------------------
+# Lecture des flux : textes bruts de la FFTT vers les valeurs de PingMaster
+# ---------------------------------------------------------------------------
+def _lien(texte: Optional[str]) -> Dict[str, str]:
+    return dict(parse_qsl(texte or "", keep_blank_values=True))
+
+
+def epreuve_de(libepr: Optional[str]) -> str:
+    """« FED_Championnat de France par Equipes Masculin » -> « Championnat de France par Equipes Masculin »."""
+    t = re.sub(r"^[A-Z]{2,5}_", "", " ".join((libepr or "").split()))
+    return t[:1] + t[1:].lower() if t.isupper() else t
+
+
+def championnat_de(libepr: Optional[str]) -> Optional[str]:
+    """masculin, feminin ; None pour une autre épreuve (coupe des vétérans, Grand Prix jeunes…)."""
+    c = cle(libepr or "")
+    if "championnatdefranceparequipes" not in c:
+        return None
+    return "feminin" if "feminin" in c else "masculin"
+
+
+def division_de(libdivision: Optional[str]) -> Tuple[str, Optional[str]]:
+    """« L02_REGIONALE 3 1ère phase Poule 7 » -> (« R3 », « 7 ») ; « D71_D2 Phase 1 Poule 1 » -> (« D2 », « 1 »)."""
+    t = re.sub(r"^[A-Za-z]{1,5}\d{0,3}_", "", " ".join((libdivision or "").split()))
+    m = re.search(r"\s+Poule\s+(\S+)$", t, re.I)
+    poule = m.group(1)[:20] if m else None
+    t = t[:m.start()] if m else t
+    t = re.sub(r"\s+(?:\d\s*(?:ère|ere|re|er|e|ème|eme)\s+)?phase(?:\s*\d)?", "", t, flags=re.I).strip()
+    m = re.fullmatch(r"(.+?)\s*(\d{1,2})", t)
+    if m and cle(m.group(1)) in ABREGES:
+        t = ABREGES[cle(m.group(1))] + m.group(2)
+    return t[:60], poule
+
+
+def equipe_de(r: dict) -> Optional[dict]:
+    """Une équipe de xml_equipe. cle : identifiant public (équipe et poule : une équipe de la coupe des vétérans joue
+    dans deux poules)."""
+    lien = _lien(r.get("liendivision"))
+    d1, poule_id, ident = lien.get("D1", ""), lien.get("cx_poule", ""), (r.get("idequipe") or "").strip()
+    if not (re.fullmatch(r"\d{1,9}", d1) and re.fullmatch(r"\d{1,9}", poule_id)):
+        return None
+    ident = ident if re.fullmatch(r"\d{1,9}", ident) else ""
+    m = re.fullmatch(r"(.*?)\s*-\s*Phase\s*(\d)", " ".join((r.get("libequipe") or "").split()), re.I)
+    libelle = m.group(1) if m else " ".join((r.get("libequipe") or "").split())
+    n = re.search(r"(\d{1,2})(?:\s+[A-Z])?$", libelle)
+    division, poule = division_de(r.get("libdivision"))
+    return {"cle": f"{ident or 0}-{poule_id}", "idequipe": ident, "libelle": libelle[:80],
+            "numero": int(n.group(1)) if n else None, "phase": int(m.group(2)) if m else None,
+            "epreuve": epreuve_de(r.get("libepr")), "championnat": championnat_de(r.get("libepr")),
+            "division": division, "poule": poule, "D1": d1, "cx_poule": poule_id}
+
+
+def _heure(v: Optional[str]) -> Optional[str]:
+    m = re.fullmatch(r"(\d{1,2})\s*[:hH]\s*(\d{2})", (v or "").strip())
+    return f"{int(m.group(1)):02}:{m.group(2)}" if m and int(m.group(1)) < 24 and int(m.group(2)) < 60 else None
+
+
+def _score(v: Optional[str]) -> Optional[int]:
+    t = (v or "").strip()
+    return int(t) if re.fullmatch(r"\d{1,3}", t) else None
+
+
+def rencontre_de(r: dict) -> Optional[dict]:
+    """Une rencontre d'une poule (xml_result_equ) ; jouée quand les deux scores sont donnés."""
+    tour = re.search(r"tour\s*n\D{0,2}\s*(\d{1,2})", r.get("libelle") or "", re.I)
+    if not tour:
+        return None
+    lien = {k: v for k, v in _lien(r.get("lien")).items() if k in FEUILLE}
+    a, b = _score(r.get("scorea")), _score(r.get("scoreb"))
+    renc = lien.get("renc_id") or ""
+    return {"id": renc if re.fullmatch(r"\d{1,12}", renc) else None, "journee": int(tour.group(1)),
+            "date": date_fr(r.get("datereelle")) or date_fr(r.get("dateprevue")), "heure": _heure(r.get("heurereelle")),
+            "a": " ".join((r.get("equa") or "").split()), "b": " ".join((r.get("equb") or "").split()),
+            "score_a": a, "score_b": b, "jouee": a is not None and b is not None and a + b > 0,
+            "equipe_a": lien.get("equip_id1"), "equipe_b": lien.get("equip_id2"),
+            "club_a": lien.get("clubnum_1"), "club_b": lien.get("clubnum_2"), "lien": lien}
+
+
+def cote(x: dict, e: dict) -> Optional[str]:
+    """Côté (« a » ou « b ») de l'équipe e dans la rencontre x ; None si elle n'y joue pas."""
+    if e["idequipe"] and x["equipe_a"] == e["idequipe"]:
+        return "a"
+    if e["idequipe"] and x["equipe_b"] == e["idequipe"]:
+        return "b"
+    c = cle(e["libelle"])
+    return "a" if c and cle(x["a"]) == c else "b" if c and cle(x["b"]) == c else None
+
+
+def classement_de(r: dict) -> dict:
+    return {"rang": entier(r.get("clt")), "equipe": " ".join((r.get("equipe") or "").split()),
+            **{k: entier(r.get(k)) for k in ("joue", "pts", "vic", "nul", "def", "pf", "pg", "pp")},
+            "idequipe": r.get("idequipe") or "", "numero": r.get("numero") or ""}
+
+
+def _points(v: Optional[str]) -> Optional[int]:
+    m = re.search(r"(\d{1,4})\s*pts", v or "", re.I)
+    return int(m.group(1)) if m else None
+
+
+def manches(detail: Optional[str]) -> List[str]:
+    """« -05 07 -10 » (écarts vus du joueur A) -> [« 5-11 », « 11-7 », « 10-12 »]."""
+    res = []
+    for m in re.findall(r"-?\d{1,2}", detail or ""):
+        perdant = abs(int(m))
+        gagnant = max(11, perdant + 2)
+        res.append(f"{perdant}-{gagnant}" if m.startswith("-") else f"{gagnant}-{perdant}")
+    return res
+
+
+def feuille_de(recs: Sequence[dict]) -> dict:
+    """Feuille de rencontre (xml_chp_renc) : équipes, score, joueurs face à face, parties."""
+    res = next((x for x in recs if x.get("_") == "resultat"), {})
+
+    def partie(x: dict) -> dict:
+        va, vb = (x.get("scorea") or "").strip(), (x.get("scoreb") or "").strip()
+        return {"a": x.get("ja") or "", "b": x.get("jb") or "", "vainqueur": "a" if va == "1" else "b" if vb == "1" else None,
+                "manches": manches(x.get("detail"))}
+    return {"a": " ".join((res.get("equa") or "").split()), "b": " ".join((res.get("equb") or "").split()),
+            "score_a": _score(res.get("resa")), "score_b": _score(res.get("resb")),
+            "joueurs": [{"a": x.get("xja") or "", "a_points": _points(x.get("xca")), "b": x.get("xjb") or "",
+                         "b_points": _points(x.get("xcb"))} for x in recs if x.get("_") == "joueur"],
+            "parties": [partie(x) for x in recs if x.get("_") == "partie"]}
+
+
+def noms_du_cote(f: dict, libelle: str) -> List[str]:
+    """Joueurs de la feuille du côté de l'équipe `libelle` (« NOM Prénom »)."""
+    c = cle(libelle)
+    cote_ = "a" if cle(f["a"]) == c else "b" if cle(f["b"]) == c else None
+    return [j[cote_] for j in f["joueurs"] if cote_ and j[cote_].strip()]
+
+
+def index_noms(cursor, club_id: int, licences: Sequence[dict]) -> Dict[str, int]:
+    """« NOM Prénom » d'une feuille -> joueur du registre : par la licence que lui donne la liste FFTT du club, sinon
+    par le nom du registre ; les homonymes sont écartés."""
+    cursor.execute("SELECT id, licence, nom, prenom FROM joueurs WHERE club_id = ?", (club_id,))
+    js = rows(cursor)
+    par_licence = {cle_licence(j["licence"]): j["id"] for j in js if j["licence"]}
+    noms: Dict[str, set] = defaultdict(set)
+    for o in licences:
+        jid = par_licence.get(cle_licence(o.get("licence")))
+        if jid:
+            noms[cle(f"{o.get('nom') or ''}{o.get('prenom') or ''}")].add(jid)
+    for j in js:
+        noms[cle(f"{j['nom']}{j['prenom']}")].add(j["id"])
+    return {k: next(iter(v)) for k, v in noms.items() if k and len(v) == 1}
+
+
+# ---------------------------------------------------------------------------
+# Appels (ou cache) : équipes du club, poules, feuilles, salles
+# ---------------------------------------------------------------------------
+def _numero(cursor, club_id: int) -> str:
+    numero = smartping.numero_club(cursor, club_id)
+    if numero is None:
+        raise smartping.Indisponible(smartping.SANS_NUMERO)
+    return numero
+
+
+def equipes_club(cursor, club_id: int) -> Tuple[List[dict], str]:
+    """Équipes du club selon la FFTT (toutes épreuves) et date de réception."""
+    recs, recu = smartping.lire("xml_equipe", numclu=_numero(cursor, club_id))
+    return [e for e in map(equipe_de, recs) if e], recu
+
+
+def demande(e: dict, action: Optional[str] = None) -> Tuple[str, Dict[str, str]]:
+    """Rencontres (action None) ou classement d'une poule."""
+    return "xml_result_equ", {"auto": "1", "D1": e["D1"], "cx_poule": e["cx_poule"], **({"action": action} if action else {})}
+
+
+def _cle(d: Tuple[str, Dict[str, str]]) -> str:
+    return smartping.cle(d[0], **d[1])
+
+
+def poule(e: dict) -> Tuple[List[dict], str]:
+    script, params = demande(e)
+    recs, recu = smartping.lire(script, **params)
+    return [x for x in map(rencontre_de, recs) if x], recu
+
+
+def classement(e: dict) -> List[dict]:
+    script, params = demande(e, "classement")
+    return sorted((classement_de(x) for x in smartping.lire(script, **params)[0]), key=lambda c: (c["rang"] or 99, c["equipe"]))
+
+
+def feuille(lien: Dict[str, str]) -> dict:
+    return feuille_de(smartping.lire("xml_chp_renc", **lien)[0])
+
+
+def salle(club: Optional[str], equipe: Optional[str]) -> Optional[dict]:
+    """Salle d'une équipe adverse (xml_club_detail) ; None si inconnue ou indisponible."""
+    if not (club and re.fullmatch(r"\d{8}", club)):
+        return None
+    params = {"club": club, **({"idequipe": equipe} if equipe and re.fullmatch(r"\d{1,9}", equipe) else {})}
+    try:
+        recs, _ = smartping.lire("xml_club_detail", **params)
+    except smartping.Indisponible:
+        return None
+    c = recs[0] if recs else {}
+    rue = ", ".join(x for x in (c.get("adressesalle1"), c.get("adressesalle2"), c.get("adressesalle3")) if x)
+    ville = " ".join(x for x in (c.get("codepsalle"), c.get("villesalle")) if x)
+    adresse = ", ".join(x for x in (rue, ville) if x)
+    if not (c.get("nomsalle") or adresse):
+        return None
+    return {"nom": c.get("nomsalle") or None, "adresse": adresse or None}
+
+
+# ---------------------------------------------------------------------------
+# Résultats et joueurs officiels d'une phase de l'app, d'après le cache seul
+# ---------------------------------------------------------------------------
+class Officiel(NamedTuple):
+    rencontres: Dict[int, dict]  # rencontre de l'app -> résultat officiel, joueurs de la feuille
+    equipes: Dict[int, dict]  # équipe de l'app -> équipe FFTT (cle) et classement de sa poule
+
+
+def officiel(cursor, club_id: int, ctx) -> Officiel:
+    """Pour un championnat.Contexte de la saison en cours : rien n'est appelé, seul le cache sert."""
+    vide = Officiel({}, {})
+    numero = smartping.numero_club(cursor, club_id)
+    if not ctx.equipes or numero is None or ctx.saison != ent.saison(ent.aujourdhui()):
+        return vide
+    k_eq, k_lic = smartping.cle("xml_equipe", numclu=numero), smartping.cle("xml_licence_b", club=numero)
+    c1 = smartping.en_cache(cursor, [("xml_equipe", {"numclu": numero}), ("xml_licence_b", {"club": numero})])
+    liens: Dict[int, dict] = {}
+    for e in (x for x in map(equipe_de, c1.get(k_eq, [])) if x and x["championnat"] and x["phase"] == ctx.phase):
+        app = next((x for x in ctx.equipes.values() if (x["championnat"], x["numero"]) == (e["championnat"], e["numero"])),
+                   None)
+        if app and app["id"] not in liens:
+            liens[app["id"]] = e
+    if not liens:
+        return vide
+    c2 = smartping.en_cache(cursor, [demande(e) for e in liens.values()] + [demande(e, "classement") for e in liens.values()])
+    rs: Dict[int, dict] = {}
+    eqs: Dict[int, dict] = {}
+    a_lire: Dict[int, Dict[str, str]] = {}
+    for app_id, e in liens.items():
+        clas = c2.get(_cle(demande(e, "classement")))
+        eqs[app_id] = {"cle": e["cle"], "classement": None if clas is None else sorted(
+            (classement_de(x) for x in clas), key=lambda c: (c["rang"] or 99, c["equipe"])), "idequipe": e["idequipe"]}
+        for x in filter(None, map(rencontre_de, c2.get(_cle(demande(e)), []))):
+            s = cote(x, e)
+            r = ctx.par_journee.get((app_id, x["journee"])) if s else None
+            if r is None:
+                continue
+            autre = "b" if s == "a" else "a"
+            rs[r["id"]] = {"renc": x["id"], "equipe": e["cle"], "libelle": x[s], "feuille": False, "joueurs": None,
+                           "score_pour": x[f"score_{s}"] if x["jouee"] else None,
+                           "score_contre": x[f"score_{autre}"] if x["jouee"] else None,
+                           "adversaire": {"club": x[f"club_{autre}"], "equipe": x[f"equipe_{autre}"]}}
+            if x["jouee"] and x["id"] and x["lien"]:
+                a_lire[r["id"]] = x["lien"]
+    if a_lire:
+        c3 = smartping.en_cache(cursor, [("xml_chp_renc", lien) for lien in a_lire.values()])
+        noms = index_noms(cursor, club_id, c1.get(k_lic, []))
+        for rid, lien in a_lire.items():
+            recs = c3.get(smartping.cle("xml_chp_renc", **lien))
+            if recs:
+                ids = [noms.get(cle(n)) for n in noms_du_cote(feuille_de(recs), rs[rid]["libelle"])]
+                rs[rid]["feuille"] = True
+                rs[rid]["joueurs"] = list(dict.fromkeys(j for j in ids if j)) or None
+    return Officiel(rs, eqs)
+
+
+def appliquer(ctx, off: Officiel):
+    """Résultat officiel prioritaire sur celui du capitaine ; joueurs de la feuille officielle à la place de la
+    composition (brûlage, 2e journée, même poule…)."""
+    for rid, o in off.rencontres.items():
+        r = ctx.rencontres.get(rid)
+        if r is None:
+            continue
+        if o["score_pour"] is not None:
+            r.update(statut="jouee", score_pour=o["score_pour"], score_contre=o["score_contre"],
+                     issue="exempt" if r["issue"] == "exempt" else None)
+        r["officiel"] = o["score_pour"] is not None
+        if o["joueurs"]:
+            ctx.compos[rid] = [{"rencontre_id": rid, "joueur_id": j, "position": i + 1, "statut": "confirme"}
+                               for i, j in enumerate(o["joueurs"])]
+
+
+# ---------------------------------------------------------------------------
+# Synchronisation des équipes et du calendrier de l'app
+# ---------------------------------------------------------------------------
+def _nb_joueurs(rencontres: Sequence[dict]) -> int:
+    """Joueurs par équipe d'après le nombre de parties d'une rencontre : 10 (3 joueurs), 14 (4), 18 et plus (6)."""
+    totaux = Counter(x["score_a"] + x["score_b"] for x in rencontres if x["jouee"])
+    if not totaux:
+        return 4
+    t = totaux.most_common(1)[0][0]
+    return 3 if t <= 10 else 4 if t <= 14 else 6
+
+
+def synchroniser(cursor, club_id: int, appliquer_: bool) -> dict:
+    """Équipes du championnat (masculin, féminin) et calendrier de la saison en cours d'après la FFTT : une équipe
+    absente est créée (capitaine et effectif de la phase précédente), division et poule suivent la FFTT ; une
+    rencontre absente est créée, une rencontre non jouée suit la FFTT (date, heure, adversaire, domicile ; un report
+    redevient « prévue » avec sa nouvelle date). Rien d'autre n'est touché (lieu, compositions, résultats saisis).
+    Les équipes d'une autre saison (calendrier hors de la phase) sont écartées. Lève smartping.Indisponible.
+    Tout est lu avant la première écriture : le cache s'écrit sur une autre connexion (SQLite verrouillerait)."""
+    jour = ent.aujourdhui()
+    saison = ent.saison(jour)
+    debut = int(saison[:4])
+    eqs, _ = equipes_club(cursor, club_id)
+    poules = {e["cle"]: poule(e)[0] for e in eqs if e["championnat"] and e["numero"] and e["phase"] in (1, 2)}
+    cursor.execute("SELECT nom FROM club WHERE id = ?", (club_id,))
+    club = (cursor.fetchone() or [""])[0] or "Équipe"
+    res = {"saison": saison, "equipes": [], "nouvelles": [], "modifiees": [], "inchangees": 0, "autres": [],
+           "ecartees": []}
+    changees: List[int] = []
+    maj = push.horodatage()
+    vues = set()
+    for e in eqs:
+        if not e["championnat"] or not e["numero"] or e["phase"] not in (1, 2):
+            res["autres"].append(f"{e['libelle']} · {e['epreuve']}")
+            continue
+        cle_eq = (e["championnat"], e["numero"], e["phase"])
+        if cle_eq in vues:
+            continue
+        toutes = poules[e["cle"]]
+        siennes = sorted((x for x in toutes if cote(x, e) and x["date"]), key=lambda x: (x["journee"], x["date"]))
+        ph = next(p for p in phases(debut) if p.numero == e["phase"])
+        if not siennes or not ph.debut.isoformat() <= siennes[0]["date"] <= ph.fin.isoformat():
+            res["ecartees"].append(e["libelle"])
+            continue
+        vues.add(cle_eq)
+        cursor.execute("SELECT * FROM equipes WHERE club_id = ? AND saison = ? AND phase = ? AND championnat = ? "
+                       "AND numero = ?", (club_id, saison, e["phase"], e["championnat"], e["numero"]))
+        app = one(cursor)
+        nom = app["nom"] if app else f"{club} {e['numero']}" + (" F" if e["championnat"] == "feminin" else "")
+        change = bool(app and (app["division"], app["poule"]) != (e["division"], e["poule"]))
+        res["equipes"].append({"equipe": nom, "phase": e["phase"], "championnat": e["championnat"],
+                               "division": e["division"], "poule": e["poule"], "nouvelle": app is None, "modifiee": change})
+        existantes: Dict[int, dict] = {}
+        if app:
+            cursor.execute("SELECT * FROM rencontres WHERE equipe_id = ?", (app["id"],))
+            existantes = {r["journee"]: r for r in rows(cursor)}
+        if appliquer_:
+            if app is None:
+                app = {"id": _creer_equipe(cursor, club_id, saison, e, nom, _nb_joueurs(toutes), maj)}
+            elif change:
+                cursor.execute("UPDATE equipes SET division = ?, poule = ?, maj_le = ? WHERE id = ?",
+                               (e["division"], e["poule"], maj, app["id"]))
+        for x in siennes:
+            dom = cote(x, e) == "a"
+            adversaire = (x["b"] if dom else x["a"])[:80] or "Exempt"
+            v = {"date": x["date"], "domicile": int(dom), "adversaire": adversaire,
+                 **({"heure": x["heure"]} if x["heure"] else {})}
+            item = {"equipe": nom, "journee": x["journee"], "date": x["date"], "heure": x["heure"], "domicile": dom,
+                    "adversaire": adversaire}
+            old = existantes.get(x["journee"])
+            if old is None:
+                res["nouvelles"].append(item)
+                if appliquer_:
+                    cursor.execute("INSERT INTO rencontres (club_id, equipe_id, journee, date, heure, domicile, "
+                                   "adversaire, issue, maj_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   (club_id, app["id"], x["journee"], x["date"], x["heure"], int(dom), adversaire,
+                                    "exempt" if cle(adversaire) == "exempt" else None, maj))
+                continue
+            diff = {k: val for k, val in v.items() if old[k] != val}
+            if old["statut"] == "jouee" or not diff:
+                res["inchangees"] += 1
+                continue
+            if old["statut"] == "reportee" and "date" in diff:
+                diff["statut"] = "prevue"
+            res["modifiees"].append(item)
+            if appliquer_:
+                cursor.execute(f"UPDATE rencontres SET {', '.join(f'{k} = ?' for k in diff)}, maj_le = ? WHERE id = ?",
+                               (*diff.values(), maj, old["id"]))
+                if {"date", "heure"} & set(diff) and old["compo_publiee_le"] and max(old["date"], x["date"]) >= jour.isoformat():
+                    changees.append(old["id"])
+    res["changees"] = changees
+    return res
+
+
+def _creer_equipe(cursor, club_id: int, saison: str, e: dict, nom: str, nb: int, maj: str) -> int:
+    """Capitaine et effectif (joueurs actifs) de l'équipe de même numéro à la phase précédente."""
+    a = int(saison[:4])
+    source = (saison, 1) if e["phase"] == 2 else (f"{a - 1}-{a}", 2)
+    cursor.execute("SELECT id, capitaine_id FROM equipes WHERE club_id = ? AND saison = ? AND phase = ? AND championnat = ? "
+                   "AND numero = ?", (club_id, *source, e["championnat"], e["numero"]))
+    prec = one(cursor)
+    eid = insert(cursor, "INSERT INTO equipes (club_id, saison, phase, championnat, numero, nom, division, poule, "
+                         "nb_joueurs, capitaine_id, maj_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (club_id, saison, e["phase"], e["championnat"], e["numero"], nom, e["division"], e["poule"], nb,
+                  prec["capitaine_id"] if prec else None, maj))
+    if prec:
+        cursor.execute("INSERT INTO equipe_joueurs (equipe_id, joueur_id, titulaire) SELECT ?, ej.joueur_id, ej.titulaire "
+                       "FROM equipe_joueurs ej JOIN joueurs j ON j.id = ej.joueur_id WHERE ej.equipe_id = ? AND j.actif = 1",
+                       (eid, prec["id"]))
+    return eid
+
+
+def prevenir(cursor, club_id: int, rencontre_ids: Sequence[int]) -> List[Tuple[List[int], str, str, int]]:
+    """Notifications à envoyer aux convoqués (et à leurs parents) d'une rencontre dont la date ou l'heure a changé :
+    (comptes, titre, corps, rencontre)."""
+    res = []
+    for rid in rencontre_ids:
+        cursor.execute("SELECT r.*, e.nom AS equipe FROM rencontres r JOIN equipes e ON e.id = r.equipe_id WHERE r.id = ?",
+                       (rid,))
+        r = one(cursor)
+        cursor.execute("SELECT joueur_id FROM compositions WHERE rencontre_id = ? AND statut <> 'decline'", (rid,))
+        comptes = champ.comptes_de(cursor, [x[0] for x in cursor.fetchall()])
+        if r and comptes:
+            res.append((comptes, f"Rencontre modifiée · {r['equipe']}",
+                        f"J{r['journee']} contre {r['adversaire']}, {push.quand(date.fromisoformat(r['date']), r['heure'])}"
+                        + (f" · {r['lieu']}" if r["lieu"] else "") + " (calendrier FFTT).", rid))
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Tâche quotidienne
+# ---------------------------------------------------------------------------
+def quotidien(club_id: int = 1) -> dict:
+    """Synchronisation (avec notification des convoqués), puis cache rempli pour la journée : classements et
+    calendriers de toutes les équipes du club, feuilles des rencontres jouées du club tant que la phase n'est pas
+    finie (contrôles des compositions). Une FFTT indisponible ne fait pas échouer les autres tâches."""
+    if smartping.identifiants() is None:
+        return {}
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        try:
+            res = synchroniser(cursor, club_id, True)
+            conn.commit()
+            avis = prevenir(cursor, club_id, res["changees"])
+            conn.commit()
+            eqs, _ = equipes_club(cursor, club_id)
+        except smartping.Indisponible:
+            conn.rollback()
+            return {"fftt_championnat": "indisponible"}
+    finally:
+        conn.close()
+    for comptes, titre, corps, rid in avis:
+        push.diffuser(club_id, "championnat", titre, corps, f"/rencontre/{rid}", comptes, (), f"rencontre-{rid}")
+    feuilles = 0
+    auj = ent.aujourdhui().isoformat()
+    try:
+        for e in eqs:
+            classement(e)
+            rs, _ = poule(e)
+            if not e["championnat"] or not any(x["date"] and x["date"] >= auj and not x["jouee"] for x in rs):
+                continue
+            for x in rs:
+                if x["jouee"] and x["id"] and cote(x, e):
+                    smartping.lire("xml_chp_renc", **x["lien"])
+                    feuilles += 1
+    except smartping.Indisponible:
+        pass
+    return {"fftt_championnat": {"equipes": len(res["equipes"]), "rencontres": len(res["nouvelles"]) + len(res["modifiees"]),
+                                 "prevenus": len(avis), "feuilles": feuilles}}

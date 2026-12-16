@@ -3,6 +3,17 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot11',
+    date: '16/12/2026',
+    titre: 'Championnat par équipes de la FFTT',
+    items: [
+      'Équipes, divisions, poules et calendrier se mettent à jour chaque soir depuis la FFTT ; les convoqués sont prévenus si une date ou une heure change.',
+      'Résultat officiel de la FFTT dès qu’il est saisi, feuille de match (joueurs, parties, manches) et classement de la poule sur la page de chaque équipe.',
+      'Bouton « Proposer une composition » pour le capitaine : derniers joueurs de l’équipe, disponibilités et brûlage pris en compte.',
+      'Page « Équipes du club » ouverte sans compte, à partager : toutes les équipes du club, leurs poules et leurs résultats.',
+    ],
+  },
+  {
     cle: 'lot10',
     date: '16/12/2026',
     titre: 'Points officiels de la FFTT',

@@ -2,9 +2,9 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT et son cache), `src/backend/import_licencies.py` (lecture des fichiers de licenciés), `src/backend/championnat.py` (règles de qualification du championnat, rappels) |
+| **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT et son cache), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT), `src/backend/import_licencies.py` (lecture des fichiers de licenciés), `src/backend/championnat.py` (règles de qualification du championnat, rappels) |
 | **Moteurs** | PostgreSQL en production (Neon.tech) · SQLite en développement local |
-| **Dernière mise à jour** | 16 décembre 2026 (lot 10, migration 13) |
+| **Dernière mise à jour** | 16 décembre 2026 (lot 11, sans migration) |
 
 ## Sommaire
 
@@ -232,7 +232,7 @@ Contrainte `UNIQUE (utilisateur_id, joueur_id)`. Règles appliquées par l'API :
 | `categorie` | `TEXT` | facultatif | Catégorie d'âge en **code court** : `P`, `B1`, `B2`, `M1`, `M2`, `C1`, `C2`, `J1`, `J2`, `J3`, `J4`, `S`, `V40`, `V45` … `V90` (libellés longs dans `fftt.CATEGORIES`). `NULL` = inconnue, traitée comme celle d'un mineur (§6) |
 | `type_licence` | `TEXT` | facultatif | `competition`, `loisir` ou `non_licencie` (tableau ci-dessous) ; `NULL` = inconnu |
 | `maj_le` | `TEXT` | facultatif | Date (`AAAA-MM-JJ`, UTC) de la dernière modification par un import ou par le bureau (migration 3) |
-| `etranger` | `INTEGER` | défaut `0` | `1` : compte comme étranger en championnat par équipes (RG II.609 : ni UE, ni EEE, ni Suisse, ni Royaume-Uni, sauf moins de 18 ans nés en France ou professionnel reconnu). **Aucune nationalité n'est enregistrée** (migration 6, bureau) |
+| `etranger` | `INTEGER` | défaut `0` | `1` : compte comme étranger en championnat par équipes (RG II.609 : ni UE, ni EEE, ni Suisse, ni Royaume-Uni, sauf moins de 18 ans nés en France ou professionnel reconnu). **Aucune nationalité n'est enregistrée** (migration 6, bureau). Avec `FFTT_INTERNE=1` (lot 11), étranger et muté viennent de la FFTT à la lecture et ces colonnes ne servent plus |
 | `mute_saison` | `TEXT` | facultatif | Saison de la mutation (« 2026-2027 ») : muté pour cette saison seulement |
 | `mutation_exceptionnelle` | `INTEGER` | défaut `0` | Mutation exceptionnelle (RG II.608.1) |
 | `club_quitte` | `TEXT` | facultatif | Club quitté, comparé aux adversaires de la poule (contrôle R7) |
@@ -364,7 +364,11 @@ fenêtre de pointage de 30 min avant à 2 h après le début, statistiques) suiv
 | `division`, `poule` | `TEXT` | | « R3 », « D4 »… ; deux équipes de même division et poule déclenchent le contrôle R4 |
 | `nb_joueurs` | `INTEGER` | défaut `4` | Formule (2 à 6) : contrôles R3, R6, R9 |
 | `capitaine_id` | `INTEGER` | → `utilisateurs` | Compte capitaine (`NULL` après suppression du compte) |
-| `rang`, `maj_le` | `INTEGER`, `TEXT` | | Rang dans la poule, saisi à la main |
+| `rang`, `maj_le` | `INTEGER`, `TEXT` | | Rang dans la poule, saisi à la main (le rang de la FFTT passe devant à l'affichage, sans être enregistré) |
+
+Depuis le lot 11, la mise à jour depuis la FFTT (`equipes_fftt.synchroniser`, bouton du bureau et tâche du soir) crée les
+équipes absentes de la saison en cours et met à jour `division` et `poule` ; elle ne touche jamais au nom, au capitaine,
+à l'effectif ni à la formule d'une équipe existante. Équipe FFTT ↔ équipe de l'app : par `championnat` et `numero`.
 
 ### `equipe_joueurs` — effectif d'une équipe (migration 6)
 
@@ -390,6 +394,12 @@ Un joueur n'est que dans une équipe par phase et par championnat (l'API le dép
 | `juge_arbitre_id` | `INTEGER` | → `joueurs` | JA du club désigné (liste `officiels`) |
 | `maj_le` | `TEXT` | | |
 
+Depuis le lot 11, la mise à jour depuis la FFTT crée les rencontres absentes et aligne les rencontres **non jouées** sur la
+FFTT (`date`, `heure`, `adversaire`, `domicile` ; `reportee` redevient `prevue` avec une nouvelle date) : c'est
+l'organisation du championnat, que le club tient de toute façon. Le **score officiel** et la feuille de la FFTT ne sont
+jamais recopiés ici : lus dans `fftt_cache`, ils remplacent à l'affichage le score saisi (`score_pour`, `score_contre`),
+qui reste celui du capitaine. Lieu, adresse, compte rendu, composition et JA ne viennent jamais de la FFTT.
+
 ### `disponibilites` — dispos par journée (migration 6)
 
 Clé primaire (`joueur_id`, `saison`, `phase`, `journee`) ; `statut` : `dispo`, `incertain`, `indispo` ; `commentaire` (200
@@ -411,6 +421,8 @@ exempt) forment la feuille comptée par le brûlage.
 ### `officiels` — arbitres et juges-arbitres du club (migration 6)
 
 `id`, `club_id`, `joueur_id` → `joueurs`, `grade` (`JA1`, `JA2`, `JA3`, `AC`, `AR`, `AN`…), **unique** (`joueur_id`, `grade`).
+Avec les usages internes de la FFTT (`FFTT_INTERNE=1`, lot 11), les grades lus à la FFTT s'ajoutent à la liste sans être
+enregistrés ici.
 
 ### `regles` — paramètres des contrôles réglementaires (migration 6)
 
@@ -618,7 +630,7 @@ Clé primaire (`utilisateur_id`, `categorie`), `active` 0/1. Seuls les choix fai
 
 | Colonne | Type | Contraintes | Description |
 | :--- | :--- | :--- | :--- |
-| `cle` | `TEXT` | clé primaire | Flux et paramètres de l'appel (`xml_licence_b?club=…`, `xml_joueur?licence=…`) |
+| `cle` | `TEXT` | clé primaire | Flux et paramètres de l'appel (`xml_licence_b?club=…`, `xml_joueur?licence=…`, `xml_result_equ?D1=…&auto=1&cx_poule=…`, `xml_chp_renc?…` ; paramètres triés ; `#interne` à la fin de la liste du club lue avec les champs des usages internes) |
 | `contenu` | `TEXT` | `NOT NULL` | Enregistrements en JSON, réduits aux champs utilisés (`smartping.CHAMPS`) |
 | `recu` | `TEXT` | `NOT NULL` | Réception, ISO UTC `AAAA-MM-JJTHH:MM:SSZ` |
 

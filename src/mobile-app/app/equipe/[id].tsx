@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { divLabel } from '@/components/equipes/EquipeCard';
+import { PouleTable } from '@/components/equipes/PouleTable';
 import { RangSheet } from '@/components/equipes/RangSheet';
 import { RencontreRow } from '@/components/equipes/RencontreRow';
 import { RencontreSheet } from '@/components/equipes/RencontreSheet';
@@ -19,7 +20,7 @@ import { champApi, phaseLabel, useEquipe } from '@/hooks/useEquipes';
 import { usePlayers } from '@/hooks/usePlayers';
 import { useSession } from '@/hooks/useSession';
 import type { MembreEquipe } from '@/types';
-import { catLabel, plural, ptsLabel } from '@/utils/fmt';
+import { catLabel, placeLabel, plural, ptsLabel, sourceFFTT } from '@/utils/fmt';
 
 const membreSub = (m: MembreEquipe) =>
   [
@@ -53,6 +54,8 @@ export default function EquipeScreen() {
   }
 
   const b = e.bilan;
+  const off = e.fftt;
+  const rang = off?.rang ?? e.rang;
   const next = Math.max(0, ...e.rencontres.map(r => r.journee)) + 1;
 
   return (
@@ -74,13 +77,28 @@ export default function EquipeScreen() {
             </View>
           </View>
           <View style={[gs.row, s.chips]}>
-            <Badge label={e.rang ? `${e.rang}e de la poule` : 'Classement non renseigné'} tone={e.rang ? 'accent' : 'muted'} />
+            <Badge label={rang ? `${placeLabel(rang)} de la poule` : 'Classement non renseigné'} tone={rang ? 'accent' : 'muted'} />
             <Text style={[txt.sub, txt.num]}>
               {plural(b.joues, 'joué')} · {b.victoires} V · {b.nuls} N · {b.defaites} D
             </Text>
           </View>
-          {e.gere && <Btn label="Classement de la poule" icon="podium-outline" variant="secondary" size="sm" onPress={() => setRang(true)} />}
+          {e.gere && !off?.classement && (
+            <Btn label="Classement de la poule" icon="podium-outline" variant="secondary" size="sm" onPress={() => setRang(true)} />
+          )}
         </Card>
+
+        {!!off && (
+          <Section title="Poule">
+            {!!off.classement?.length && <PouleTable rows={off.classement} />}
+            <Btn
+              label="Rencontres et feuilles de match"
+              icon="document-text-outline"
+              variant="secondary"
+              onPress={() => router.push({ pathname: '/public/equipe/[id]', params: { id: off.cle, nom: e.nom } })}
+            />
+            {!!off.classement && <Text style={[txt.sub, s.src]}>{sourceFFTT()}</Text>}
+          </Section>
+        )}
 
         <Section title="Calendrier">
           {e.rencontres.length ? (
@@ -179,4 +197,5 @@ const s = StyleSheet.create({
   big: { color: C.textMain, fontSize: 30, fontWeight: '800' },
   chips: { gap: sp.sm, flexWrap: 'wrap' },
   flags: { gap: sp.xs },
+  src: { textAlign: 'center' },
 });

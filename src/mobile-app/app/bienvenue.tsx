@@ -171,6 +171,9 @@ export default function Bienvenue() {
           <Text style={[s.link, s.help]} accessibilityRole="link" onPress={() => router.push('/public/joueurs')}>
             Voir les joueurs du club et leurs points FFTT
           </Text>
+          <Text style={[s.link, s.help]} accessibilityRole="link" onPress={() => router.push('/public/equipes')}>
+            Voir les équipes du club, leurs poules et leurs résultats
+          </Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>

@@ -1,9 +1,13 @@
 """Données de la FFTT en pages publiques, sans compte (CGU de l'API, art. 3) : joueurs du club par points et fiche FFTT
-de chacun. Limitées au club ; un joueur y est désigné par son identifiant FFTT, jamais par son numéro de licence.
+de chacun ; équipes du club (toutes épreuves), leur poule (classement, rencontres) et les feuilles des rencontres du
+club. Limitées au club ; un joueur y est désigné par son identifiant FFTT, jamais par son numéro de licence.
 Interrupteur et état de l'accès pour l'admin."""
+from typing import List
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel
 
+import equipes_fftt as ef
 import smartping
 from comptes import club_public
 from database import get_db_connection
@@ -16,6 +20,10 @@ router = APIRouter()
 
 CLUB_PUBLIC = 1  # club unique : le multi-club n'est pas exposé
 PUBLICS = ("id", "prenom", "nom", "points", "clt", "categorie", "sexe", "classe", "progression")
+EQUIPE = r"^\d{1,9}-\d{1,9}$"
+E_PUBLICS = ("cle", "libelle", "epreuve", "division", "poule", "phase", "numero")
+POULE = ("rang", "equipe", "joue", "pts", "vic", "nul", "def", "pf", "pg", "pp")
+INCONNUE = "Équipe introuvable parmi celles du club."
 
 
 class InterrupteurModel(BaseModel):
@@ -54,6 +62,94 @@ def fiche_publique(ident: str = Path(pattern=r"^\d{1,12}$")):
     finally:
         conn.close()
     return {**f, "club": club, "source": "FFTT", "phase": phase_json(phase_de(aujourdhui()))}
+
+
+def _equipes(cursor) -> tuple:
+    try:
+        club = club_public(cursor, CLUB_PUBLIC)["nom"]
+        liste, recu = ef.equipes_club(cursor, CLUB_PUBLIC)
+    except smartping.Indisponible as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
+    return club, liste, recu
+
+
+def _equipe(liste: List[dict], cle: str) -> dict:
+    e = next((x for x in liste if x["cle"] == cle), None)
+    if e is None:
+        raise HTTPException(status_code=404, detail=INCONNUE)
+    return e
+
+
+def _du_club(c: dict, e: dict) -> bool:
+    return bool(e["idequipe"]) and c["idequipe"] == e["idequipe"]
+
+
+@router.get("/public/equipes")
+def equipes_publiques():
+    """Équipes du club de la saison (championnat par équipes d'abord, puis les autres épreuves) et leur place."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        club, liste, recu = _equipes(cursor)
+    finally:
+        conn.close()
+    res = []
+    for e in sorted(liste, key=lambda x: (x["championnat"] is None, x["championnat"] or "", x["epreuve"], x["numero"] or 99,
+                                         x["division"])):
+        try:
+            ligne = next((c for c in ef.classement(e) if _du_club(c, e)), None)
+        except smartping.Indisponible:
+            ligne = None
+        res.append({**{k: e[k] for k in E_PUBLICS}, "championnat": e["championnat"],
+                    "rang": ligne["rang"] if ligne else None, "pts": ligne["pts"] if ligne else None})
+    return {"club": club, "source": "FFTT", "maj": recu, "equipes": res}
+
+
+@router.get("/public/equipes/{cle}")
+def equipe_publique(cle: str = Path(pattern=EQUIPE)):
+    """Poule d'une équipe du club : classement et rencontres (feuille pour celles du club qui sont jouées)."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        club, liste, recu = _equipes(cursor)
+    finally:
+        conn.close()
+    e = _equipe(liste, cle)
+    try:
+        rencontres, recu_p = ef.poule(e)
+        classement = ef.classement(e)
+    except smartping.Indisponible as x:
+        raise HTTPException(status_code=503, detail=str(x)) from None
+    return {"club": club, "source": "FFTT", "maj": min(recu, recu_p), **{k: e[k] for k in E_PUBLICS},
+            "classement": [{**{k: c[k] for k in POULE}, "club": _du_club(c, e)} for c in classement],
+            "rencontres": [{"id": x["id"] if x["jouee"] and ef.cote(x, e) else None, "journee": x["journee"],
+                            "date": x["date"], "heure": x["heure"], "a": x["a"], "b": x["b"],
+                            "score_a": x["score_a"] if x["jouee"] else None, "score_b": x["score_b"] if x["jouee"] else None,
+                            "club": ef.cote(x, e)} for x in sorted(rencontres, key=lambda x: (x["journee"], x["date"] or ""))]}
+
+
+@router.get("/public/equipes/{cle}/rencontres/{renc}")
+def feuille_publique(cle: str = Path(pattern=EQUIPE), renc: str = Path(pattern=r"^\d{1,12}$")):
+    """Feuille d'une rencontre jouée de l'équipe : joueurs face à face (points), parties et manches. Seules les
+    rencontres du club ; les paramètres de l'appel viennent du calendrier de la FFTT, jamais de la requête."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        club, liste, _ = _equipes(cursor)
+    finally:
+        conn.close()
+    e = _equipe(liste, cle)
+    try:
+        rencontres, _ = ef.poule(e)
+        x = next((x for x in rencontres if x["id"] == renc and x["jouee"] and ef.cote(x, e)), None)
+        if x is None:
+            raise HTTPException(status_code=404, detail="Rencontre introuvable parmi celles jouées par l'équipe.")
+        recs, recu = smartping.lire("xml_chp_renc", **x["lien"])
+    except smartping.Indisponible as err:
+        raise HTTPException(status_code=503, detail=str(err)) from None
+    f = ef.feuille_de(recs)
+    return {"club": club, "source": "FFTT", "maj": recu, "equipe": {k: e[k] for k in E_PUBLICS},
+            "journee": x["journee"], "date": x["date"], **f}
 
 
 @router.get("/admin/fftt")

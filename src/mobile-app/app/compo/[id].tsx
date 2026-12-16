@@ -29,6 +29,7 @@ export default function CompoScreen() {
   const [sel, setSel] = useState<number[] | null>(null);
   const [q, setQ] = useState('');
   const [isLoad, setLoad] = useState(false);
+  const [isProp, setProp] = useState(false);
   const live = useControle(rid, sel);
 
   useEffect(() => {
@@ -70,6 +71,20 @@ export default function CompoScreen() {
     const next = [...sel];
     [next[i], next[i + by]] = [next[i + by], next[i]];
     setSel(next);
+  };
+
+  // Nothing is saved: the proposal only fills the line-up, which stays editable.
+  const propose = async () => {
+    if (sel.length && !(await ask('Remplacer la composition ?', 'La proposition remplace les joueurs cochés.', 'Remplacer'))) return;
+    setProp(true);
+    const res = await champApi.suggest(rid);
+    setProp(false);
+    if (!res) return;
+    if (!res.joueurs.length) {
+      tell('Aucune proposition', 'Aucun joueur disponible ne peut être aligné dans cette équipe.');
+      return;
+    }
+    setSel(res.joueurs);
   };
 
   const save = async (publier: boolean) => {
@@ -168,8 +183,13 @@ export default function CompoScreen() {
               })}
             </Card>
           ) : (
-            <Text style={txt.sub}>Coche les joueurs dans la liste ci-dessous.</Text>
+            <Text style={txt.sub}>Coche les joueurs dans la liste ci-dessous, ou demande une proposition.</Text>
           )}
+          <Btn label="Proposer une composition" icon="sparkles-outline" variant="secondary" isLoad={isProp} onPress={propose} />
+          <Text style={txt.sub}>
+            D’après les derniers joueurs de l’équipe, les disponibilités, le brûlage et les compositions déjà faites pour la
+            journée. Rien n’est enregistré avant ton choix.
+          </Text>
         </Section>
 
         <Section title="Contrôles réglementaires">

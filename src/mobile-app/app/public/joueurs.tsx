@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Keyboard, ListRenderItemInfo, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/ui/Avatar';
+import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
 import { Header } from '@/components/ui/Header';
@@ -54,6 +55,7 @@ export default function JoueursPublics() {
       <Text style={[txt.sub, txt.para]}>
         Licenciés du club cette saison, par points. Touche un joueur pour sa fiche : points par phase et parties.
       </Text>
+      <Btn label="Équipes du club" icon="people-circle-outline" variant="secondary" size="sm" onPress={() => router.push('/public/equipes')} />
       <SearchInput placeholder="Rechercher un joueur" value={q} onChangeText={setQ} />
       <Text style={[txt.caption, txt.num]}>{plural(list.length, 'joueur')}</Text>
     </View>

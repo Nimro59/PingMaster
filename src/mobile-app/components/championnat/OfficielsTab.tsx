@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { PlayerPicker } from '@/components/club/PlayerPicker';
 import { PersonRow } from '@/components/seance/PersonRow';
+import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Chip, Chips } from '@/components/ui/Chip';
 import { Loader } from '@/components/ui/Empty';
@@ -37,9 +38,10 @@ export function OfficielsTab() {
   };
 
   const drop = async (o: Officiel) => {
-    if (!(await ask('Retirer de la liste ?', `${o.prenom} ${o.nom} · ${o.grade}`, 'Retirer', true))) return;
+    if (o.id === null || !(await ask('Retirer de la liste ?', `${o.prenom} ${o.nom} · ${o.grade}`, 'Retirer', true))) return;
     if (await champApi.delOfficiel(o.id)) reload(true);
   };
+  const parFFTT = officiels.some(o => o.fftt);
 
   return (
     <View style={s.wrap}>
@@ -47,10 +49,16 @@ export function OfficielsTab() {
         <Group title={`Officiels du club · ${officiels.length}`}>
           {officiels.map(o => (
             <PersonRow
-              key={o.id}
+              key={`${o.joueur_id}-${o.grade}`}
               name={`${o.prenom} ${o.nom}`}
               sub={o.grade.startsWith('JA') ? `Juge-arbitre · ${o.grade}` : `Arbitre · ${o.grade}`}
-              right={<IconBtn icon="trash-outline" size={32} label="Retirer" onPress={() => drop(o)} />}
+              right={
+                o.id === null ? (
+                  <Badge label="FFTT" tone="primary" icon="sync-outline" />
+                ) : (
+                  <IconBtn icon="trash-outline" size={32} label="Retirer" onPress={() => drop(o)} />
+                )
+              }
             />
           ))}
         </Group>
@@ -72,7 +80,10 @@ export function OfficielsTab() {
           onPress={add}
         />
       </Section>
-      <Text style={txt.sub}>Les juges-arbitres (JA) se désignent ensuite sur les rencontres à domicile.</Text>
+      <Text style={txt.sub}>
+        Les juges-arbitres (JA) se désignent ensuite sur les rencontres à domicile.
+        {parFFTT ? ' Les grades marqués FFTT viennent de SPID et s’y corrigent.' : ''}
+      </Text>
     </View>
   );
 }

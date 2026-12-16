@@ -145,7 +145,7 @@ export function RencontreSheet({ visible, r, equipe, isBureau, journee = 1, offi
                 <Chip label="Aucun" isDot={false} isOn={ja === null} onPress={() => setJa(null)} />
                 {jas.map(o => (
                   <Chip
-                    key={o.id}
+                    key={`${o.joueur_id}-${o.grade}`}
                     label={`${o.prenom} ${o.nom} · ${o.grade}`}
                     isDot={false}
                     isOn={ja === o.joueur_id}

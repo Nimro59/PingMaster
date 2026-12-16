@@ -20,6 +20,8 @@ import type {
   Resultat,
   StatutJoueur,
   Statuts,
+  Suggestion,
+  SyncFFTT,
 } from '@/types';
 import { ask } from '@/utils/ask';
 import { type Fichier, toForm } from '@/utils/fichier';
@@ -267,4 +269,7 @@ export const champApi = {
       () => api.send<ImportCal>(`/championnat/import?saison=${saison}&phase=${phase}&simulation=${simulation}`, toForm(a)),
       'Import impossible',
     ),
+  suggest: (id: number) => act(() => api.get<Suggestion>(`/rencontres/${id}/suggestion`), 'Proposition impossible'),
+  syncFFTT: (simulation: boolean) =>
+    act(() => api.post<SyncFFTT>(`/championnat/fftt?simulation=${simulation}`), 'Mise à jour impossible'),
 };

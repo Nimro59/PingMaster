@@ -2,6 +2,45 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.14.0] — Lot 11 : championnat par équipes de la FFTT — 2026-12-16
+
+**Pas de nouvel APK, pas de migration** : `eas update` pour Android, le site web se reconstruit au push. L'API passe en
+1.14.0, sans nouvelle dépendance ni variable obligatoire (`FFTT_INTERNE=1` seulement après l'accord écrit de la FFTT).
+Décisions, hypothèses à confirmer, mise en service et essais : `docs/plan/14-plan-lot11.md`.
+
+### Serveur
+- `equipes_fftt.py` : équipes du club (`xml_equipe`), calendrier et classement d'une poule (`xml_result_equ`), feuille
+  d'une rencontre (`xml_chp_renc` : joueurs et points, parties, manches), salle de l'adversaire (`xml_club_detail`, sans
+  le correspondant).
+- `POST /championnat/fftt?simulation=` (bureau) et tâche quotidienne (`fftt_championnat`) : équipes du championnat
+  (masculin, féminin) et calendrier de la saison d'après la FFTT ; équipe absente créée (capitaine et effectif de la
+  phase précédente), division et poule suivies, rencontres créées ou alignées tant qu'elles ne sont pas jouées ;
+  convoqués prévenus d'un changement de date ou d'heure. Le soir, cache rempli : classements, calendriers, feuilles.
+- Résultat officiel de la FFTT prioritaire sur celui du capitaine (`officiel: true`) dans `/championnat`,
+  `/equipes/{id}`, `/rencontres/{id}` et les contrôles, sans être recopié en base ; joueurs des feuilles officielles à
+  la place des compositions pour le brûlage et les autres règles. Lectures dans le cache seul (`smartping.en_cache`).
+- `/equipes/{id}` : `fftt` (rang, points et classement de la poule) ; `/championnat` : `fftt` par équipe ;
+  `/rencontres/{id}` : `fftt` (rencontre et feuille de la FFTT) et `salle` de l'adversaire.
+- `GET /rencontres/{id}/suggestion` (capitaine, bureau) : composition proposée et ses avertissements, rien d'enregistré.
+- Pages publiques sans compte : `GET /public/equipes`, `/public/equipes/{cle}` (classement, rencontres) et
+  `/public/equipes/{cle}/rencontres/{renc}` (feuille des rencontres jouées du club).
+- Usages internes (`FFTT_INTERNE=1`, éteints) : étranger et muté lus à la FFTT (`PATCH /championnat/joueurs/{id}` en
+  `409` pour ces deux statuts, `fftt` dans `GET /championnat/joueurs`), grades d'arbitrage dans `GET /officiels`
+  (`id: null`, `fftt: true`), JA de la FFTT désignable ; `interne` dans `GET /admin/fftt`.
+- `smartping.py` : champs gardés par type d'enregistrement (réponses à plusieurs types), plus d'appel pendant 60 s
+  après une panne.
+
+### Application
+- Pages publiques « Équipes du club » (`/public/equipes`), poule d'une équipe (`/public/equipe/{cle}` : classement,
+  rencontres par journée) et feuille de match (`/public/rencontre/{renc}` : joueurs, parties, manches) ; liens depuis
+  Bienvenue, « Joueurs du club », la page d'une équipe et celle d'une rencontre.
+- Équipe : rang de la FFTT, classement de la poule, « Rencontres et feuilles de match ». Rencontre : badge « Résultat
+  officiel FFTT », « Feuille de match (FFTT) », salle de l'adversaire avec itinéraire.
+- Composition : « Proposer une composition ».
+- Réglages › Championnat › Équipes : « Mettre à jour depuis la FFTT » (aperçu, puis application). Statuts : étranger
+  et muté verrouillés quand ils viennent de la FFTT ; Officiels : grades de la FFTT marqués, non retirables.
+- Admin › Club, Confidentialité et « Quoi de neuf » mis à jour.
+
 ## [1.13.0] — Lot 10 : données de la FFTT (socle Smartping et joueurs) — 2026-12-16
 
 **Pas de nouvel APK** : `eas update` pour Android, le site web se reconstruit au push. L'API passe en 1.13.0

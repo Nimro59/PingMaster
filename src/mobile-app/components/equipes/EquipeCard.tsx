@@ -4,7 +4,7 @@ import { Card } from '@/components/ui/Card';
 import { C, gs, sp, txt } from '@/constants/theme';
 import { RESULTAT, rencontreDay, scoreOf } from '@/hooks/useEquipes';
 import type { EquipeVue } from '@/types';
-import { dayLabel } from '@/utils/fmt';
+import { dayLabel, placeLabel } from '@/utils/fmt';
 
 type Props = { e: EquipeVue; onPress: () => void };
 
@@ -14,6 +14,7 @@ export const divLabel = (e: { division: string | null; poule: string | null }) =
 export function EquipeCard({ e, onPress }: Props) {
   const { bilan: b, prochaine: p, derniere: d } = e;
   const res = d?.resultat ? RESULTAT[d.resultat] : null;
+  const rang = e.fftt?.rang ?? e.rang;
   return (
     <Card onPress={onPress} style={s.card}>
       <View style={[gs.row, s.top]}>
@@ -27,7 +28,7 @@ export function EquipeCard({ e, onPress }: Props) {
         </View>
         <View style={s.pts}>
           <Text style={[s.big, txt.num]}>{b.points}</Text>
-          <Text style={[txt.sub, txt.num]}>{e.rang ? `${e.rang}e · pts` : 'pts'}</Text>
+          <Text style={[txt.sub, txt.num]}>{rang ? `${placeLabel(rang)} · pts` : 'pts'}</Text>
         </View>
       </View>
       <View style={[gs.row, s.chips]}>

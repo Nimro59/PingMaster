@@ -162,9 +162,21 @@ def date_fr(v) -> Optional[str]:
         return None
 
 
+def saison_mutation(v) -> Optional[str]:
+    """Saison (« 2026-2027 ») pour laquelle un joueur muté le JJ/MM/AAAA compte comme muté : la période normale de
+    mutation (mai-juin) prépare la saison suivante, une mutation exceptionnelle vaut pour la saison en cours."""
+    jour = date_fr(v)
+    if jour is None:
+        return None
+    a = int(jour[:4]) - (1 if int(jour[5:7]) < 5 else 0)
+    return f"{a}-{a + 1}"
+
+
 def licencie(r: dict) -> dict:
     """Un licencié de xml_licence_b. points : situation mensuelle (à défaut, points officiels) ; officiels : points de
-    la phase ; progression de la phase : mensuels moins officiels. actif : licence validée cette saison."""
+    la phase ; progression de la phase : mensuels moins officiels. actif : licence validée cette saison. Avec les usages
+    internes (FFTT_INTERNE=1, jamais publiés) : étranger au sens de RG II.609 (nationalité E : hors Union européenne),
+    saison de mutation, grades d'arbitre et de juge-arbitre."""
     officiels, mensuels = nombre(r.get("point")), nombre(r.get("pointm"))
     points = mensuels if mensuels is not None else officiels
     o = {"id": r.get("idlicence") or "", "licence": r.get("licence") or "", "nom": r.get("nom") or "",
@@ -175,6 +187,11 @@ def licencie(r: dict) -> dict:
          "progression": round(mensuels - officiels, 2) if mensuels is not None and officiels is not None else None}
     o["classe"] = est_classe(o)
     o["clt"] = clt(officiels if officiels is not None else points) if o["classe"] else None
+    if "natio" in r:
+        o["interne"] = {"etranger": (r.get("natio") or "").strip().upper() == "E",
+                        "mute_saison": saison_mutation(r.get("mutation")),
+                        "grades": [g for g in ((r.get("arb") or "").strip().upper(), (r.get("ja") or "").strip().upper())
+                                   if re.fullmatch(r"[A-Z0-9]{2,5}", g)]}
     return o
 
 

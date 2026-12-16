@@ -65,7 +65,10 @@ export default function RencontreScreen() {
   const res = r.resultat ? RESULTAT[r.resultat] : null;
   const isPlayed = r.statut === 'jouee';
   const isExempt = r.issue === 'exempt';
-  const where = r.adresse || r.lieu;
+  // Away, with no place given: the opponent's hall as declared to the FFTT.
+  const salle = !r.adresse && !r.lieu && r.salle ? [r.salle.nom, r.salle.adresse].filter(Boolean).join(', ') : null;
+  const where = r.adresse || r.lieu || salle;
+  const feuille = r.fftt?.rencontre ? { id: r.fftt.rencontre, e: r.fftt.equipe } : null;
   const mine = r.mes.filter(m => m.statut !== 'decline');
   const inCar = new Set(r.covoiturages.flatMap(c => c.passagers.map(p => p.joueur_id)));
   const run = async (job: Promise<boolean>) => {
@@ -137,6 +140,7 @@ export default function RencontreScreen() {
           <Info icon="calendar-outline" text={`${dayLabel(d)}${r.heure ? ` à ${r.heure}` : ''}`} />
           <Info icon={r.domicile ? 'home-outline' : 'car-outline'} text={`${lieuLabel(r)}${r.lieu ? ` · ${r.lieu}` : ''}`} />
           {!!r.adresse && <Info icon="location-outline" text={r.adresse} />}
+          {!!salle && <Info icon="location-outline" text={`${salle} (salle déclarée à la FFTT)`} />}
           {!!r.juge_arbitre && <Info icon="ribbon-outline" text={`Juge-arbitre : ${r.juge_arbitre.nom}`} />}
           {r.statut === 'reportee' && <Notice text="Rencontre reportée : nouvelle date à venir." tone="live" icon="time-outline" />}
           {isExempt && <Notice text="Équipe exempte pour cette journée." tone="muted" icon="pause-circle-outline" />}
@@ -149,8 +153,17 @@ export default function RencontreScreen() {
           <Card style={[s.result, { borderColor: tone[res.tone].fg }]}>
             <Text style={[s.score, txt.num, { color: tone[res.tone].fg }]}>{scoreOf(r) ?? res.label}</Text>
             {!!scoreOf(r) && <Text style={[txt.body, { color: tone[res.tone].fg }]}>{res.label}</Text>}
+            {!!r.officiel && <Badge label="Résultat officiel FFTT" tone="primary" icon="checkmark-done-outline" />}
             {!!r.compte_rendu && <Text style={[txt.sub, txt.para, s.cr]}>{r.compte_rendu}</Text>}
           </Card>
+        )}
+        {!!feuille && (
+          <Btn
+            label="Feuille de match (FFTT)"
+            icon="document-text-outline"
+            variant="secondary"
+            onPress={() => router.push({ pathname: '/public/rencontre/[id]', params: feuille })}
+          />
         )}
 
         {!!r.mes.length && !isPlayed && (
@@ -264,14 +277,14 @@ export default function RencontreScreen() {
           <View style={s.manage}>
             {!isExempt && r.statut !== 'reportee' && (
               <Btn
-                label={isPlayed ? 'Corriger le résultat' : 'Saisir le résultat'}
+                label={r.officiel ? 'Compte rendu' : isPlayed ? 'Corriger le résultat' : 'Saisir le résultat'}
                 icon="create-outline"
                 variant={isPlayed ? 'secondary' : 'primary'}
                 onPress={() => setRes(true)}
               />
             )}
             <Btn label="Modifier la rencontre" icon="calendar-outline" variant="secondary" onPress={() => setEdit(true)} />
-            {isPlayed && <Btn label="Effacer le résultat" icon="refresh" variant="ghost" onPress={onClear} />}
+            {isPlayed && !r.officiel && <Btn label="Effacer le résultat" icon="refresh" variant="ghost" onPress={onClear} />}
           </View>
         )}
       </ScrollView>

@@ -117,12 +117,15 @@ for variable in ("FFTT_ACTIF", "FFTT_REGISTRE"):
 
 class FauxFFTT:
     """Remplace smartping.transport : répond comme l'API Smartping. licences : licence -> champs de xml_licence_b (club
-    NUMERO) ; clubs : numéro d'un autre club -> enregistrements ; fiches : licence -> {flux : [enregistrements]}.
+    NUMERO) ; clubs : numéro d'un autre club -> enregistrements ; fiches : licence -> {flux : [enregistrements]} ;
+    equipes : numéro de club -> équipes (xml_equipe) ; poules : (D1, cx_poule) -> {« tour » : rencontres,
+    « classement » : lignes} ; feuilles : renc_id -> [(élément, enregistrement)] ; salles : numéro de club -> salle.
     Vérifie la signature de chaque appel et l'enregistre (flux, paramètres propres). reponses : réponses imposées
     (octets, ou exception levée), dans l'ordre ; pannes : flux toujours en panne."""
 
     def __init__(self):
         self.appels, self.licences, self.clubs, self.fiches, self.reponses, self.pannes = [], {}, {}, {}, deque(), set()
+        self.equipes, self.poules, self.feuilles, self.salles = {}, {}, {}, {}
 
     def __call__(self, url, params):
         script = url.rsplit("/", 1)[1].removesuffix(".php")
@@ -139,8 +142,17 @@ class FauxFFTT:
         if script == "xml_licence_b":
             club = params.get("club")
             return xml_fftt("licence", list(self.licences.values()) if club == NUMERO else self.clubs.get(club, []))
+        if script == "xml_equipe":
+            return xml_fftt("equipe", self.equipes.get(params.get("numclu"), []))
+        if script == "xml_result_equ":
+            tag = "classement" if params.get("action") == "classement" else "tour"
+            return xml_fftt(tag, self.poules.get((params.get("D1"), params.get("cx_poule")), {}).get(tag, []))
+        if script == "xml_chp_renc":
+            return xml_multi(self.feuilles.get(params.get("renc_id"), []))
+        if script == "xml_club_detail":
+            return xml_fftt("club", [self.salles[params["club"]]] if params.get("club") in self.salles else [])
         lic = params.get("licence") or params.get("numlic")
-        tag = smartping.CHAMPS[script][0]
+        tag = next(iter(smartping.CHAMPS[script]))
         return xml_fftt(tag, self.fiches.get(lic, {}).get(script, []))
 
     def vider(self):
@@ -160,6 +172,16 @@ def xml_fftt(tag, enregistrements, racine=True):
     if not racine:
         corps = corps.replace(f"<{tag}>", f"<{tag}>\n", 1)
     return ('<?xml version="1.0" encoding="ISO-8859-1"?>\n' + (f"<liste>{corps}</liste>" if racine else corps)).encode("latin-1")
+
+
+XML_ENTETE = '<?xml version="1.0" encoding="ISO-8859-1"?>' + chr(10)
+
+
+def xml_multi(elements):
+    """Réponse à plusieurs éléments (feuille de rencontre) : [(élément, enregistrement)]."""
+    corps = "".join(f"<{tag}>" + "".join(f"<{k}>{xml_texte(v)}</{k}>" for k, v in r.items()) + f"</{tag}>"
+                    for tag, r in elements)
+    return (XML_ENTETE + f"<liste>{corps}</liste>").encode("latin-1")
 
 
 def xml_texte(v):
@@ -183,7 +205,7 @@ def oublier_fftt():
 
 
 faux_fftt = FauxFFTT()
-smartping.transport, smartping.ESPACE, smartping.RELANCE = faux_fftt, 0, 0
+smartping.transport, smartping.ESPACE, smartping.RELANCE, smartping.REPOS = faux_fftt, 0, 0, 0
 
 
 def ok(cond, msg):
@@ -492,7 +514,8 @@ def valider(lien_id, accepte=True, qui="bur"):
 # FFTT (pages publiques, CGU de l'API art. 3)
 PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connexion"),
              ("POST", "/appareils/retrait"), ("POST", "/taches/quotidiennes"), ("GET", "/public/joueurs"),
-             ("GET", "/public/joueurs/1")}
+             ("GET", "/public/joueurs/1"), ("GET", "/public/equipes"), ("GET", "/public/equipes/1"),
+             ("GET", "/public/equipes/1/rencontres/1")}
 PROTEGEES = sorted(
     {(m, re.sub(r"\{[^}]+\}", "1", r.path)) for r in api.app.routes if isinstance(r, APIRoute) for m in r.methods}
     - PUBLIQUES
@@ -510,7 +533,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.13.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.14.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -3493,7 +3516,8 @@ securite.reinitialiser_limite()
 for table in ("tickets_push", "appareils", "preferences_notif"):
     sql(f"DELETE FROM {table}")
 VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_veille": 0, "rappels_agenda": 0, "anonymises": 0, "recus": {},
-        "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0}
+        "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0,
+        "fftt_championnat": {"equipes": 0, "rencontres": 0, "prevenus": 0, "feuilles": 0}}
 
 
 def tache(entete=None, ip=None):
@@ -6142,7 +6166,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.13.0", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.14.0", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -7939,8 +7963,8 @@ ok(len(faux_fftt.appels) == 1, f"5 demandes simultanées : un seul appel ({len(f
 with TestClient(api.app) as anon:
     # --- Interrupteur de l'admin
     r = get("/admin/fftt", tok("chef"))
-    ok(r.status_code == 200 and set(r.json()) == {"configure", "coupe", "registre", "appels_jour", "dernier_succes",
-                                                  "derniere_erreur", "numero"}
+    ok(r.status_code == 200 and set(r.json()) == {"configure", "coupe", "registre", "interne", "appels_jour",
+                                                  "dernier_succes", "derniere_erreur", "numero"}
        and (r.json()["configure"], r.json()["coupe"], r.json()["registre"], r.json()["numero"]) == (True, False, False, True)
        and r.json()["appels_jour"] >= 1, f"état de l'accès FFTT {r.text}")
     ok(MDP_FFTT not in r.text and "T999" not in r.text and "SERIEDETEST" not in r.text, "état : aucun identifiant")
@@ -8069,5 +8093,364 @@ with TestClient(api.app) as anon:
         os.environ.pop("FFTT_REGISTRE")
     ok(sql("SELECT COUNT(*) FROM joueurs WHERE points IS NOT NULL AND club_id = ?", (CS,)) == [(0,)]
        and sql("SELECT COUNT(*) FROM points_historique") == [(0,)], "fin : aucun point de la FFTT gardé en base")
+
+# =====================================================================
+# AK. Lot 11 : championnat par équipes d'après la FFTT (fausse API) : lecture des flux, synchronisation des équipes et
+#     du calendrier, résultats officiels prioritaires, brûlage sur les feuilles officielles, suggestion de composition,
+#     pages publiques des équipes, tâche quotidienne, usages internes, pause après une panne. Équipes, clubs et
+#     joueurs inventés ; saison 2028-2029 (aucune équipe dans les sections précédentes).
+# =====================================================================
+import equipes_fftt as ef  # noqa: E402
+
+securite.reinitialiser_limite()
+faux_fftt.vider()
+oublier_fftt()
+S11 = "2028-2029"
+H11 = [datetime(2028, 10, 20, 10, 0, tzinfo=PARIS)]
+entrainements.maintenant = lambda: H11[0]
+
+# --- Lecture des flux
+ok(ef.division_de("L02_REGIONALE 3 1ère phase Poule 7") == ("R3", "7") and ef.division_de("D71_D2 Phase 1 Poule 1") == ("D2", "1")
+   and ef.division_de("cnv d71 2026 tab A +40 Poule 1") == ("cnv d71 2026 tab A +40", "1")
+   and ef.division_de("L01_PRE-REGIONALE 2 2ème phase Poule 3") == ("PR2", "3")
+   and ef.division_de("Z01_NATIONALE 3 Phase 2") == ("N3", None), "division et poule lues dans le libellé de la FFTT")
+eq_ = ef.equipe_de({"idequipe": "55", "libequipe": "JS TEST TT 2 A - Phase 2", "libdivision": "D99_D2 Phase 2 Poule 4",
+                    "liendivision": "cx_poule=12&D1=34&organisme_pere=75", "libepr": "FED_Championnat de France par Equipes Feminin"})
+ok((eq_["cle"], eq_["numero"], eq_["phase"], eq_["championnat"], eq_["division"], eq_["poule"], eq_["libelle"])
+   == ("55-12", 2, 2, "feminin", "D2", "4", "JS TEST TT 2 A"), f"équipe FFTT lue {eq_}")
+ok(ef.equipe_de({"libequipe": "X 1 - Phase 1", "liendivision": "cx_poule=abc&D1=1"}) is None
+   and ef.championnat_de("GRAND PRIX JEUNES") is None and ef.epreuve_de("GRAND PRIX JEUNES") == "Grand prix jeunes",
+   "lien de division illisible : écartée ; autre épreuve que le championnat")
+x_ = ef.rencontre_de({"libelle": "Poule 7 - tour n°3 du 25/10/2028", "equa": "A 1", "equb": "B 2", "scorea": "", "scoreb": "",
+                      "lien": "renc_id=9&equip_id1=1&equip_id2=2&clubnum_1=00000000&clubnum_2=00000002&autre=x",
+                      "dateprevue": "25/10/2028", "datereelle": "", "heurereelle": "15h30"})
+ok((x_["journee"], x_["date"], x_["heure"], x_["jouee"], x_["id"]) == (3, "2028-10-25", "15:30", False, "9")
+   and "autre" not in x_["lien"], f"rencontre à venir : date prévue, heure, paramètres de la feuille filtrés {x_}")
+ok(ef.manches("-05 07 -10 11 -00") == ["5-11", "11-7", "10-12", "13-11", "0-11"], "manches vues du joueur A")
+ok(ef._nb_joueurs([{"jouee": True, "score_a": 9, "score_b": 5}]) == 4 and ef._nb_joueurs([{"jouee": True, "score_a": 6, "score_b": 4}]) == 3
+   and ef._nb_joueurs([{"jouee": True, "score_a": 10, "score_b": 8}]) == 6 and ef._nb_joueurs([]) == 4,
+   "joueurs par équipe d'après le nombre de parties")
+lu_ = smartping._lire(xml_fftt("club", [{"numero": "00000201", "nomsalle": "Gymnase", "nomcor": "Secret", "mailcor": "a@b.fr",
+                                          "telcor": "0600000000"}]), "xml_club_detail")
+ok(lu_ == [{"numero": "00000201", "nomsalle": "Gymnase"}], "salle d'un club : jamais les coordonnées du correspondant")
+lu_ = smartping._lire(xml_multi([("resultat", {"equa": "A", "resa": "9"}), ("joueur", {"xja": "NOM Prénom", "xca": "M 1200pts"}),
+                                 ("partie", {"ja": "NOM Prénom", "scorea": "1", "detail": "05", "secret": "x"})]), "xml_chp_renc")
+ok([r_["_"] for r_ in lu_] == ["resultat", "joueur", "partie"] and "secret" not in lu_[2], "feuille : plusieurs éléments, champs filtrés")
+
+
+# --- Club inventé : deux équipes du championnat, une coupe des vétérans, une équipe d'une autre saison
+def joueur11(prenom, points):
+    lic = f"79{len(faux_fftt.licences):05}"
+    conn_ = database.get_db_connection()
+    try:
+        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, licence, nom, prenom, points, sexe, categorie, "
+                              "type_licence, actif) VALUES (1, ?, 'ONZE', ?, NULL, 'M', 'S', 'competition', 1)", (lic, prenom))
+        conn_.commit()
+    finally:
+        conn_.close()
+    licence_fftt(lic, "ONZE", prenom, points)
+    return jid
+
+
+P = {i: joueur11(n, 1600 - 100 * i) for i, n in enumerate(("Ana", "Bob", "Cyr", "Dan", "Eve", "Fil", "Gus", "Hugo"), 1)}
+ADV = "00000201"
+
+
+def lien11(renc, a, b, ida, idb, ca, cb):
+    return (f"renc_id={renc}&is_retour=0&phase=1&res_1=&res_2=&equip_1={a.replace(' ', '+')}&equip_2={b.replace(' ', '+')}"
+            f"&equip_id1={ida}&equip_id2={idb}&clubnum_1={ca}&clubnum_2={cb}")
+
+
+def tour11(k, jour, a, b, sa, sb, renc, ida, idb, ca=NUMERO, cb=ADV, heure="14:00"):
+    return {"libelle": f"Poule 7 - tour n°{k} du {jour}", "equa": a, "equb": b, "scorea": sa, "scoreb": sb,
+            "lien": lien11(renc, a, b, ida, idb, ca, cb), "dateprevue": jour, "datereelle": jour, "heurereelle": heure}
+
+
+def equipe11(ident, lib, div, d1, cx, epreuve="FED_Championnat de France par Equipes Masculin"):
+    return {"idequipe": ident, "libequipe": lib, "libdivision": div, "liendivision": f"cx_poule={cx}&D1={d1}&organisme_pere=1",
+            "idepr": "1", "libepr": epreuve}
+
+
+faux_fftt.equipes[NUMERO] = [equipe11("101", "CLUB TEST 1 - Phase 1", "L99_REGIONALE 3 1ère phase Poule 7", "901", "7001"),
+                             equipe11("102", "CLUB TEST 2 - Phase 1", "D99_D2 Phase 1 Poule 1", "902", "7002"),
+                             equipe11("103", "CLUB TEST 2 A - Phase 1", "cnv d99 2028 tab A +40 Poule 1", "903", "7003",
+                                      "FED_Coupe Nationale Vétérans"),
+                             equipe11("104", "CLUB TEST 3 - Phase 2", "D99_D3 Phase 2 Poule 2", "904", "7004")]
+T1 = [tour11(1, "20/09/2028", "CLUB TEST 1", "ADV A 1", "9", "5", "5001", "101", "201"),
+      tour11(1, "20/09/2028", "ADV B 1", "ADV C 1", "7", "7", "5002", "202", "203", ADV, ADV),
+      tour11(2, "04/10/2028", "ADV B 1", "CLUB TEST 1", "6", "8", "5003", "202", "101", ADV, NUMERO),
+      tour11(3, "25/10/2028", "CLUB TEST 1", "ADV C 1", "", "", "5004", "101", "203", heure="15:00"),
+      tour11(4, "08/11/2028", "ADV A 1", "CLUB TEST 1", "", "", "5005", "201", "101", ADV, NUMERO)]
+faux_fftt.poules[("901", "7001")] = {"tour": T1, "classement": [
+    {"poule": "7", "clt": str(i + 1), "equipe": nom_, "joue": "2", "pts": str(7 - i), "numero": num_, "idequipe": id_,
+     "vic": "2", "def": "0", "nul": "0", "pf": "0", "pg": "17", "pp": "11"}
+    for i, (nom_, num_, id_) in enumerate((("CLUB TEST 1", NUMERO, "101"), ("ADV B 1", ADV, "202"), ("ADV C 1", ADV, "203"),
+                                           ("ADV A 1", ADV, "201")))]}
+faux_fftt.poules[("902", "7002")] = {"tour": [
+    tour11(1, "20/09/2028", "CLUB TEST 2", "ADV D 2", "7", "7", "6001", "102", "204"),
+    tour11(2, "04/10/2028", "ADV E 2", "CLUB TEST 2", "10", "4", "6003", "205", "102", ADV, NUMERO),
+    tour11(3, "25/10/2028", "CLUB TEST 2", "ADV E 2", "", "", "6004", "102", "205")]}
+faux_fftt.poules[("904", "7004")] = {"tour": [tour11(1, "10/02/2028", "CLUB TEST 3", "ADV F 3", "8", "6", "8001", "104", "206")]}
+
+
+def feuille11(a, b, sa, sb, gauche, droite):
+    return ([("resultat", {"equa": a, "equb": b, "resa": sa, "resb": sb})]
+            + [("joueur", {"xja": ja_, "xca": "M 1500pts", "xjb": jb_, "xcb": "M 900pts"}) for ja_, jb_ in zip(gauche, droite)]
+            + [("partie", {"ja": gauche[0], "scorea": "1", "jb": droite[0], "scoreb": "-", "detail": "05 -08 09 07"}),
+               ("partie", {"ja": f"{gauche[0]} et {gauche[1]}", "scorea": "-", "jb": f"{droite[0]} et {droite[1]}", "scoreb": "1",
+                           "detail": "-05 -04 -03"})])
+
+
+def nom11(i):
+    return f"ONZE {('Ana', 'Bob', 'Cyr', 'Dan', 'Eve', 'Fil', 'Gus', 'Hugo')[i - 1]}"
+
+
+ADVS = [f"ADVERSE Joueur{i}" for i in range(1, 5)]
+faux_fftt.feuilles["5001"] = feuille11("CLUB TEST 1", "ADV A 1", "9", "5", [nom11(i) for i in (1, 2, 3, 4)], ADVS)
+faux_fftt.feuilles["5003"] = feuille11("CLUB TEST 1", "ADV B 1", "8", "6", [nom11(i) for i in (1, 2, 3, 5)], ADVS)
+faux_fftt.feuilles["6001"] = feuille11("ADV D 2", "CLUB TEST 2", "7", "7", ADVS, [nom11(i) for i in (5, 6, 7, 8)])
+faux_fftt.feuilles["6003"] = feuille11("ADV E 2", "CLUB TEST 2", "10", "4", ADVS, [nom11(i) for i in (6, 7, 8)] + ["INCONNU Zed"])
+faux_fftt.salles[ADV] = {"numero": ADV, "nom": "ADV", "nomsalle": "Gymnase Test", "adressesalle1": "1 rue du Test",
+                         "codepsalle": "71000", "villesalle": "Testville", "nomcor": "CORRESPONDANT", "mailcor": "cor@test.fr"}
+# Équipe 2 de la phase précédente (2027-2028, phase 2) : capitaine et effectif repris
+sql("INSERT INTO equipes (club_id, saison, phase, championnat, numero, nom, nb_joueurs, capitaine_id, maj_le) "
+    "VALUES (1, '2027-2028', 2, 'masculin', 2, 'Ancienne 2', 4, ?, '2028-01-01T00:00:00Z')", (U["ent"]["id"],))
+ANC2 = sql("SELECT id FROM equipes WHERE saison = '2027-2028' AND phase = 2 AND numero = 2")[0][0]
+for i in (5, 6, 7, 8):
+    sql("INSERT INTO equipe_joueurs (equipe_id, joueur_id, titulaire) VALUES (?, ?, 1)", (ANC2, P[i]))
+
+
+def synchro(simulation=True, qui="bur"):
+    return post("/championnat/fftt", tok(qui), params={"simulation": str(simulation).lower()})
+
+
+def eq11(numero):
+    return sql("SELECT id FROM equipes WHERE club_id = 1 AND saison = ? AND phase = 1 AND numero = ? AND championnat = 'masculin'",
+               (S11, numero))[0][0]
+
+
+def renc11(numero, k):
+    return sql("SELECT id FROM rencontres WHERE equipe_id = ? AND journee = ?", (eq11(numero), k))[0][0]
+
+
+with TestClient(api.app) as anon:
+    # --- Synchronisation : aperçu, droits, application, idempotence
+    for qui in ("mem", "ent"):
+        ok(synchro(qui=qui).status_code == 403, f"{qui} : synchronisation réservée au bureau")
+    r = synchro()
+    s_ = r.json()
+    ok(r.status_code == 200 and s_["simulation"] is True and s_["saison"] == S11
+       and [(e["equipe"], e["division"], e["poule"], e["nouvelle"]) for e in s_["equipes"]]
+       == [("Club Test 1", "R3", "7", True), ("Club Test 2", "D2", "1", True)]
+       and len(s_["nouvelles"]) == 7 and s_["modifiees"] == [] and s_["autres"] == ["CLUB TEST 2 A · Coupe Nationale Vétérans"]
+       and s_["ecartees"] == ["CLUB TEST 3"] and "changees" not in s_, f"aperçu : équipes, 7 rencontres, autres écartées {r.text}")
+    ok(sql("SELECT COUNT(*) FROM equipes WHERE saison = ?", (S11,)) == [(0,)], "aperçu : rien d'écrit")
+    r = synchro(False)
+    ok(r.status_code == 200 and r.json()["simulation"] is False and len(r.json()["nouvelles"]) == 7, f"synchronisation appliquée {r.text}")
+    ok(sql("SELECT numero, division, poule, nb_joueurs, capitaine_id FROM equipes WHERE saison = ? ORDER BY numero", (S11,))
+       == [(1, "R3", "7", 4, None), (2, "D2", "1", 4, U["ent"]["id"])], "équipes créées ; capitaine repris de la phase précédente")
+    ok(sorted(x[0] for x in sql("SELECT joueur_id FROM equipe_joueurs WHERE equipe_id = ?", (eq11(2),))) == sorted(P[i] for i in (5, 6, 7, 8)),
+       "effectif repris de la phase précédente")
+    ok(sql("SELECT journee, date, heure, domicile, adversaire, statut FROM rencontres WHERE equipe_id = ? ORDER BY journee", (eq11(1),))
+       == [(1, "2028-09-20", "14:00", 1, "ADV A 1", "prevue"), (2, "2028-10-04", "14:00", 0, "ADV B 1", "prevue"),
+           (3, "2028-10-25", "15:00", 1, "ADV C 1", "prevue"), (4, "2028-11-08", "14:00", 0, "ADV A 1", "prevue")],
+       "calendrier : journée, date, heure, domicile et adversaire de la FFTT ; aucun score gardé")
+    r = synchro(False)
+    ok(r.json()["nouvelles"] == [] and r.json()["modifiees"] == [] and r.json()["inchangees"] == 7, "deuxième synchronisation : rien à faire")
+
+    # --- Report à la FFTT : date et heure suivies, « reportée » redevient « prévue », rencontre jouée intouchée
+    lier("par", P[1], "moi")
+    r_, _ = compo5("bur", renc11(1, 3), [P[1], P[2], P[3], P[4]], publier=True)
+    ok(r_.status_code == 200, "composition publiée pour la J3")
+    sql("UPDATE rencontres SET statut = 'reportee' WHERE id = ?", (renc11(1, 4),))
+    sql("UPDATE rencontres SET statut = 'jouee', score_pour = 1, score_contre = 13 WHERE id = ?", (renc11(1, 1),))
+    T1[3].update(datereelle="26/10/2028", heurereelle="16:00")
+    T1[4].update(datereelle="15/11/2028")
+    T1[0].update(equb="ADV A 1 RENOMMEE")
+    oublier_fftt()
+    s_ = synchro(False).json()
+    ok([(m["journee"], m["date"], m["heure"]) for m in s_["modifiees"]] == [(3, "2028-10-26", "16:00"), (4, "2028-11-15", "14:00")],
+       f"report : nouvelles date et heure {s_['modifiees']}")
+    ok(sql("SELECT statut, date FROM rencontres WHERE id = ?", (renc11(1, 4),)) == [("prevue", "2028-11-15")]
+       and sql("SELECT adversaire, score_pour FROM rencontres WHERE id = ?", (renc11(1, 1),)) == [("ADV A 1", 1)],
+       "reportée : de nouveau prévue ; rencontre jouée jamais modifiée")
+    T1[0].update(equb="ADV A 1")
+    sql("UPDATE rencontres SET statut = 'prevue', score_pour = NULL, score_contre = NULL WHERE id = ?", (renc11(1, 1),))
+
+    # --- Avant la tâche du jour : rien en cache pour les classements et feuilles
+    v_ = get("/championnat", tok("mem"), params={"saison": S11, "phase": 1}).json()
+    e1_ = next(e for e in v_["equipes"] if e["numero"] == 1)
+    ok(e1_["fftt"] is None and e1_["bilan"]["victoires"] == 2 and e1_["derniere"]["officiel"] is True
+       and (e1_["derniere"]["score_pour"], e1_["derniere"]["score_contre"]) == (8, 6),
+       f"résultats officiels du cache (calendrier lu à la synchronisation), sans classement encore {e1_}")
+    faux_fftt.vider()
+    get(f"/equipes/{eq11(1)}", tok("mem"))
+    get(f"/rencontres/{renc11(1, 2)}", tok("mem"))
+    get(f"/rencontres/{renc11(1, 3)}/candidats", tok("bur"))
+    ok(set(faux_fftt.flux()) <= {"xml_licence_b"}, f"écrans et contrôles : aucun appel des flux du championnat (cache seul) {faux_fftt.flux()}")
+
+    # --- Tâche quotidienne : synchronisation, convoqués prévenus, cache rempli (classements, feuilles)
+    T1[3].update(heurereelle="17:00")
+    oublier_fftt()
+    faux_fftt.vider()
+    r = tache(TASKS)
+    ch_ = r.json()["fftt_championnat"]
+    ok(r.status_code == 200 and ch_ == {"equipes": 2, "rencontres": 1, "prevenus": 1, "feuilles": 4},
+       f"tâche : heure changée, convoqué (compte rattaché) prévenu, 4 feuilles du club en cache {r.text}")
+    ok(sorted(p_["renc_id"] for s, p_ in faux_fftt.appels if s == "xml_chp_renc") == ["5001", "5003", "6001", "6003"],
+       "feuilles : seulement les rencontres jouées du club, paramètres pris dans le calendrier")
+    ok(sql("SELECT heure FROM rencontres WHERE id = ?", (renc11(1, 3),)) == [("17:00",)], "tâche : heure suivie")
+
+    # --- Vue d'ensemble, équipe, rencontre : résultat officiel, classement de poule, salle de l'adversaire
+    v_ = get("/championnat", tok("mem"), params={"saison": S11, "phase": 1}).json()
+    e1_ = next(e for e in v_["equipes"] if e["numero"] == 1)
+    ok(e1_["fftt"] == {"cle": "101-7001", "rang": 1, "pts": 7, "equipes": 4}, f"place dans la poule {e1_['fftt']}")
+    q_ = get(f"/equipes/{eq11(1)}", tok("mem")).json()
+    ok(q_["fftt"]["cle"] == "101-7001" and [c["rang"] for c in q_["fftt"]["classement"]] == [1, 2, 3, 4]
+       and [c["club"] for c in q_["fftt"]["classement"]] == [True, False, False, False]
+       and all("numero" not in c and "idequipe" not in c for c in q_["fftt"]["classement"])
+       and [x["officiel"] for x in q_["rencontres"]] == [True, True, False, False], f"équipe : classement FFTT {q_['fftt']}")
+    sql("UPDATE rencontres SET statut = 'jouee', score_pour = 7, score_contre = 7 WHERE id = ?", (renc11(1, 1),))
+    d_ = get(f"/rencontres/{renc11(1, 1)}", tok("mem")).json()
+    ok((d_["score_pour"], d_["score_contre"], d_["resultat"], d_["officiel"]) == (9, 5, "victoire", True)
+       and d_["fftt"] == {"equipe": "101-7001", "rencontre": "5001", "feuille": True},
+       f"résultat du capitaine remplacé par le résultat officiel {d_['fftt']}")
+    sql("UPDATE rencontres SET statut = 'prevue', score_pour = NULL, score_contre = NULL WHERE id = ?", (renc11(1, 1),))
+    d_ = get(f"/rencontres/{renc11(1, 4)}", tok("mem"))
+    ok(d_.json()["salle"] == {"nom": "Gymnase Test", "adresse": "1 rue du Test, 71000 Testville"}
+       and "CORRESPONDANT" not in d_.text and "cor@test.fr" not in d_.text, f"déplacement : salle de l'adversaire {d_.json()['salle']}")
+    ok(all("CORRESPONDANT" not in c[0] for c in sql("SELECT contenu FROM fftt_cache")), "cache : jamais le correspondant")
+    ok(get(f"/rencontres/{renc11(1, 3)}", tok("mem")).json()["salle"] is None, "à domicile : pas de salle de la FFTT")
+
+    # --- Contrôles sur les feuilles officielles (aucune composition saisie pour les J1 et J2)
+    rid23 = renc11(2, 3)
+    cand_ = {c["joueur_id"]: c for c in get(f"/rencontres/{rid23}/candidats", tok("bur")).json()["joueurs"]}
+    ok(cand_[P[1]]["brule_en"] == 1 and cand_[P[1]]["matchs"] == [{"journee": 1, "numero": 1}, {"journee": 2, "numero": 1}]
+       and cand_[P[5]]["brule_en"] == 2, "brûlage d'après les feuilles officielles")
+    r = post(f"/rencontres/{rid23}/controle", tok("bur"), json={"joueurs": [P[1], P[6], P[7], P[8]]})
+    ok(("brulage", P[1]) in codes_api(r), f"brûlé en équipe 1 : alerte pour l'équipe 2 {r.text[:300]}")
+    req("PUT", "/admin/fftt", tok("chef"), json={"coupe": True})
+    r = post(f"/rencontres/{rid23}/controle", tok("bur"), json={"joueurs": [P[1], P[6], P[7], P[8]]})
+    ok(("brulage", P[1]) not in codes_api(r), "FFTT coupée : plus de feuille, plus d'alerte")
+    v_ = get("/championnat", tok("mem"), params={"saison": S11, "phase": 1}).json()
+    ok(next(e for e in v_["equipes"] if e["numero"] == 1)["fftt"] is None, "FFTT coupée : plus de classement")
+    req("PUT", "/admin/fftt", tok("chef"), json={"coupe": False})
+    faux_fftt.vider()
+    tache(TASKS)
+
+    # --- Suggestion de composition
+    rid13 = renc11(1, 3)
+    ok(get(f"/rencontres/{rid13}/suggestion", tok("mem")).status_code == 403, "suggestion : capitaine ou bureau")
+    r = get(f"/rencontres/{rid13}/suggestion", tok("bur"))
+    ok(r.status_code == 200 and r.json()["joueurs"] == [P[1], P[2], P[3], P[5]] and isinstance(r.json()["alertes"], list),
+       f"joueurs de la dernière feuille, par points {r.json()['joueurs']}")
+    req("PUT", "/dispos", tok("bur"), json={"saison": S11, "phase": 1, "joueur_id": P[2], "journee": 3, "statut": "indispo"})
+    ok(get(f"/rencontres/{rid13}/suggestion", tok("bur")).json()["joueurs"] == [P[1], P[3], P[5], P[6]],
+       "indisponible remplacé par le meilleur de l'équipe 2")
+    s2_ = get(f"/rencontres/{rid23}/suggestion", tok("bur")).json()["joueurs"]
+    ok(s2_ == [P[5], P[6], P[7], P[8]], f"équipe 2 : sa dernière feuille et son effectif, sans les joueurs de la composition de l'équipe 1 {s2_}")
+    compo5("bur", rid23, [P[6], P[7], P[8], P[4]])
+    s1_ = get(f"/rencontres/{rid13}/suggestion", tok("bur")).json()["joueurs"]
+    ok(len(s1_) == 4 and {P[1], P[3], P[5]} <= set(s1_) and not {P[2], P[4], P[6], P[7], P[8]} & set(s1_),
+       f"composition déjà faite de l'équipe 2 gardée {s1_}")
+    ok(sql("SELECT COUNT(*) FROM compositions WHERE rencontre_id = ?", (rid23,)) == [(4,)]
+       and [x[0] for x in sql("SELECT joueur_id FROM compositions WHERE rencontre_id = ? ORDER BY position", (rid13,))]
+       == [P[1], P[2], P[3], P[4]], "suggestion : rien d'enregistré")
+
+    # --- Pages publiques des équipes
+    faux_fftt.vider()
+    r = anon.get("/public/equipes")
+    pe_ = r.json()
+    ok(r.status_code == 200 and pe_["source"] == "FFTT" and pe_["club"] == "Club Test"
+       and [(e["libelle"], e["championnat"], e["rang"]) for e in pe_["equipes"]][:2] == [("CLUB TEST 1", "masculin", 1),
+                                                                                           ("CLUB TEST 2", "masculin", None)]
+       and pe_["equipes"][-1]["epreuve"] == "Coupe Nationale Vétérans", f"équipes du club, championnat d'abord {r.text[:400]}")
+    ok(ADV not in r.text and NUMERO not in r.text, "liste publique : aucun numéro de club")
+    r = anon.get("/public/equipes/101-7001")
+    po_ = r.json()
+    ok(r.status_code == 200 and [c["club"] for c in po_["classement"]] == [True, False, False, False]
+       and [(x["journee"], x["id"], x["club"]) for x in po_["rencontres"]]
+       == [(1, "5001", "a"), (1, None, None), (2, "5003", "b"), (3, None, "a"), (4, None, "b")]
+       and po_["rencontres"][1]["score_a"] == 7 and po_["rencontres"][3]["score_a"] is None, f"poule publique {r.text[:400]}")
+    ok(ADV not in r.text and "clubnum" not in r.text, "poule publique : ni numéro de club ni paramètres d'appel")
+    faux_fftt.vider()
+    r = anon.get("/public/equipes/101-7001/rencontres/5003")
+    fe_ = r.json()
+    ok(r.status_code == 200 and (fe_["a"], fe_["b"], fe_["score_a"], fe_["score_b"], fe_["journee"]) == ("CLUB TEST 1", "ADV B 1", 8, 6, 2)
+       and fe_["joueurs"][0] == {"a": nom11(1), "a_points": 1500, "b": "ADVERSE Joueur1", "b_points": 900}
+       and fe_["parties"][0] == {"a": nom11(1), "b": "ADVERSE Joueur1", "vainqueur": "a", "manches": ["11-5", "8-11", "11-9", "11-7"]}
+       and fe_["parties"][1]["vainqueur"] == "b" and fe_["source"] == "FFTT", f"feuille publique {r.text[:400]}")
+    ok(not re.search(r"(?<!\d)79\d{5}(?!\d)", r.text), "feuille publique : aucun numéro de licence")
+    for chemin, statut in (("/public/equipes/999-1", 404), ("/public/equipes/abc", 422), ("/public/equipes/101-7001/rencontres/5002", 404),
+                           ("/public/equipes/101-7001/rencontres/5004", 404), ("/public/equipes/101-7001/rencontres/x", 422)):
+        faux_fftt.vider()
+        ok(anon.get(chemin).status_code == statut and not [a for a in faux_fftt.appels if a[0] == "xml_chp_renc"],
+           f"{chemin} : {statut}, aucune feuille demandée")
+    req("PUT", "/admin/fftt", tok("chef"), json={"coupe": True})
+    ok(anon.get("/public/equipes").status_code == 503 and anon.get("/public/equipes/101-7001").status_code == 503,
+       "coupé : pages publiques des équipes indisponibles")
+    req("PUT", "/admin/fftt", tok("chef"), json={"coupe": False})
+
+    # --- Usages internes (FFTT_INTERNE=1, à l'accord de la FFTT) : étranger, muté, grades ; jamais publiés
+    lic5, lic6, lic7 = (sql("SELECT licence FROM joueurs WHERE id = ?", (P[i],))[0][0] for i in (5, 6, 7))
+    faux_fftt.licences[lic5].update(natio="E", mutation="15/06/2028")
+    faux_fftt.licences[lic7].update(natio="E", mutation="10/06/2027")
+    faux_fftt.licences[lic6].update(natio="C", arb="AR", ja="JA1")
+    oublier_fftt()
+    st_ = {x["joueur_id"]: x for x in get("/championnat/joueurs", tok("bur")).json()}
+    ok(st_[P[5]]["etranger"] is False and st_[P[5]]["fftt"] is False, "sans FFTT_INTERNE : statuts du bureau")
+    ok(all(m not in c[0] for c in sql("SELECT contenu FROM fftt_cache") for m in ('"natio"', '"mutation"', '"arb"')),
+       "sans FFTT_INTERNE : nationalité, mutation et grades jamais gardés")
+    os.environ["FFTT_INTERNE"] = "1"
+    try:
+        ok(fftt.saison_mutation("15/06/2028") == "2028-2029" and fftt.saison_mutation("20/09/2028") == "2028-2029"
+           and fftt.saison_mutation("10/04/2029") == "2028-2029" and fftt.saison_mutation("") is None, "saison de mutation")
+        st_ = {x["joueur_id"]: x for x in get("/championnat/joueurs", tok("bur")).json()}
+        ok((st_[P[5]]["etranger"], st_[P[5]]["mute"], st_[P[5]]["fftt"]) == (True, True, True)
+           and (st_[P[7]]["etranger"], st_[P[7]]["mute"]) == (True, False) and st_[P[6]]["etranger"] is False,
+           "étranger (hors UE) et muté de la saison d'après la FFTT")
+        ok(req("PATCH", f"/championnat/joueurs/{P[5]}", tok("bur"), json={"etranger": False}).status_code == 409
+           and req("PATCH", f"/championnat/joueurs/{P[5]}", tok("bur"), json={"mutation_exceptionnelle": True}).status_code == 200,
+           "étranger et muté tenus par la FFTT ; mutation exceptionnelle toujours du bureau")
+        r = post(f"/rencontres/{rid23}/controle", tok("bur"), json={"joueurs": [P[5], P[7], P[8], P[4]]})
+        ok(("etrangers", None) in codes_api(r), "deux étrangers d'après la FFTT : alerte")
+        of_ = get("/officiels", tok("mem")).json()
+        ok({(o["joueur_id"], o["grade"], o["fftt"], o["id"]) for o in of_ if o["joueur_id"] == P[6]}
+           == {(P[6], "AR", True, None), (P[6], "JA1", True, None)}, "officiels : grades de la FFTT")
+        ok(req("PATCH", f"/rencontres/{renc11(1, 3)}", tok("bur"), json={"juge_arbitre_id": P[6], "prevenir": False}).status_code == 200,
+           "juge-arbitre désigné d'après son grade FFTT")
+        for chemin in ("/public/joueurs", "/public/equipes", "/public/equipes/101-7001/rencontres/5003"):
+            t_ = anon.get(chemin).text
+            ok(all(m not in t_ for m in ("etranger", "mute_saison", "JA1", "interne", "natio", "2028-2029")),
+               f"{chemin} : aucun usage interne publié")
+        ok(get("/admin/fftt", tok("chef")).json()["interne"] is True, "état : usages internes signalés")
+    finally:
+        os.environ.pop("FFTT_INTERNE")
+    st_ = {x["joueur_id"]: x for x in get("/championnat/joueurs", tok("bur")).json()}
+    ok(st_[P[5]]["etranger"] is False and st_[P[5]]["fftt"] is False, "FFTT_INTERNE retiré : statuts du bureau")
+    ok(req("PATCH", f"/rencontres/{renc11(1, 3)}", tok("bur"), json={"juge_arbitre_id": None}).status_code == 200,
+       "désignation retirée")
+
+    # --- Pause après une panne : plus d'appel pendant REPOS, le cache reste servi
+    smartping.REPOS = 60
+    try:
+        oublier_fftt()
+        faux_fftt.vider()
+        faux_fftt.pannes.add("xml_equipe")
+        ok(anon.get("/public/equipes").status_code == 503 and len(faux_fftt.appels) == 2, "panne : une relance, puis indisponible")
+        ok(indispo(smartping.lire, "xml_licence_b", club=NUMERO) == smartping.HORS_SERVICE and len(faux_fftt.appels) == 2,
+           "pendant la pause : aucun appel")
+    finally:
+        smartping.REPOS = 0
+        smartping._etat["repos"] = 0.0
+        faux_fftt.vider()
+    faux_fftt.equipes.clear()
+    oublier_fftt()
+    r = tache(TASKS)
+    ok(r.status_code == 200 and r.json()["fftt_championnat"]["equipes"] == 0, f"plus d'équipe à la FFTT : rien de supprimé {r.text}")
+    ok(sql("SELECT COUNT(*) FROM equipes WHERE saison = ?", (S11,)) == [(2,)], "équipes de l'app gardées")
+    ok(sql("SELECT COUNT(*) FROM rencontres WHERE score_pour IS NOT NULL AND equipe_id IN (SELECT id FROM equipes WHERE saison = ?)",
+           (S11,)) == [(0,)], "fin : aucun score de la FFTT gardé en base")
+
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

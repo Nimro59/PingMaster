@@ -1,6 +1,9 @@
 """Championnat par équipes : équipes d'une phase, calendrier (formulaire ou fichier), disponibilités par journée,
 compositions et convocations, contrôles réglementaires, résultats, covoiturage, officiels, règles.
 
+Données de la FFTT (lot 11, equipes_fftt.py) : équipes et calendrier synchronisés, résultat officiel prioritaire sur
+celui du capitaine, joueurs des feuilles officielles pour les contrôles, classement de poule ; lus dans le cache seul.
+
 Droits : le bureau et l'admin gèrent tout ; le capitaine (un compte par équipe) compose, publie, saisit le résultat
 et le rang de son équipe, et change la date, l'heure ou le lieu de ses rencontres ; chacun répond pour soi et ses
 enfants rattachés. Visibilité (RGPD) : disponibilités et commentaires pour les capitaines de la phase, le bureau, le
@@ -10,6 +13,7 @@ parents, les conducteurs, le capitaine et le bureau.
 import datetime as dt
 import re
 from collections import Counter, defaultdict
+from types import SimpleNamespace
 from typing import Annotated, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
@@ -17,12 +21,13 @@ from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 import championnat as champ
 import entrainements as ent
+import equipes_fftt as ef
 import push
 import smartping
 from comptes import joueurs_rattaches
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one, rows
 from fftt import cle
-from import_licencies import MAX_OCTETS, FichierInvalide
+from import_licencies import MAX_OCTETS, FichierInvalide, cle_licence
 from routers import photos
 from routers.groupes import Heure, Lieu, _lieu, noms_comptes
 from securite import a_le_role, exiger, utilisateur_courant
@@ -38,7 +43,8 @@ J_CHAMPS = ("id, licence, nom, prenom, categorie, sexe, type_licence, actif, etr
 R_CHAMPS = ("id", "equipe_id", "journee", "date", "heure", "adversaire", "lieu", "statut", "issue", "score_pour",
             "score_contre")
 E_CHAMPS = ("id", "saison", "phase", "championnat", "numero", "nom", "division", "poule", "nb_joueurs", "rang")
-RANG_DISPO = {"dispo": 0, "incertain": 1, None: 2, "indispo": 3}
+RANG_DISPO = champ.RANG_DISPO
+TENU_FFTT = "Statut tenu par la FFTT (usages internes) : il se corrige dans SPID."
 
 Court = Annotated[Optional[str], Field(max_length=60), AfterValidator(_lieu)]
 Long = Annotated[Optional[str], Field(max_length=200), AfterValidator(_lieu)]
@@ -255,7 +261,29 @@ def _equipe_pub(e: dict, noms: Dict[int, str]) -> dict:
 
 def _resume(r: dict) -> dict:
     return {**{k: r[k] for k in R_CHAMPS}, "domicile": bool(r["domicile"]), "resultat": champ.issue_de(r),
-            "publiee": bool(r["compo_publiee_le"])}
+            "publiee": bool(r["compo_publiee_le"]), "officiel": bool(r.get("officiel"))}
+
+
+def _officiel(cursor, club_id: int, ctx: champ.Contexte) -> ef.Officiel:
+    """Données FFTT du cache appliquées au contexte (résultats officiels, joueurs des feuilles)."""
+    off = ef.officiel(cursor, club_id, ctx)
+    ef.appliquer(ctx, off)
+    return off
+
+
+def _off_rencontre(cursor, club_id: int, r: dict, e: dict) -> Optional[dict]:
+    mini = SimpleNamespace(saison=e["saison"], phase=e["phase"], equipes={e["id"]: e},
+                           par_journee={(e["id"], r["journee"]): r})
+    return ef.officiel(cursor, club_id, mini).rencontres.get(r["id"])
+
+
+def _rang(eq: Optional[dict]) -> Optional[dict]:
+    """Place de l'équipe dans sa poule (classement FFTT du cache)."""
+    if not eq or not eq["classement"]:
+        return None
+    ligne = next((c for c in eq["classement"] if eq["idequipe"] and c["idequipe"] == eq["idequipe"]), None)
+    return {"cle": eq["cle"], "rang": ligne["rang"] if ligne else None, "pts": ligne["pts"] if ligne else None,
+            "equipes": len(eq["classement"])}
 
 
 def _statuts(j: dict, saison: str) -> dict:
@@ -303,6 +331,10 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
     le covoiturage si je suis concerné, le juge-arbitre désigné."""
     gere = _gere(u, e)
     proches = joueurs_rattaches(cursor, u["id"])
+    off = _off_rencontre(cursor, u["club_id"], r, e)
+    if off and off["score_pour"] is not None:
+        r = {**r, "statut": "jouee", "score_pour": off["score_pour"], "score_contre": off["score_contre"], "officiel": True,
+             "issue": "exempt" if r["issue"] == "exempt" else None}
     cursor.execute("SELECT c.joueur_id, c.position, c.statut, j.prenom, j.nom, j.licence FROM compositions c "
                    "JOIN joueurs j ON j.id = c.joueur_id WHERE c.rencontre_id = ? ORDER BY c.position", (r["id"],))
     compo = rows(cursor)
@@ -335,6 +367,8 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
     return {
         **_resume(r), "adresse": r["adresse"], "compte_rendu": r["compte_rendu"], "equipe": _equipe_pub(e, noms),
         "gere": gere, "bureau": a_le_role(u, "bureau"), "juge_arbitre": ja,
+        "fftt": {"equipe": off["equipe"], "rencontre": off["renc"] if off["score_pour"] is not None else None,
+                 "feuille": off["feuille"]} if off else None,
         "compo": [{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "nom": c["nom"], "points": c["points"],
                    "position": c["position"], **({"statut": c["statut"]} if gere or c["joueur_id"] in proches else {})}
                   for c in compo] if publiee or gere else [],
@@ -355,6 +389,7 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
 
 def _controle(cursor, u: dict, r: dict, e: dict, alignes: List[int]) -> List[dict]:
     ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
+    _officiel(cursor, u["club_id"], ctx)
     return champ.controler(ctx, ctx.rencontres[r["id"]], alignes, _joueurs(cursor, u["club_id"], points=True),
                            champ.regles(cursor, u["club_id"]), _dispos(cursor, u["club_id"], e["saison"], e["phase"]),
                            ent.aujourdhui())
@@ -374,6 +409,7 @@ def vue_championnat(saison: Optional[str] = Query(None, pattern=SAISON), phase: 
     cursor = conn.cursor()
     try:
         ctx = champ.Contexte(cursor, u["club_id"], s, p)
+        off = _officiel(cursor, u["club_id"], ctx)
         proches = joueurs_rattaches(cursor, u["id"])
         joueurs = _joueurs(cursor, u["club_id"])
         dispos = _dispos(cursor, u["club_id"], s, p)
@@ -386,7 +422,7 @@ def vue_championnat(saison: Optional[str] = Query(None, pattern=SAISON), phase: 
         prochaine = next((r for r in sorted(rs, key=lambda x: (x["date"], x["journee"])) if _a_venir(r)), None)
         jouees = [r for r in rs if r["statut"] == "jouee"]
         equipes.append({**_equipe_pub(e, noms), "bilan": champ.bilan(rs), "mienne": bool(proches & set(ctx.membres[e["id"]])),
-                        "capitaine_moi": e["capitaine_id"] == u["id"],
+                        "capitaine_moi": e["capitaine_id"] == u["id"], "fftt": _rang(off.equipes.get(e["id"])),
                         "prochaine": _resume(prochaine) if prochaine else None,
                         "derniere": _resume(jouees[-1]) if jouees else None})
     cs, cp = champ.phase_courante(jour)
@@ -452,6 +488,7 @@ def lire_equipe(equipe_id: int, u: dict = Depends(utilisateur_courant)):
     try:
         e = _equipe(cursor, equipe_id, u["club_id"])
         ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
+        eq = _officiel(cursor, u["club_id"], ctx).equipes.get(e["id"])
         joueurs = _joueurs(cursor, u["club_id"], points=True)
         voit = _encadre(cursor, u, e["saison"], e["phase"])
         noms = noms_comptes(cursor, [e["capitaine_id"]])
@@ -465,8 +502,11 @@ def lire_equipe(equipe_id: int, u: dict = Depends(utilisateur_courant)):
                 for j, t in membres.items() if j in joueurs and joueurs[j]["actif"]]
     effectif.sort(key=lambda x: (not x["titulaire"], -(x["points"] or 0), x["nom"].lower(), x["prenom"].lower()))
     rs = [r for r in ctx.rencontres.values() if r["equipe_id"] == e["id"]]
+    poule = [{k: c[k] for k in ("rang", "equipe", "joue", "pts", "vic", "nul", "def")}
+             | {"club": bool(eq["idequipe"]) and c["idequipe"] == eq["idequipe"]} for c in eq["classement"] or []] if eq else []
     return {**_equipe_pub(e, noms), "bilan": champ.bilan(rs), "gere": _gere(u, e), "joueurs": effectif,
-            "rencontres": [_resume(r) for r in sorted(rs, key=lambda x: (x["journee"], x["date"]))]}
+            "rencontres": [_resume(r) for r in sorted(rs, key=lambda x: (x["journee"], x["date"]))],
+            "fftt": {**_rang(eq), "classement": poule} if eq and eq["classement"] else ({"cle": eq["cle"]} if eq else None)}
 
 
 @router.get("/rencontres/{rencontre_id}")
@@ -475,9 +515,13 @@ def lire_rencontre(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
     cursor = conn.cursor()
     try:
         r, e = _rencontre(cursor, rencontre_id, u["club_id"])
-        return _detail(cursor, u, r, e)
+        d = _detail(cursor, u, r, e)
+        off = _off_rencontre(cursor, u["club_id"], r, e) if not (r["domicile"] or r["lieu"] or r["adresse"]) else None
     finally:
         conn.close()
+    # Salle de l'adversaire (à la demande) : hors connexion, l'appel peut attendre la FFTT
+    d["salle"] = ef.salle(off["adversaire"]["club"], off["adversaire"]["equipe"]) if off and _a_venir(r) else None
+    return d
 
 
 # ---------------------------------------------------------------------------
@@ -558,6 +602,7 @@ def candidats(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
         r, e = _rencontre(cursor, rencontre_id, u["club_id"])
         _exiger_gere(u, e)
         ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
+        _officiel(cursor, u["club_id"], ctx)
         joueurs = _joueurs(cursor, u["club_id"], points=True)
         dispos = _dispos(cursor, u["club_id"], e["saison"], e["phase"])
         vals = champ.regles(cursor, u["club_id"])
@@ -586,6 +631,28 @@ def candidats(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
                               -(x["points"] or 0), x["nom"].lower(), x["prenom"].lower()))
     return {"joueurs": liste, "compo": [{"joueur_id": c["joueur_id"], "statut": c["statut"]} for c in ctx.compos[r["id"]]],
             "alertes": champ.controler(ctx, r, ctx.alignes(r["id"]), joueurs, vals, dispos, jour)}
+
+
+@router.get("/rencontres/{rencontre_id}/suggestion")
+def suggestion(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
+    """Composition proposée (rien n'est enregistré) et ses avertissements : derniers joueurs de l'équipe d'abord, en
+    respectant brûlage, disponibilités et compositions déjà faites pour la journée (championnat.suggerer)."""
+    jour = ent.aujourdhui()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        r, e = _rencontre(cursor, rencontre_id, u["club_id"])
+        _exiger_gere(u, e)
+        ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
+        _officiel(cursor, u["club_id"], ctx)
+        joueurs = _joueurs(cursor, u["club_id"], points=True)
+        dispos = _dispos(cursor, u["club_id"], e["saison"], e["phase"])
+        vals = champ.regles(cursor, u["club_id"])
+    finally:
+        conn.close()
+    r = ctx.rencontres[r["id"]]
+    choisis = champ.suggerer(ctx, r, joueurs, vals, dispos, jour)
+    return {"joueurs": choisis, "alertes": champ.controler(ctx, r, choisis, joueurs, vals, dispos, jour)}
 
 
 @router.post("/rencontres/{rencontre_id}/controle")
@@ -873,8 +940,25 @@ def copier_phase(data: CopieModel, u: dict = Depends(exiger("bureau"))):
     return {"saison": s, "phase": p, "equipes": len(anciennes)}
 
 
-def _valider_ja(cursor, joueur_id: Optional[int]):
+def _officiels_fftt(cursor, club_id: int) -> List[dict]:
+    """Grades d'arbitre et de juge-arbitre des licenciés actifs, d'après la FFTT (usages internes seulement)."""
+    if not smartping.interne():
+        return []
+    par_licence, _ = smartping.officiels(cursor, club_id)
+    cursor.execute("SELECT id, licence, prenom, nom FROM joueurs WHERE club_id = ? AND actif = 1 AND licence IS NOT NULL",
+                   (club_id,))
+    res = []
+    for j in rows(cursor):
+        o = par_licence.get(cle_licence(j["licence"]))
+        for g in ((o or {}).get("interne") or {}).get("grades", []):
+            res.append({"id": None, "joueur_id": j["id"], "grade": g, "prenom": j["prenom"], "nom": j["nom"], "fftt": True})
+    return res
+
+
+def _valider_ja(cursor, joueur_id: Optional[int], club_id: int):
     if joueur_id is None:
+        return
+    if any(o["joueur_id"] == joueur_id and o["grade"].startswith("JA") for o in _officiels_fftt(cursor, club_id)):
         return
     cursor.execute("SELECT 1 FROM officiels WHERE joueur_id = ? AND grade LIKE 'JA%'", (joueur_id,))
     if not cursor.fetchone():
@@ -922,7 +1006,7 @@ def modifier_rencontre(rencontre_id: int, data: RencontreModif, taches: Backgrou
         if r["statut"] == "jouee" and set(champs) - {"juge_arbitre_id", "lieu", "adresse"}:
             raise HTTPException(status_code=409, detail="Rencontre jouée : efface d'abord le résultat.")
         if "juge_arbitre_id" in champs:
-            _valider_ja(cursor, champs["juge_arbitre_id"])
+            _valider_ja(cursor, champs["juge_arbitre_id"], u["club_id"])
         if "date" in champs:
             champs["date"] = champs["date"].isoformat()
         if "domicile" in champs:
@@ -1035,6 +1119,29 @@ def importer_calendrier(fichier: UploadFile = File(...), saison: Optional[str] =
             "erreurs": sorted(erreurs, key=lambda x: x["ligne"])}
 
 
+@router.post("/championnat/fftt")
+def synchroniser_fftt(taches: BackgroundTasks, simulation: bool = True, u: dict = Depends(exiger("bureau"))):
+    """Équipes et calendrier de la saison d'après la FFTT (equipes_fftt.synchroniser) : aperçu, puis application ; la
+    tâche quotidienne fait de même chaque soir. Convoqués prévenus d'un changement de date ou d'heure."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        try:
+            res = ef.synchroniser(cursor, u["club_id"], not simulation)
+        except smartping.Indisponible as e:
+            conn.rollback()
+            raise HTTPException(status_code=503, detail=str(e)) from None
+        if not simulation:
+            conn.commit()
+            for comptes, titre, corps, rid in ef.prevenir(cursor, u["club_id"], res["changees"]):
+                push.notifier(taches, u["club_id"], "championnat", titre, corps, f"/rencontre/{rid}", comptes=comptes,
+                              sauf=(u["id"],), tag=f"rencontre-{rid}")
+    finally:
+        conn.close()
+    res.pop("changees")
+    return {"simulation": simulation, **res}
+
+
 # ---------------------------------------------------------------------------
 # Règles, statuts des joueurs, officiels
 # ---------------------------------------------------------------------------
@@ -1119,7 +1226,8 @@ def comptes_actifs(u: dict = Depends(exiger("bureau"))):
 
 @router.get("/championnat/joueurs")
 def lire_statuts(u: dict = Depends(exiger("bureau"))):
-    """Licenciés actifs avec leurs statuts de la saison (étranger au sens de RG II.609, muté, mutation exceptionnelle)."""
+    """Licenciés actifs avec leurs statuts de la saison (étranger au sens de RG II.609, muté, mutation exceptionnelle) ;
+    fftt : étranger et muté tenus par la FFTT (usages internes)."""
     s, _ = champ.phase_courante()
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -1127,8 +1235,9 @@ def lire_statuts(u: dict = Depends(exiger("bureau"))):
         joueurs = _joueurs(cursor, u["club_id"], points=True)
     finally:
         conn.close()
-    liste = [{"joueur_id": j["id"], "prenom": j["prenom"], "nom": j["nom"], "points": j["points"], **_statuts(j, s)}
-             for j in joueurs.values() if j["actif"] and j["type_licence"] != "non_licencie"]
+    fftt_ = smartping.interne()
+    liste = [{"joueur_id": j["id"], "prenom": j["prenom"], "nom": j["nom"], "points": j["points"], **_statuts(j, s),
+              "fftt": fftt_} for j in joueurs.values() if j["actif"] and j["type_licence"] != "non_licencie"]
     return sorted(liste, key=lambda x: (x["nom"].lower(), x["prenom"].lower(), x["joueur_id"]))
 
 
@@ -1137,6 +1246,8 @@ def modifier_statut(joueur_id: int, data: StatutModel, u: dict = Depends(exiger(
     """Muté : pour la saison en cours seulement. Aucune nationalité n'est enregistrée."""
     s, _ = champ.phase_courante()
     champs = data.model_dump(exclude_unset=True)
+    if smartping.interne() and (champs.get("etranger") is not None or champs.get("mute") is not None):
+        raise HTTPException(status_code=409, detail=TENU_FFTT)
     valeurs = {}
     if champs.get("etranger") is not None:
         valeurs["etranger"] = int(champs["etranger"])
@@ -1156,7 +1267,7 @@ def modifier_statut(joueur_id: int, data: StatutModel, u: dict = Depends(exiger(
             cursor.execute(f"UPDATE joueurs SET {', '.join(f'{k} = ?' for k in valeurs)} WHERE id = ?",
                            (*valeurs.values(), joueur_id))
             conn.commit()
-        j = _joueurs(cursor, u["club_id"])[joueur_id]
+        j = _joueurs(cursor, u["club_id"], points=True)[joueur_id]
     finally:
         conn.close()
     return {"joueur_id": joueur_id, **_statuts(j, s)}
@@ -1168,11 +1279,14 @@ def lire_officiels(u: dict = Depends(utilisateur_courant)):
     cursor = conn.cursor()
     try:
         cursor.execute("SELECT o.id, o.joueur_id, o.grade, j.prenom, j.nom FROM officiels o JOIN joueurs j "
-                       "ON j.id = o.joueur_id WHERE o.club_id = ? AND j.actif = 1 ORDER BY o.grade, j.nom, j.prenom",
-                       (u["club_id"],))
-        return rows(cursor)
+                       "ON j.id = o.joueur_id WHERE o.club_id = ? AND j.actif = 1", (u["club_id"],))
+        saisis = [{**o, "fftt": False} for o in rows(cursor)]
+        fftt_ = _officiels_fftt(cursor, u["club_id"])
     finally:
         conn.close()
+    vus = {(o["joueur_id"], o["grade"]) for o in fftt_}
+    liste = fftt_ + [o for o in saisis if (o["joueur_id"], o["grade"]) not in vus]
+    return sorted(liste, key=lambda o: (o["grade"], o["nom"].lower(), o["prenom"].lower(), o["joueur_id"]))
 
 
 @router.post("/officiels")

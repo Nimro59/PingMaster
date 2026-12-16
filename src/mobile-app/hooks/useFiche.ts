@@ -2,7 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { api, errMsg, errStatus, useFocused } from '@/hooks/useApi';
 import { useRefresh } from '@/hooks/useStats';
-import type { Fiche, FicheFFTT, JoueursFFTT } from '@/types';
+import type { EquipesFFTT, FeuilleFFTT, Fiche, FicheFFTT, JoueursFFTT, PouleFFTT } from '@/types';
 
 // A card reloaded on focus. A 404 (unknown, or no longer visible to this account) makes it gone, not an error;
 // no path (malformed id) is gone at once.
@@ -60,3 +60,17 @@ export function useJoueursFFTT() {
   const { isRefresh, refresh } = useRefresh(() => run(true));
   return { liste: data, isLoad, isReady, err, retry: () => run(), isRefresh, refresh };
 }
+
+export function useEquipesFFTT() {
+  const { data, isLoad, isReady, err, run } = useFocused<EquipesFFTT | null>('/public/equipes', null);
+  const { isRefresh, refresh } = useRefresh(() => run(true));
+  return { liste: data, isLoad, isReady, err, retry: () => run(), isRefresh, refresh };
+}
+
+// cle: "<FFTT team id>-<poule id>"; renc: FFTT id of a played match of the club.
+const isCle = (cle?: string) => !!cle && /^\d{1,9}-\d{1,9}$/.test(cle);
+
+export const usePouleFFTT = (cle?: string) => useCarte<PouleFFTT>(isCle(cle) ? `/public/equipes/${cle}` : null);
+
+export const useFeuilleFFTT = (cle?: string, renc?: string) =>
+  useCarte<FeuilleFFTT>(isCle(cle) && renc && /^\d{1,12}$/.test(renc) ? `/public/equipes/${cle}/rencontres/${renc}` : null);

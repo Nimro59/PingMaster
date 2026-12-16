@@ -6,6 +6,7 @@ import { Btn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Group, Row } from '@/components/ui/Group';
 import { Input } from '@/components/ui/Input';
+import { Notice } from '@/components/ui/Notice';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Sheet } from '@/components/ui/Sheet';
 import { Toggle } from '@/components/ui/Toggle';
@@ -67,7 +68,10 @@ export function StatutsTab() {
 
 type Vals = { etranger: boolean; mute: boolean; mutation_exceptionnelle: boolean; club_quitte: string | null };
 
-function StatutSheet({ j, onSave, onClose }: { j: StatutJoueur | null; onSave: (v: Vals) => Promise<boolean>; onClose: () => void }) {
+// With the FFTT's internal uses, étranger and muté are read from SPID: only the exceptional transfer stays here.
+type Envoi = Partial<Vals>;
+
+function StatutSheet({ j, onSave, onClose }: { j: StatutJoueur | null; onSave: (v: Envoi) => Promise<boolean>; onClose: () => void }) {
   const [v, setV] = useState<Vals>({ etranger: false, mute: false, mutation_exceptionnelle: false, club_quitte: null });
   const [isLoad, setLoad] = useState(false);
 
@@ -78,7 +82,8 @@ function StatutSheet({ j, onSave, onClose }: { j: StatutJoueur | null; onSave: (
   if (!j) return null;
   const save = async () => {
     setLoad(true);
-    const ok = await onSave({ ...v, mutation_exceptionnelle: v.mute && v.mutation_exceptionnelle, club_quitte: v.club_quitte?.trim() || null });
+    const exc = { mutation_exceptionnelle: v.mute && v.mutation_exceptionnelle, club_quitte: v.club_quitte?.trim() || null };
+    const ok = await onSave(j.fftt ? exc : { ...v, ...exc });
     setLoad(false);
     if (ok) onClose();
   };
@@ -91,15 +96,16 @@ function StatutSheet({ j, onSave, onClose }: { j: StatutJoueur | null; onSave: (
           t="live"
           label="Compte comme étranger"
           sub="RG II.609"
-          right={<Toggle value={v.etranger} onChange={x => setV({ ...v, etranger: x })} label="Étranger" />}
+          right={<Toggle value={v.etranger} onChange={x => setV({ ...v, etranger: x })} label="Étranger" disabled={j.fftt} />}
         />
         <Row
           icon="swap-horizontal-outline"
           t="accent"
           label="Muté cette saison"
           sub="RG II.610 : sans limite par rencontre"
-          right={<Toggle value={v.mute} onChange={x => setV({ ...v, mute: x })} label="Muté" />}
+          right={<Toggle value={v.mute} onChange={x => setV({ ...v, mute: x })} label="Muté" disabled={j.fftt} />}
         />
+        {j.fftt && <Notice tone="muted" icon="sync-outline" text="Étranger et muté viennent de la FFTT : ils se corrigent dans SPID." />}
         {v.mute && (
           <Row
             icon="alert-circle-outline"

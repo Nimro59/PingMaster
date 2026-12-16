@@ -2,12 +2,14 @@
 
 Seul ce serveur interroge l'API, avec les seuls paramètres du club : son numéro d'affiliation, les licences de ses
 joueurs et les identifiants renvoyés par l'API (dossier de demande, §8.2). Une réponse ne garde que les champs utilisés
-(§5) : ni certificat médical, ni nationalité, ni mutation, ni grades, ni coordonnées. Cache (table fftt_cache) renouvelé
-après 20 h et jamais servi au-delà de 24 h (CGU, art. 4.2) ; purgé par la tâche quotidienne et à chaque coupure.
+(§5) : ni certificat médical, ni coordonnées ; nationalité, mutation et grades seulement pour les usages internes
+(FFTT_INTERNE=1). Cache (table fftt_cache) renouvelé après 20 h et jamais servi au-delà de 24 h (CGU, art. 4.2) ;
+purgé par la tâche quotidienne et à chaque coupure. Après une panne, plus d'appel pendant une minute (REPOS).
 
 Variables d'environnement : FFTT_ID, FFTT_MDP, FFTT_SERIE (identifiants : jamais dans le code ni dans les journaux),
 FFTT_ACTIF=0 (tout couper), FFTT_REGISTRE=1 (registre des licenciés tenu par l'API, une fois l'accord écrit de la FFTT
-obtenu), FFTT_URL (adresse de l'API), FFTT_MAX_JOUR (appels par jour au plus).
+obtenu), FFTT_INTERNE=1 (usages internes, non publiés, de la nationalité, de la mutation et des grades, à l'accord de la
+FFTT), FFTT_URL (adresse de l'API), FFTT_MAX_JOUR (appels par jour au plus).
 """
 import hashlib
 import hmac
@@ -17,7 +19,7 @@ import re
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 import requests
@@ -34,6 +36,7 @@ FRAIS = timedelta(hours=20)
 GARDE = timedelta(hours=24)
 ESPACE = 0.3  # secondes au moins entre deux appels
 RELANCE = 2.0  # secondes avant l'unique relance d'un appel en panne
+REPOS = 60.0  # secondes sans appel après une panne : les pages ne restent pas bloquées sur une FFTT injoignable
 DELAI = 10
 MAX_OCTETS = 2_000_000
 MAX_JOUR = int(os.getenv("FFTT_MAX_JOUR") or 1500)
@@ -44,16 +47,27 @@ HORS_SERVICE = "Données FFTT momentanément indisponibles : réessaie plus tard
 PLAFOND = "Données FFTT : trop d'appels aujourd'hui, réessaie demain."
 SANS_NUMERO = "Numéro d'affiliation du club manquant ou invalide (Admin › Club)."
 
-# Élément de chaque enregistrement et champs gardés, par flux
-CHAMPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
-    "xml_licence_b": ("licence", ("idlicence", "licence", "nom", "prenom", "sexe", "cat", "type", "validation",
-                                  "point", "pointm", "apointm", "initm")),
-    "xml_joueur": ("joueur", ("licence", "point", "valcla", "valinit", "apoint", "clast", "rangdep", "rangreg",
-                              "clnat")),
-    "xml_histo_classement": ("histo", ("saison", "phase", "point", "echelon", "place")),
-    "xml_partie_mysql": ("partie", ("idpartie", "date", "advnompre", "advclaof", "vd", "pointres", "coefchamp")),
-    "xml_partie": ("partie", ("idpartie", "date", "nom", "classement", "epreuve", "victoire", "forfait", "coefchamp")),
+# Élément de chaque enregistrement et champs gardés, par flux. Plusieurs éléments : chaque enregistrement porte le
+# nom du sien dans « _ ». Jamais les coordonnées du correspondant d'un club (xml_club_detail).
+CHAMPS: Dict[str, Dict[str, Tuple[str, ...]]] = {
+    "xml_licence_b": {"licence": ("idlicence", "licence", "nom", "prenom", "sexe", "cat", "type", "validation",
+                                  "point", "pointm", "apointm", "initm")},
+    "xml_joueur": {"joueur": ("licence", "point", "valcla", "valinit", "apoint", "clast", "rangdep", "rangreg",
+                              "clnat")},
+    "xml_histo_classement": {"histo": ("saison", "phase", "point", "echelon", "place")},
+    "xml_partie_mysql": {"partie": ("idpartie", "date", "advnompre", "advclaof", "vd", "pointres", "coefchamp")},
+    "xml_partie": {"partie": ("idpartie", "date", "nom", "classement", "epreuve", "victoire", "forfait", "coefchamp")},
+    "xml_equipe": {"equipe": ("idequipe", "libequipe", "libdivision", "liendivision", "idepr", "libepr")},
+    "xml_result_equ": {"tour": ("libelle", "equa", "equb", "scorea", "scoreb", "lien", "dateprevue", "datereelle",
+                                "heurereelle"),
+                       "classement": ("poule", "clt", "equipe", "joue", "pts", "numero", "vic", "def", "nul", "pf",
+                                      "pg", "pp", "idequipe")},
+    "xml_chp_renc": {"resultat": ("equa", "equb", "resa", "resb"), "joueur": ("xja", "xca", "xjb", "xcb"),
+                     "partie": ("ja", "scorea", "jb", "scoreb", "detail")},
+    "xml_club_detail": {"club": ("numero", "nom", "nomsalle", "adressesalle1", "adressesalle2", "adressesalle3",
+                                 "codepsalle", "villesalle", "latitude", "longitude")},
 }
+INTERNES = ("mutation", "natio", "arb", "ja")  # xml_licence_b, usages internes seulement (dossier, §6)
 
 
 class Indisponible(Exception):
@@ -76,6 +90,16 @@ def identifiants() -> Optional[Tuple[str, str, str]]:
 
 def registre() -> bool:
     return (os.getenv("FFTT_REGISTRE") or "").strip() == "1"
+
+
+def interne() -> bool:
+    return (os.getenv("FFTT_INTERNE") or "").strip() == "1"
+
+
+def _champs(script: str) -> Dict[str, Tuple[str, ...]]:
+    if script == "xml_licence_b" and interne():
+        return {"licence": CHAMPS[script]["licence"] + INTERNES}
+    return CHAMPS[script]
 
 
 def signer(tm: str, mdp: str) -> str:
@@ -116,12 +140,17 @@ def _lire(contenu: bytes, script: str) -> List[dict]:
         raise _Panne("XML illisible") from None
     if racine.tag == "autorisation":
         raise _Refus((racine.findtext("motif") or "accès refusé")[:80])
-    tag, garde = CHAMPS[script]
-    return [{c.tag: (c.text or "").strip()[:200] for c in e if c.tag in garde} for e in racine if e.tag == tag]
+    gardes = _champs(script)
+    res = []
+    for e in racine:
+        if e.tag in gardes:
+            r = {c.tag: (c.text or "").strip()[:400] for c in e if c.tag in gardes[e.tag]}
+            res.append({**r, "_": e.tag} if len(gardes) > 1 else r)
+    return res
 
 
 _verrou = threading.Lock()  # un appel à la fois ; tenu pendant l'appel
-_etat = {"jour": None, "appels": 0, "dernier": 0.0, "erreur": None, "succes": None}
+_etat = {"jour": None, "appels": 0, "dernier": 0.0, "erreur": None, "succes": None, "repos": 0.0}
 
 
 def _appeler(script: str, params: Dict[str, str]) -> List[dict]:
@@ -130,6 +159,8 @@ def _appeler(script: str, params: Dict[str, str]) -> List[dict]:
     if ids is None:
         raise Indisponible(NON_CONFIGURE)
     ident, mdp, serie = ids
+    if time.monotonic() < _etat["repos"]:
+        raise Indisponible(HORS_SERVICE)
     aujourdhui = date.today()
     if _etat["jour"] != aujourdhui:
         _etat.update(jour=aujourdhui, appels=0)
@@ -157,6 +188,7 @@ def _appeler(script: str, params: Dict[str, str]) -> List[dict]:
             print(f"[fftt] panne ({script}, essai {essai + 1}) : {e}")
             if essai == 0:
                 time.sleep(RELANCE)
+    _etat["repos"] = time.monotonic() + REPOS
     raise Indisponible(HORS_SERVICE)
 
 
@@ -187,7 +219,9 @@ def _date(iso: str) -> datetime:
 
 
 def _cle(script: str, params: Dict[str, str]) -> str:
-    return script + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+    # Avec les usages internes, la liste du club garde d'autres champs : une autre réponse
+    interieur = "#interne" if script == "xml_licence_b" and interne() else ""
+    return script + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items())) + interieur
 
 
 def _coupe(cursor) -> bool:
@@ -247,6 +281,25 @@ def lire(script: str, **params: str) -> Tuple[List[dict], str]:
         return enregistrements, _iso(recu)
 
 
+def en_cache(cursor, demandes: Sequence[Tuple[str, Dict[str, str]]]) -> Dict[str, List[dict]]:
+    """Réponses de moins de 24 h déjà en cache, sans aucun appel (pages du club, contrôles des compositions), par
+    clé (cle()) ; rien si coupé."""
+    cles = sorted({_cle(s, p) for s, p in demandes})
+    if not cles or _coupe(cursor):
+        return {}
+    limite = _maintenant() - GARDE
+    res: Dict[str, List[dict]] = {}
+    for i in range(0, len(cles), 200):
+        lot = cles[i:i + 200]
+        cursor.execute(f"SELECT cle, contenu, recu FROM fftt_cache WHERE cle IN ({', '.join('?' * len(lot))})", tuple(lot))
+        res.update({c: json.loads(t) for c, t, recu in cursor.fetchall() if _date(recu) > limite})
+    return res
+
+
+def cle(script: str, **params: str) -> str:
+    return _cle(script, params)
+
+
 def purger() -> int:
     """Supprime les réponses de plus de 24 h (tâche quotidienne)."""
     conn = get_db_connection()
@@ -275,7 +328,7 @@ def couper(coupe: bool):
 
 
 def etat(cursor) -> dict:
-    return {"configure": identifiants() is not None, "coupe": _coupe(cursor), "registre": registre(),
+    return {"configure": identifiants() is not None, "coupe": _coupe(cursor), "registre": registre(), "interne": interne(),
             "appels_jour": _etat["appels"] if _etat["jour"] == date.today() else 0,
             "dernier_succes": _etat["succes"], "derniere_erreur": _etat["erreur"]}
 
@@ -310,11 +363,15 @@ def officiels(cursor, club_id: int) -> Tuple[Dict[str, dict], Optional[str]]:
 
 def avec_points(cursor, club_id: int, joueurs: List[dict]) -> Optional[str]:
     """Points de la FFTT dans chaque joueur (d'après son numéro de licence ; aucun s'il est inconnu de la FFTT ou si
-    les données sont indisponibles) ; renvoie la date de réception."""
+    les données sont indisponibles), et statuts étranger et muté avec les usages internes ; renvoie la date de
+    réception."""
     par_licence, recu = officiels(cursor, club_id)
     for j in joueurs:
         o = par_licence.get(cle_licence(j.get("licence")))
         j["points"] = o["points"] if o else None
+        if o and "interne" in o and "etranger" in j:
+            # Usages internes (FFTT_INTERNE=1) : étranger et muté de la FFTT à la place des cases du bureau
+            j["etranger"], j["mute_saison"] = int(o["interne"]["etranger"]), o["interne"]["mute_saison"]
     return recu
 
 

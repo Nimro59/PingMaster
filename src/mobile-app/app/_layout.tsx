@@ -133,6 +133,9 @@ function RootStack() {
       <Stack.Screen name="analyse" />
       <Stack.Screen name="public/joueurs" />
       <Stack.Screen name="public/joueur/[id]" />
+      <Stack.Screen name="public/equipes" />
+      <Stack.Screen name="public/equipe/[id]" />
+      <Stack.Screen name="public/rencontre/[id]" />
     </Stack>
   );
 }

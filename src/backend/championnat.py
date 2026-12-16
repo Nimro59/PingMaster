@@ -35,6 +35,7 @@ from import_licencies import LIGNES_ENTETE, FichierInvalide, _texte, grille_fich
 CHAMPIONNATS = ("masculin", "feminin")
 LIBELLE_CHAMPIONNAT = {"masculin": "masculin", "feminin": "féminin"}
 DISPOS = ("dispo", "incertain", "indispo")
+RANG_DISPO = {"dispo": 0, "incertain": 1, None: 2, "indispo": 3}
 ISSUES = ("exempt", "forfait_pour", "forfait_contre", "penalite")
 POINTS = {"victoire": 3, "nul": 2, "defaite": 1, "penalite": 0, "forfait_contre": 0, "forfait_pour": 3}
 LIBELLE_ISSUE = {"victoire": "victoire", "nul": "nul", "defaite": "défaite", "forfait_pour": "victoire par forfait",
@@ -321,6 +322,84 @@ def controler(ctx: Contexte, r: dict, alignes: Sequence[int], joueurs: Dict[int,
         noter(alertes, "incomplete", f"Équipe incomplète : {len(alignes)} joueur{'s' if len(alignes) > 1 else ''} "
                                      f"sur {nb}.")
     return alertes + infos
+
+
+def derniers(ctx: Contexte, e: dict, journee: int) -> List[int]:
+    """Joueurs de la dernière rencontre de l'équipe avant cette journée (feuille officielle si elle est connue)."""
+    for r in sorted((x for x in ctx.rencontres.values() if x["equipe_id"] == e["id"] and x["journee"] < journee
+                     and _compte(x) and (x["statut"] == "jouee" or x["compo_publiee_le"])),
+                    key=lambda x: x["journee"], reverse=True):
+        if ctx.alignes(r["id"]):
+            return ctx.alignes(r["id"])
+    return []
+
+
+def suggerer(ctx: Contexte, r: dict, joueurs: Dict[int, dict], vals: Regles, dispos: Dict[Tuple[int, int], dict],
+             jour: date) -> List[int]:
+    """Composition proposée pour r. Les équipes de la journée (même championnat) sont servies par numéro croissant ;
+    une composition déjà faite (de cette journée, ou du même jour dans l'autre championnat) est gardée. Pour chaque
+    équipe : ses joueurs de la dernière rencontre, puis ses titulaires, ses remplaçants, les joueurs des équipes de
+    numéro supérieur (les meilleurs d'abord), les joueurs sans équipe, enfin ceux des équipes de numéro inférieur ;
+    jamais un joueur indisponible, brûlé pour l'équipe, déjà retenu, sans licence compétition, hors des points de la
+    division, ni plus de venus d'une équipe inférieure qu'en autorise la 2e journée. Les avertissements restent ceux de
+    controler()."""
+    e0 = ctx.equipes[r["equipe_id"]]
+    k, champ = r["journee"], e0["championnat"]
+    pris = set()
+    for x in ctx.rencontres.values():
+        if x["id"] != r["id"] and x["issue"] != "forfait_contre" and (x["journee"] == k or x["date"] == r["date"]):
+            pris.update(ctx.alignes(x["id"]))
+    journee = sorted((x for x in ctx.rencontres.values() if x["journee"] == k and x["issue"] not in ("exempt", "forfait_contre")
+                      and ctx.equipes[x["equipe_id"]]["championnat"] == champ
+                      and (x["id"] == r["id"] or not ctx.alignes(x["id"]))),
+                     key=lambda x: ctx.equipes[x["equipe_id"]]["numero"])
+    for x in journee:
+        e = ctx.equipes[x["equipe_id"]]
+        n = e["numero"]
+        avant = anterieures(ctx, x, jour)
+        habituels = set(derniers(ctx, e, k))
+        membres = ctx.membres[e["id"]]
+        pmin, pmax = vals("points_min", e["division"]), vals("points_max", e["division"])
+        maxi_j2 = vals("j2_max_4" if e["nb_joueurs"] <= 4 else "j2_max_6") if k == 2 else None
+
+        def groupe(j: int) -> int:
+            if j in habituels:
+                return 0
+            if j in membres:
+                return 1 if membres[j] else 2
+            sienne = ctx.equipe_de(j, champ)
+            return 3 if sienne and sienne["numero"] > n else 4 if sienne is None else 5
+
+        def possible(j: int) -> bool:
+            jj = joueurs[j]
+            if j in pris or not jj["actif"] or jj["type_licence"] in ("loisir", "non_licencie"):
+                return False
+            if (dispos.get((j, k)) or {}).get("statut") == "indispo":
+                return False
+            b = brule_en([p.numero for p in avant.get(j, [])], vals("brulage"))
+            if b is not None and n > b:
+                return False
+            pts = jj["points"]
+            return pts is None or not ((pmax is not None and pts > pmax) or (pmin is not None and pts < pmin))
+
+        candidats = sorted((j for j in joueurs if possible(j)),
+                           key=lambda j: (groupe(j), RANG_DISPO[(dispos.get((j, k)) or {}).get("statut")],
+                                          -(joueurs[j]["points"] or 0), joueurs[j]["nom"].lower(), j))
+        choisis: List[int] = []
+        venus = 0
+        for j in candidats:
+            if len(choisis) == e["nb_joueurs"]:
+                break
+            if maxi_j2 is not None and any(p.journee == 1 and p.numero < n for p in avant.get(j, [])):
+                if venus >= maxi_j2:
+                    continue
+                venus += 1
+            choisis.append(j)
+        choisis.sort(key=lambda j: (-(joueurs[j]["points"] or 0), j))
+        pris.update(choisis)
+        if x["id"] == r["id"]:
+            return choisis
+    return []
 
 
 # ---------------------------------------------------------------------------

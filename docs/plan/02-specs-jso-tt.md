@@ -326,6 +326,18 @@ Réalisé le 16/12/2026 : module Smartping et cache, classement et fiches avec l
 
 ---
 
+### Lot 11 — Données FFTT : championnat par équipes
+
+- **But** : le championnat du club suit la FFTT sans ressaisie (« tout au plus simple pour les gérants », Gabriel, 16/12/2026).
+- **Calendrier** : équipes, divisions, poules, dates, heures, adversaires synchronisés chaque soir et par un bouton du bureau ; convoqués prévenus d'un changement. Les compositions restent faites par le capitaine ou le président, aidés d'une **proposition** (derniers joueurs de l'équipe, brûlage, disponibilités).
+- **Résultats** : le résultat officiel de la FFTT est prioritaire sur la saisie du capitaine ; feuille de match et classement de la poule affichés ; joueurs des feuilles officielles pour le brûlage. Rien de cela n'est recopié en base (cache de 24 h).
+- **Pages publiques** sans compte « Équipes du club » : toutes les équipes du club (dont les autres épreuves, non reprises dans l'app), poules et feuilles.
+- **Usages internes** (mutation, étranger, grades d'arbitrage) prêts mais éteints : `FFTT_INTERNE=1` à l'accord écrit de la FFTT.
+
+Réalisé le 16/12/2026 : mise à jour des équipes et du calendrier, résultat officiel prioritaire, feuilles et classements, proposition de composition, pages publiques des équipes, salle de l'adversaire, usages internes prêts ; décisions, hypothèses à confirmer, mise en service et essais : `docs/plan/14-plan-lot11.md`.
+
+---
+
 ## 4. Qualité et exploitation (au fil des lots)
 
 - **Intégration continue** : workflow GitHub Actions (gratuit) qui lance `tests/test_api.py`, `tsc` et `lint` à chaque push.
@@ -359,6 +371,6 @@ Réalisé le 16/12/2026 : module Smartping et cache, classement et fiches avec l
 - [x] Photos dans l'app dès le lot 7 ou plus tard ? → Plus tard, dans un lot à part (12/11/2026) ; le droit à l'image est recueilli dès le lot 7.
 - [x] Hébergeur de la version web. → Render, site statique (13/11/2026) : `render.yaml`.
 - [ ] Données FFTT (si l'API est accordée) : les CGU excluent les « espaces réservés » ; décider si ces écrans restent visibles sans compte, ou faire valider le fonctionnement par la FFTT.
-- [ ] Accord écrit de la FFTT sur le registre minimal des licenciés et les usages internes (mutation, étranger, grades), demandé le 16/12/2026 : à l'accord, `FFTT_REGISTRE=1` sur Render (lot 10) et usages internes au lot 11.
+- [ ] Accord écrit de la FFTT sur le registre minimal des licenciés et les usages internes (mutation, étranger, grades), demandé le 16/12/2026 : à l'accord, `FFTT_REGISTRE=1` (lot 10) et `FFTT_INTERNE=1` (lot 11, usages internes) sur Render.
 - [x] Type de licence `A` renvoyé par la FFTT (ni `T` ni `P`) : sens à confirmer. → Licence Dirigeant (président, trésorier, secrétaire), qui permet la compétition : classée, lue comme type inconnu (Gabriel, 16/12/2026).
 - [x] Points des compositions (R10) et des têtes de série : situation mensuelle (`pointm`) ou points officiels de la phase (`point`) ? → Situation mensuelle (Gabriel, 16/12/2026).

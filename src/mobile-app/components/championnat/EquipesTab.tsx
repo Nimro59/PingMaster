@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { CalendrierSheet } from '@/components/championnat/CalendrierSheet';
 import { EquipeSheet } from '@/components/championnat/EquipeSheet';
+import { SyncSheet } from '@/components/championnat/SyncSheet';
 import { divLabel } from '@/components/equipes/EquipeCard';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
@@ -23,6 +24,7 @@ export function EquipesTab() {
   const { comptes } = useComptes(true);
   const [edit, setEdit] = useState<Edit>(null);
   const [isCal, setCal] = useState(false);
+  const [isSync, setSync] = useState(false);
 
   if (!vue) return !isReady ? <Loader /> : <Empty icon="cloud-offline-outline" title="Chargement impossible" sub={err ?? undefined} />;
 
@@ -81,13 +83,14 @@ export function EquipesTab() {
           action={<Btn label="Recopier la phase précédente" icon="copy-outline" variant="secondary" onPress={onCopy} />}
         />
       )}
-      <Btn label="Nouvelle équipe" icon="add" onPress={() => setEdit({ e: null })} />
+      <Btn label="Mettre à jour depuis la FFTT" icon="sync-outline" onPress={() => setSync(true)} />
+      <Btn label="Nouvelle équipe" icon="add" variant="secondary" onPress={() => setEdit({ e: null })} />
       {!!vue.equipes.length && (
         <Btn label="Importer le calendrier" icon="cloud-upload-outline" variant="secondary" onPress={() => setCal(true)} />
       )}
       <Text style={txt.sub}>
         {plural(vue.journees.length, 'journée')} au calendrier. Les numéros suivent la hiérarchie du club (1 = la plus haute
-        division) : le brûlage en dépend.
+        division) : le brûlage en dépend. Équipes et calendrier se mettent aussi à jour chaque soir depuis la FFTT.
       </Text>
 
       <EquipeSheet
@@ -104,6 +107,7 @@ export function EquipesTab() {
         onDelete={edit?.e ? () => edit.e && onDelete(edit.e) : undefined}
         onClose={() => setEdit(null)}
       />
+      <SyncSheet visible={isSync} onDone={() => reload(true)} onClose={() => setSync(false)} />
       <CalendrierSheet visible={isCal} phase={phase} onDone={() => reload(true)} onClose={() => setCal(false)} />
     </View>
   );
