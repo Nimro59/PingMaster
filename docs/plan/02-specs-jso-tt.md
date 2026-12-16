@@ -334,7 +334,7 @@ Réalisé le 16/12/2026 : module Smartping et cache, classement et fiches avec l
 - **Pages publiques** sans compte « Équipes du club » : toutes les équipes du club (dont les autres épreuves, non reprises dans l'app), poules et feuilles.
 - **Usages internes** (mutation, étranger, grades d'arbitrage) prêts mais éteints : `FFTT_INTERNE=1` à l'accord écrit de la FFTT.
 
-Réalisé le 16/12/2026 : mise à jour des équipes et du calendrier, résultat officiel prioritaire, feuilles et classements, proposition de composition, pages publiques des équipes, salle de l'adversaire, usages internes prêts ; décisions, hypothèses à confirmer, mise en service et essais : `docs/plan/14-plan-lot11.md`.
+Réalisé le 16/12/2026 : mise à jour des équipes et du calendrier, résultat officiel prioritaire, feuilles et classements, proposition de composition, pages publiques des équipes, salle de l'adversaire, usages internes prêts ; décisions, règles de lecture confirmées, mise en service et essais : `docs/plan/14-plan-lot11.md`.
 
 ---
 
@@ -374,3 +374,4 @@ Réalisé le 16/12/2026 : mise à jour des équipes et du calendrier, résultat 
 - [ ] Accord écrit de la FFTT sur le registre minimal des licenciés et les usages internes (mutation, étranger, grades), demandé le 16/12/2026 : à l'accord, `FFTT_REGISTRE=1` (lot 10) et `FFTT_INTERNE=1` (lot 11, usages internes) sur Render.
 - [x] Type de licence `A` renvoyé par la FFTT (ni `T` ni `P`) : sens à confirmer. → Licence Dirigeant (président, trésorier, secrétaire), qui permet la compétition : classée, lue comme type inconnu (Gabriel, 16/12/2026).
 - [x] Points des compositions (R10) et des têtes de série : situation mensuelle (`pointm`) ou points officiels de la phase (`point`) ? → Situation mensuelle (Gabriel, 16/12/2026).
+- [x] Lecture du championnat de la FFTT (lot 11) : nationalité `E` = étranger hors UE, `C` (UE) non compté ; mutation de mai ou juin = saison suivante ; l'équipe A du calendrier reçoit ; formule d'une équipe créée déduite des feuilles de sa poule. → Confirmé par Gabriel (JA1), 16/12/2026.

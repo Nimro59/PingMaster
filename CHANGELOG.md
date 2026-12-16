@@ -6,7 +6,7 @@ Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : 
 
 **Pas de nouvel APK, pas de migration** : `eas update` pour Android, le site web se reconstruit au push. L'API passe en
 1.14.0, sans nouvelle dépendance ni variable obligatoire (`FFTT_INTERNE=1` seulement après l'accord écrit de la FFTT).
-Décisions, hypothèses à confirmer, mise en service et essais : `docs/plan/14-plan-lot11.md`.
+Décisions, règles de lecture confirmées par Gabriel, mise en service et essais : `docs/plan/14-plan-lot11.md`.
 
 ### Serveur
 - `equipes_fftt.py` : équipes du club (`xml_equipe`), calendrier et classement d'une poule (`xml_result_equ`), feuille

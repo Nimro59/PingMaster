@@ -45,11 +45,13 @@ Rien de nouveau en base, pas de migration : seule l'organisation du championnat 
 comme le club le faisait à la main ou par le fichier ; scores, classements et feuilles ne vivent que dans le cache de
 24 h (CGU). Détail : `docs/api_endpoints.md`, §8 et §15 ; `docs/architecture_bdd.md` (`equipes`, `rencontres`).
 
-## 3. Hypothèses à confirmer par Gabriel (JA1)
+## 3. Lecture des données de la FFTT : règles confirmées par Gabriel (JA1, 16/12/2026)
+
+Points 1 à 4 confirmés par Gabriel ; points 5 et 6 : fonctionnement retenu.
 
 1. **Nationalité** (usages internes) : code `E` = étranger hors Union européenne, qui compte pour RG II.609 ; `C`
    (ressortissant de l'UE) ne compte pas. Les cas particuliers (moins de 18 ans nés en France, EEE, Suisse,
-   Royaume-Uni) dépendent de la façon dont la FFTT code ces licences.
+   Royaume-Uni) suivent le code que la FFTT donne à chaque licence.
 2. **Saison d'une mutation** : une mutation datée de mai ou juin vaut pour la saison qui commence en juillet.
 3. **Domicile** : dans le calendrier de la FFTT, l'équipe A (`equa`) reçoit.
 4. **Formule d'une équipe créée** : déduite du nombre de parties des feuilles de sa poule (10 au plus : 3 joueurs ;
