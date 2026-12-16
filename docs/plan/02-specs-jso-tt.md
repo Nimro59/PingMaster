@@ -345,7 +345,7 @@ Réalisé le 16/12/2026 : mise à jour des équipes et du calendrier, résultat 
 - **Dans l'app** : section de la fiche FFTT d'un joueur, tours dans l'agenda avec un rappel la veille aux joueurs concernés, notification des résultats après chaque tour, carte d'accueil (décisions de Gabriel du 16/12/2026).
 - **Appels** : repères en base (identifiants des divisions et groupes du club, dates des tours ; ni nom ni résultat) ; divisions parcourues à la première lecture de la saison, du jour d'un tour aux 3 jours suivants et chaque lundi.
 
-Réalisé le 16/12/2026 : pages publiques du critérium, fiche FFTT, agenda, rappel et résultats, carte d'accueil ; décisions, appels, règles de lecture, mise en service et essais : `docs/plan/15-plan-lot12.md`.
+Réalisé le 16/12/2026 : pages publiques du critérium, fiche FFTT, agenda, rappel et résultats, carte d'accueil ; décisions, appels, règles de lecture confirmées, mise en service et essais : `docs/plan/15-plan-lot12.md`.
 
 ---
 
@@ -386,3 +386,4 @@ Réalisé le 16/12/2026 : pages publiques du critérium, fiche FFTT, agenda, rap
 - [x] Type de licence `A` renvoyé par la FFTT (ni `T` ni `P`) : sens à confirmer. → Licence Dirigeant (président, trésorier, secrétaire), qui permet la compétition : classée, lue comme type inconnu (Gabriel, 16/12/2026).
 - [x] Points des compositions (R10) et des têtes de série : situation mensuelle (`pointm`) ou points officiels de la phase (`point`) ? → Situation mensuelle (Gabriel, 16/12/2026).
 - [x] Lecture du championnat de la FFTT (lot 11) : nationalité `E` = étranger hors UE, `C` (UE) non compté ; mutation de mai ou juin = saison suivante ; l'équipe A du calendrier reçoit ; formule d'une équipe créée déduite des feuilles de sa poule. → Confirmé par Gabriel (JA1), 16/12/2026.
+- [x] Lecture du critérium fédéral de la FFTT (lot 12) : rang 999 = non classé ; points « 50E » = 50 ; joueur du club = colonne club égale au nom du club à la FFTT ; zone 05 pour la ligue 02 ; pas de rappel avant le tour 1. → Confirmé par Gabriel, 16/12/2026.

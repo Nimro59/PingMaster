@@ -50,7 +50,7 @@ Rien de nouveau en base, pas de migration : un réglage (`reglages`, clé `crite
   ces lectures.
 - **Accueil et fiche d'un joueur** : cache seul, aucun appel.
 
-## 4. Lecture des données de la FFTT : fonctionnement retenu (à confirmer par Gabriel)
+## 4. Lecture des données de la FFTT : règles confirmées par Gabriel (16/12/2026)
 
 1. **Organismes** d'après le numéro d'affiliation du club : 2 premiers chiffres = ligue, 2 suivants = comité ; zone
    d'après la ligue (Bourgogne-Franche-Comté, ligue 02 : zone 05).
