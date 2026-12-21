@@ -19,7 +19,7 @@ type Look = { main: string; t: Tone; sub: string | null; subTone?: Tone };
 function lookOf(p: Ranked, tri: Tri): Look {
   const prog = p.progression == null ? null : deltaLabel(p.progression);
   if (tri === 'prog') {
-    return { main: prog ?? '—', t: progTone(p.progression), sub: ptsLabel(p.points, true) };
+    return { main: deltaLabel(p.val), t: progTone(p.val), sub: ptsLabel(p.points, true) };
   }
   if (tri === 'assid') {
     const a = p.assiduite;

@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { LiensFFTT, PartageBtn } from '@/components/fftt/Liens';
 import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
-import { Section } from '@/components/ui/Group';
+import { Group, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
@@ -16,6 +17,8 @@ import { critPlace, plural, sourceFFTT, tourDates } from '@/utils/fmt';
 
 type Joueur = CriteriumFFTT['joueurs'][number];
 
+const TITRE = 'Critérium fédéral';
+
 export default function CriteriumScreen() {
   const router = useRouter();
   const { liste, isLoad, isReady, err, retry, isRefresh, refresh } = useCriteriumFFTT();
@@ -26,13 +29,19 @@ export default function CriteriumScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back={router.canGoBack()} caption={liste?.club ?? 'Club'} title="Critérium fédéral" />
+      <Header
+        back={router.canGoBack()}
+        caption={liste?.club ?? 'Club'}
+        title={TITRE}
+        right={<PartageBtn path="/public/criterium" title={TITRE} />}
+      />
       {liste ? (
         <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false} refreshControl={pull(isRefresh, refresh)}>
           <Text style={[txt.sub, txt.para]}>
             Parcours des joueurs du club cette saison, tour par tour. Touche un tour pour le classement de son groupe et les
             parties.
           </Text>
+          <LiensFFTT sauf="criterium" />
           {!!liste.prochain && (
             <Card style={[gs.row, s.next]}>
               <View style={[gs.center, s.tile]}>
@@ -56,6 +65,20 @@ export default function CriteriumScreen() {
             </Section>
           ) : (
             <Empty icon="trophy-outline" title="Aucun résultat" sub="Aucun joueur du club classé au critérium pour le moment." />
+          )}
+          {!!liste.generaux?.length && (
+            <Group title="Classement général">
+              {liste.generaux.map(g => (
+                <Row
+                  key={g.division}
+                  icon="podium-outline"
+                  t="accent"
+                  label={g.libelle}
+                  sub={[g.niveau, ...g.joueurs.map(j => `${j.nom} ${critPlace(j.rang).toLowerCase()}`)].join(' · ')}
+                  onPress={() => router.push({ pathname: '/public/criterium/division/[id]', params: { id: g.division } })}
+                />
+              ))}
+            </Group>
           )}
           <Text style={[txt.sub, txt.num, s.foot]}>{sourceFFTT(liste.maj)}</Text>
         </ScrollView>

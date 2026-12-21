@@ -58,7 +58,7 @@ export function Row({ icon, t, label, sub, right, onPress }: RowProps) {
         <Text style={txt.body}>{label}</Text>
         {!!sub && <Text style={txt.sub}>{sub}</Text>}
       </View>
-      {right ?? (onPress ? <Ionicons name="chevron-forward" size={18} color={C.textMuted} /> : null)}
+      {right == null ? !!onPress && <Ionicons name="chevron-forward" size={18} color={C.textMuted} /> : <View>{right}</View>}
     </Pressable>
   );
 }

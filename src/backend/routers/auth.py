@@ -9,9 +9,9 @@ import mdp as politique
 import protections
 from comptes import admins_actifs, compte, profil
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one
-from securite import (TEMP_EXPIRE, a_le_role, appareil_connu, calcul, creer_jeton, est_admin_email, fermer_sessions,
-                      hacher, jeton_appareil, journaliser, liberer, mdp_temp_expire, normaliser_code, noter_echec,
-                      reserver, utilisateur_courant, verifier, verifier_factice, verifier_limite)
+from securite import (TEMP_EXPIRE, a_le_role, appareil_connu, calcul, confirmer_mdp, creer_jeton, est_admin_email,
+                      fermer_sessions, hacher, jeton_appareil, journaliser, liberer, mdp_temp_expire, normaliser_code,
+                      noter_echec, reserver, utilisateur_courant, verifier, verifier_factice, verifier_limite)
 
 router = APIRouter()
 
@@ -312,13 +312,7 @@ def retirer_rattachement(lien_id: int, u: dict = Depends(utilisateur_courant)):
 def supprimer_compte(data: SuppressionModel, request: Request, u: dict = Depends(utilisateur_courant)):
     """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réponses aux événements, votes et
     directs effacés ; messages, annonces et événements anonymisés. Les fiches licenciés restent (données du club)."""
-    with calcul(request, u["id"]):
-        tentative = reserver(request, str(u["id"]), "compte")
-        bon = verifier(data.mdp, u["mdp_hash"])
-    if not bon:
-        journaliser("connexion_echec", request, utilisateur_id=u["id"], detail="suppression du compte")
-        raise HTTPException(status_code=400, detail="Mot de passe incorrect.")
-    liberer(tentative)
+    confirmer_mdp(request, u, data.mdp, "suppression du compte")
     conn = get_db_connection()
     cursor = conn.cursor()
     try:

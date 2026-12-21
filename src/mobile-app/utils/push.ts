@@ -41,7 +41,7 @@ const CHANNELS: [string, string, Notifications.AndroidImportance][] = [
 // Security alerts only reach admins: other members never see this channel in the phone settings.
 const ADMIN_CHANNEL: [string, string, Notifications.AndroidImportance] = ['securite', 'Alertes de sécurité', HIGH];
 
-const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|seances|dispos|equipes|compte|sondages|signalements|securite)$|^\/(seance|rencontre|tournoi|canal)\/\d+$/;
+const LINK = /^\/(\?tab=(feed&post|agenda&evt)=\d+)?$|^\/(chat|notifications|seances|dispos|equipes|compte|sondages|signalements|securite|admin|public\/criterium)$|^\/(seance|rencontre|tournoi|canal|joueur)\/\d+$/;
 
 export const isSafeLink = (lien: unknown): lien is string => typeof lien === 'string' && LINK.test(lien);
 

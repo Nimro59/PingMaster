@@ -26,7 +26,7 @@ async def lifespan(_app: FastAPI):
 
 
 FERMEE = {"docs_url": None, "redoc_url": None, "openapi_url": None}
-app = FastAPI(title="PingMaster API", version="1.15.0", lifespan=lifespan, **(FERMEE if protections.PRODUCTION else {}))
+app = FastAPI(title="PingMaster API", version="1.16.0", lifespan=lifespan, **(FERMEE if protections.PRODUCTION else {}))
 
 # Du plus intérieur au plus extérieur : les refus (413, 429) et les erreurs 500 portent ainsi les en-têtes CORS et de
 # sécurité, et un envoi de fichier refusé faute de place (TailleCorps) n'entame pas le débit du compte (Debit)

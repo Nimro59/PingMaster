@@ -1,15 +1,17 @@
 """Réglages du club, annuaire et administration des membres."""
+import json
 from collections import defaultdict
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, StringConstraints
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field, StringConstraints
 
+import sauvegarde
 from championnat import phase_courante
 from comptes import admins_actifs, club_public, horodatage, liens
 from database import get_db_connection, one, rows
-from securite import (calcul, exiger, fin_mdp_temporaire, hacher, journaliser, mdp_temporaire, normaliser_code,
-                      retenir_version, utilisateur_courant)
+from securite import (calcul, confirmer_mdp, exiger, fin_mdp_temporaire, hacher, journaliser, mdp_temporaire,
+                      normaliser_code, retenir_version, utilisateur_courant)
 
 router = APIRouter()
 
@@ -37,6 +39,10 @@ class ClubModel(BaseModel):
 
 class CodeModel(BaseModel):
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=64)]
+
+
+class SauvegardeModel(BaseModel):
+    mdp: str = Field(max_length=128)
 
 
 def _utilisateurs(cursor, club_id: int, utilisateur_id: Optional[int] = None) -> List[dict]:
@@ -251,7 +257,10 @@ def lire_club_admin(u: dict = Depends(exiger("admin"))):
     try:
         cursor.execute("SELECT code_invitation_hash FROM club WHERE id = ?", (u["club_id"],))
         code = cursor.fetchone()
-        return {**club_public(cursor, u["club_id"]), "code_defini": bool(code and code[0])}
+        cursor.execute("SELECT valeur FROM reglages WHERE cle = 'sauvegarde'")
+        derniere = cursor.fetchone()
+        return {**club_public(cursor, u["club_id"]), "code_defini": bool(code and code[0]),
+                "sauvegarde": derniere[0] if derniere else None}
     finally:
         conn.close()
 
@@ -285,3 +294,25 @@ def changer_code(data: CodeModel, request: Request, u: dict = Depends(exiger("ad
         conn.close()
     journaliser("code_club_change", request, utilisateur_id=u["id"])
     return {"status": "ok"}
+
+
+@router.post("/admin/sauvegarde")
+def telecharger_sauvegarde(data: SauvegardeModel, request: Request, u: dict = Depends(exiger("admin"))):
+    """Données du club dans un fichier JSON (sauvegarde.py), contre le mot de passe de l'admin."""
+    confirmer_mdp(request, u, data.mdp, "sauvegarde")
+    if not sauvegarde.TELECHARGEMENTS.prendre(u["id"]):
+        raise HTTPException(status_code=429, detail="Cinq sauvegardes par heure au plus : réessaie plus tard.")
+    try:
+        contenu = sauvegarde.exporter(u["club_id"])
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    conn = get_db_connection()
+    try:
+        conn.cursor().execute("INSERT INTO reglages (cle, valeur) VALUES ('sauvegarde', ?) "
+                              "ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur", (contenu["le"],))
+        conn.commit()
+    finally:
+        conn.close()
+    journaliser("sauvegarde", request, utilisateur_id=u["id"])
+    return Response(json.dumps(contenu, ensure_ascii=False, separators=(",", ":")), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="pingmaster-{contenu["le"][:10]}.json"'})

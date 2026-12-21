@@ -87,6 +87,31 @@ export default function EquipesScreen() {
             }
           />
         )}
+        <Group title="Suivi">
+          <Row
+            icon="podium-outline"
+            t="success"
+            label="Bilan individuel"
+            sub="Victoires, défaites et performances de chacun (FFTT)"
+            onPress={() => router.push('/public/bilan')}
+          />
+          {(isBureau || vue.capitaine) && (
+            <Row
+              icon="flame-outline"
+              t="live"
+              label="Brûlage"
+              sub="Qui a joué dans quelle équipe ; capitaines et bureau"
+              onPress={() => router.push('/brulage')}
+            />
+          )}
+          <Row
+            icon="calendar-outline"
+            t="primary"
+            label="Toutes les rencontres"
+            sub="À venir et résultats de toutes les équipes (FFTT)"
+            onPress={() => router.push('/public/equipes')}
+          />
+        </Group>
         <Group title="Compétitions individuelles">
           <Row
             icon="trophy-outline"

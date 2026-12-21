@@ -180,6 +180,7 @@ export default function CompteScreen() {
                       />
                     </View>
                     {!l.dossier?.complet && <Text style={txt.sub}>Il manque : {l.dossier?.manque.join(', ')}</Text>}
+                    {!!l.dossier?.licence_fftt && <Text style={txt.sub}>Licence de la saison validée (source FFTT)</Text>}
                   </View>
                 ))}
               </Card>

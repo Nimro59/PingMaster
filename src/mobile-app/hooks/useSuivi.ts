@@ -4,7 +4,7 @@ import { act } from '@/hooks/useSubmit';
 import type { Dossiers, DossierEtat, Suivi, SuiviLicencie } from '@/types';
 import { ask } from '@/utils/ask';
 
-export type Piece = Exclude<keyof DossierEtat, 'complet' | 'manque'>;
+export type Piece = Exclude<keyof DossierEtat, 'complet' | 'manque' | 'licence_fftt'>;
 
 export const PIECES: { key: Piece; label: string; short: string }[] = [
   { key: 'licence', label: 'Licence', short: 'Lic.' },

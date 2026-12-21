@@ -26,7 +26,7 @@ export function PersonRow({ name, sub, right, onPress }: Props) {
           </Text>
         )}
       </View>
-      {right}
+      {!!right && <View>{right}</View>}
     </Pressable>
   );
 }

@@ -18,7 +18,7 @@ export function CritCard({ c, onPress }: { c: CritAccueil; onPress: () => void }
         <Ionicons name="trophy-outline" size={20} color={tone.live.fg} />
       </View>
       <View style={[gs.fill, s.info]}>
-        <Text style={txt.caption}>Critérium fédéral</Text>
+        <Text style={txt.caption}>Critérium fédéral · source FFTT</Text>
         {!!c.prochain && (
           <>
             <Text style={txt.body}>Prochain tour : tour {c.prochain.tour}</Text>

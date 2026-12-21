@@ -3,17 +3,22 @@
 Droit à l'image (décision de Gabriel du 12/11/2026) : une seule autorisation, pour les photos du club dans l'application
 et sur ses supports publics ; sans réponse, c'est un refus. L'adulte répond pour lui (rattachement « moi »), le parent
 pour son enfant mineur (rattachement « enfant ») ; le bureau enregistre un formulaire papier.
+
+Licence (lot 13) : validée à la FFTT pour la saison en cours, elle est fournie sans que le bureau la coche ; d'après le
+cache seul, rien n'est enregistré.
 """
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, StrictBool
 
 import entrainements as ent
 import push
+import smartping
 from championnat import _marquer
 from database import get_db_connection, one, rows
 from fftt import est_mineur
+from import_licencies import cle_licence
 from securite import exiger, utilisateur_courant
 
 router = APIRouter()
@@ -50,12 +55,21 @@ def peut_repondre(lien: str, categorie: Optional[str]) -> bool:
     return lien == ("enfant" if est_mineur(categorie) else "moi")
 
 
-def _dossier(r: dict, mineur: bool) -> dict:
-    """Pièces de la saison (autorisation parentale : mineurs seulement), complet, ce qui manque."""
-    d = {k: bool(r.get(k)) for k in PIECES}
+def _valides(cursor, club_id: int, saison: str) -> Set[str]:
+    """Licences validées à la FFTT cette saison (clés) ; vide pour une autre saison, ou si rien n'est en cache."""
+    if saison != ent.saison(ent.aujourdhui()):
+        return set()
+    return {cle_licence(o["licence"]) for o in smartping.licencies_lus(cursor, club_id) if o["actif"]}
+
+
+def _dossier(r: dict, mineur: bool, valides: Set[str]) -> dict:
+    """Pièces de la saison (autorisation parentale : mineurs seulement), complet, ce qui manque ; licence_fftt : licence
+    validée à la FFTT."""
+    fftt = bool(r["numero"]) and cle_licence(r["numero"]) in valides
+    d = {**{k: bool(r.get(k)) for k in PIECES}, **({"licence": True} if fftt else {})}
     utiles = [k for k in PIECES if k != "autorisation" or mineur]
     return {**d, "autorisation": d["autorisation"] if mineur else None, "complet": all(d[k] for k in utiles),
-            "manque": [LIBELLES[k] for k in utiles if not d[k]]}
+            "manque": [LIBELLES[k] for k in utiles if not d[k]], "licence_fftt": fftt}
 
 
 def suivi_ouvert(cursor, club_id: int, saison: str) -> bool:
@@ -72,7 +86,7 @@ def _image(r: dict) -> dict:
 def mes_licencies(cursor, u: dict) -> List[dict]:
     """Licenciés actifs rattachés au compte : droit à l'image (et qui peut répondre), dossier de la saison."""
     saison = ent.saison(ent.aujourdhui())
-    cursor.execute("""SELECT uj.joueur_id, uj.lien, j.prenom, j.nom, j.categorie, j.type_licence,
+    cursor.execute("""SELECT uj.joueur_id, uj.lien, j.prenom, j.nom, j.categorie, j.type_licence, j.licence AS numero,
             di.autorise, di.source, di.maj_le AS image_le, d.licence, d.cotisation, d.sante, d.autorisation
         FROM utilisateur_joueurs uj JOIN joueurs j ON j.id = uj.joueur_id
         LEFT JOIN droit_image di ON di.joueur_id = j.id
@@ -80,12 +94,13 @@ def mes_licencies(cursor, u: dict) -> List[dict]:
         WHERE uj.utilisateur_id = ? AND uj.statut = 'valide' AND j.actif = 1 ORDER BY uj.id""", (saison, u["id"]))
     lignes = rows(cursor)
     ouvert = suivi_ouvert(cursor, u["club_id"], saison)
+    valides = _valides(cursor, u["club_id"], saison) if ouvert and lignes else set()
     res = []
     for r in lignes:
         mineur = est_mineur(r["categorie"])
         res.append({"joueur_id": r["joueur_id"], "prenom": r["prenom"], "nom": r["nom"], "lien": r["lien"],
                     "mineur": mineur, **_image(r), "repondre": peut_repondre(r["lien"], r["categorie"]),
-                    "dossier": _dossier(r, mineur) if ouvert and r["type_licence"] != "non_licencie" else None})
+                    "dossier": _dossier(r, mineur, valides) if ouvert and r["type_licence"] != "non_licencie" else None})
     return res
 
 
@@ -145,19 +160,20 @@ def _joueur(cursor, joueur_id: int, club_id: int) -> dict:
 
 def _lignes(cursor, club_id: int, saison: str, ids: Optional[List[int]] = None) -> List[dict]:
     filtre = f" AND j.id IN ({', '.join('?' * len(ids))})" if ids else ""
-    cursor.execute(f"""SELECT j.id AS joueur_id, j.prenom, j.nom, j.categorie, j.type_licence,
+    cursor.execute(f"""SELECT j.id AS joueur_id, j.prenom, j.nom, j.categorie, j.type_licence, j.licence AS numero,
             di.autorise, di.source, di.maj_le AS image_le, d.licence, d.cotisation, d.sante, d.autorisation,
             (SELECT COUNT(*) FROM utilisateur_joueurs uj WHERE uj.joueur_id = j.id AND uj.statut = 'valide') AS comptes
         FROM joueurs j LEFT JOIN droit_image di ON di.joueur_id = j.id
         LEFT JOIN dossiers d ON d.joueur_id = j.id AND d.saison = ?
         WHERE j.club_id = ? AND j.actif = 1{filtre} ORDER BY LOWER(j.nom), LOWER(j.prenom), j.id""",
                    (saison, club_id, *(ids or ())))
+    lignes, valides = rows(cursor), _valides(cursor, club_id, saison)
     res = []
-    for r in rows(cursor):
+    for r in lignes:
         mineur = est_mineur(r["categorie"])
         res.append({"joueur_id": r["joueur_id"], "prenom": r["prenom"], "nom": r["nom"], "categorie": r["categorie"],
                     "mineur": mineur, "type_licence": r["type_licence"], "comptes": r["comptes"], **_image(r),
-                    "dossier": _dossier(r, mineur) if r["type_licence"] != "non_licencie" else None})
+                    "dossier": _dossier(r, mineur, valides) if r["type_licence"] != "non_licencie" else None})
     return res
 
 

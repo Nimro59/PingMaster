@@ -3,13 +3,16 @@
 Seul ce serveur interroge l'API, avec les seuls paramètres du club : son numéro d'affiliation, les licences de ses
 joueurs et les identifiants renvoyés par l'API (dossier de demande, §8.2). Une réponse ne garde que les champs utilisés
 (§5) : ni certificat médical, ni coordonnées ; nationalité, mutation et grades seulement pour les usages internes
-(FFTT_INTERNE=1). Cache (table fftt_cache) renouvelé après 20 h et jamais servi au-delà de 24 h (CGU, art. 4.2) ;
-purgé par la tâche quotidienne et à chaque coupure. Après une panne, plus d'appel pendant une minute (REPOS).
+(FFTT_INTERNE=1). Cache (table fftt_cache) jamais servi au-delà de 24 h (CGU, art. 4.2) : la tâche quotidienne relit tout
+ce qui a plus de 6 h (renouveler), les pages ne relisent qu'après 23 h ; purgé par la tâche et à chaque coupure. Après une
+panne, plus d'appel pendant une minute (REPOS).
 
 Variables d'environnement : FFTT_ID, FFTT_MDP, FFTT_SERIE (identifiants : jamais dans le code ni dans les journaux),
 FFTT_ACTIF=0 (tout couper), FFTT_REGISTRE=1 (registre des licenciés tenu par l'API, une fois l'accord écrit de la FFTT
 obtenu), FFTT_INTERNE=1 (usages internes, non publiés, de la nationalité, de la mutation et des grades, à l'accord de la
-FFTT), FFTT_URL (adresse de l'API), FFTT_MAX_JOUR (appels par jour au plus).
+FFTT), FFTT_ADVERSAIRES=1 (feuilles des autres rencontres des poules, à la demande : à annoncer un mois avant à la FFTT, le
+dossier ne prévoit que celles du club), FFTT_URL (adresse de l'API), FFTT_MAX_JOUR (appels par jour au plus), FFTT_FIN (fin
+de l'habilitation, AAAA-MM-JJ).
 """
 import hashlib
 import hmac
@@ -18,6 +21,8 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
@@ -32,14 +37,16 @@ from import_licencies import cle_licence
 
 PARIS = ZoneInfo("Europe/Paris")
 URL = (os.getenv("FFTT_URL") or "https://www.fftt.com/mobile/pxml").rstrip("/")
-FRAIS = timedelta(hours=20)
+FRAIS = timedelta(hours=23)
 GARDE = timedelta(hours=24)
+RENOUVELE = timedelta(hours=6)  # tâche quotidienne : tout est relu, même si elle part plus tôt que la veille
 ESPACE = 0.3  # secondes au moins entre deux appels
 RELANCE = 2.0  # secondes avant l'unique relance d'un appel en panne
 REPOS = 60.0  # secondes sans appel après une panne : les pages ne restent pas bloquées sur une FFTT injoignable
 DELAI = 10
 MAX_OCTETS = 2_000_000
 MAX_JOUR = int(os.getenv("FFTT_MAX_JOUR") or 1500)
+FIN = os.getenv("FFTT_FIN") or "2028-12-15"
 
 NON_CONFIGURE = "Données FFTT non configurées sur le serveur."
 COUPE = "Données FFTT coupées par l'administrateur."
@@ -52,8 +59,8 @@ SANS_NUMERO = "Numéro d'affiliation du club manquant ou invalide (Admin › Clu
 CHAMPS: Dict[str, Dict[str, Tuple[str, ...]]] = {
     "xml_licence_b": {"licence": ("idlicence", "licence", "nom", "prenom", "sexe", "cat", "type", "validation",
                                   "point", "pointm", "apointm", "initm")},
-    "xml_joueur": {"joueur": ("licence", "point", "valcla", "valinit", "apoint", "clast", "rangdep", "rangreg",
-                              "clnat")},
+    "xml_joueur": {"joueur": ("licence", "nom", "prenom", "club", "point", "valcla", "valinit", "apoint", "clast", "clpro",
+                              "clglob", "aclglob", "rangdep", "rangreg", "clnat")},
     "xml_histo_classement": {"histo": ("saison", "phase", "point", "echelon", "place")},
     "xml_partie_mysql": {"partie": ("idpartie", "date", "advnompre", "advclaof", "vd", "pointres", "coefchamp")},
     "xml_partie": {"partie": ("idpartie", "date", "nom", "classement", "epreuve", "victoire", "forfait", "coefchamp")},
@@ -71,6 +78,7 @@ CHAMPS: Dict[str, Dict[str, Tuple[str, ...]]] = {
     "xml_division": {"division": ("iddivision", "libelle")},
     "xml_result_indiv": {"tour": ("libelle", "lien", "date"), "classement": ("rang", "nom", "prenom", "clt", "club", "points"),
                          "partie": ("libelle", "vain", "perd", "forfait")},
+    "xml_res_cla": {"classement": ("rang", "nom", "clt", "club", "points")},
 }
 INTERNES = ("mutation", "natio", "arb", "ja")  # xml_licence_b, usages internes seulement (dossier, §6)
 
@@ -99,6 +107,10 @@ def registre() -> bool:
 
 def interne() -> bool:
     return (os.getenv("FFTT_INTERNE") or "").strip() == "1"
+
+
+def adversaires() -> bool:
+    return (os.getenv("FFTT_ADVERSAIRES") or "").strip() == "1"
 
 
 def _champs(script: str) -> Dict[str, Tuple[str, ...]]:
@@ -260,20 +272,39 @@ def _garder(cle: str, enregistrements: List[dict], recu: datetime):
         conn.close()
 
 
-def lire(script: str, **params: str) -> Tuple[List[dict], str]:
-    """(enregistrements, date de réception ISO) : du cache s'il a moins de 20 h, sinon de l'API ; si l'API est en
-    panne, du cache encore 24 h. Lève Indisponible sinon."""
-    cle = _cle(script, params)
+_frais: ContextVar[timedelta] = ContextVar("frais", default=FRAIS)
+
+
+@contextmanager
+def renouveler():
+    """Le temps de la tâche quotidienne, toute réponse de plus de RENOUVELE est relue : les pages du lendemain n'attendent
+    pas la FFTT."""
+    jeton = _frais.set(RENOUVELE)
+    try:
+        yield
+    finally:
+        _frais.reset(jeton)
+
+
+def depuis(recu: str) -> timedelta:
+    """Âge maximal d'une réponse à lire avec une autre, reçue à `recu` : pas plus ancienne qu'elle."""
+    return min(_frais.get(), _maintenant() - _date(recu) + timedelta(minutes=1))
+
+
+def lire(script: str, frais: Optional[timedelta] = None, **params: str) -> Tuple[List[dict], str]:
+    """(enregistrements, date de réception ISO) : du cache s'il a moins de `frais` (FRAIS par défaut), sinon de l'API ; si
+    l'API est en panne, du cache encore 24 h. Lève Indisponible sinon."""
+    cle, age = _cle(script, params), _frais.get() if frais is None else frais
     coupe, en_cache = _consulter(cle)
     if coupe:
         raise Indisponible(COUPE)
-    if en_cache and _maintenant() - en_cache[1] < FRAIS:
+    if en_cache and _maintenant() - en_cache[1] < age:
         return en_cache[0], _iso(en_cache[1])
     with _verrou:
         coupe, en_cache = _consulter(cle)  # rempli pendant l'attente du verrou ?
         if coupe:
             raise Indisponible(COUPE)
-        if en_cache and _maintenant() - en_cache[1] < FRAIS:
+        if en_cache and _maintenant() - en_cache[1] < age:
             return en_cache[0], _iso(en_cache[1])
         try:
             enregistrements = _appeler(script, params)
@@ -286,18 +317,48 @@ def lire(script: str, **params: str) -> Tuple[List[dict], str]:
         return enregistrements, _iso(recu)
 
 
-def en_cache(cursor, demandes: Sequence[Tuple[str, Dict[str, str]]]) -> Dict[str, List[dict]]:
-    """Réponses de moins de 24 h déjà en cache, sans aucun appel (pages du club, contrôles des compositions), par
-    clé (cle()) ; rien si coupé."""
-    cles = sorted({_cle(s, p) for s, p in demandes})
-    if not cles or _coupe(cursor):
-        return {}
-    limite = _maintenant() - GARDE
-    res: Dict[str, List[dict]] = {}
+def _du_cache(cursor, demandes: Sequence[Tuple[str, Dict[str, str]]], age: timedelta) -> Dict[str, Tuple[List[dict], str]]:
+    cles, limite = sorted({_cle(s, p) for s, p in demandes}), _maintenant() - age
+    res: Dict[str, Tuple[List[dict], str]] = {}
     for i in range(0, len(cles), 200):
         lot = cles[i:i + 200]
         cursor.execute(f"SELECT cle, contenu, recu FROM fftt_cache WHERE cle IN ({', '.join('?' * len(lot))})", tuple(lot))
-        res.update({c: json.loads(t) for c, t, recu in cursor.fetchall() if _date(recu) > limite})
+        res.update({c: (json.loads(t), recu) for c, t, recu in cursor.fetchall() if _date(recu) > limite})
+    return res
+
+
+def en_cache(cursor, demandes: Sequence[Tuple[str, Dict[str, str]]]) -> Dict[str, List[dict]]:
+    """Réponses de moins de 24 h déjà en cache, sans aucun appel (pages du club, contrôles des compositions), par
+    clé (cle()) ; rien si coupé."""
+    if not demandes or _coupe(cursor):
+        return {}
+    return {c: recs for c, (recs, _) in _du_cache(cursor, demandes, GARDE).items()}
+
+
+def lire_lot(demandes: Sequence[Tuple[str, Dict[str, str]]], budget: float = 60.0) -> Dict[str, Tuple[List[dict], str]]:
+    """Comme lire(), pour plusieurs demandes : une seule lecture du cache, puis un appel par réponse manquante pendant
+    `budget` secondes au plus. Une réponse indisponible ou pas encore lue est absente ; lève Indisponible si la FFTT est
+    coupée, ou si aucune réponse n'est disponible."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        if _coupe(cursor):
+            raise Indisponible(COUPE)
+        res = _du_cache(cursor, demandes, _frais.get())
+    finally:
+        conn.close()
+    fin, erreur = time.monotonic() + budget, None
+    for script, params in demandes:
+        if _cle(script, params) in res:
+            continue
+        if time.monotonic() > fin:
+            break
+        try:
+            res[_cle(script, params)] = lire(script, **params)
+        except Indisponible as e:
+            erreur = erreur or e
+    if erreur and not res:
+        raise erreur
     return res
 
 
@@ -318,6 +379,19 @@ def purger() -> int:
         conn.close()
 
 
+def perimer():
+    """Actualisation demandée par l'admin : chaque réponse sera relue à la prochaine lecture (l'ancienne sert encore si la
+    FFTT est en panne), sauf les feuilles des rencontres jouées, qui ne changent plus."""
+    limite = _iso(_maintenant() - FRAIS - timedelta(minutes=1))
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("UPDATE fftt_cache SET recu = ? WHERE recu > ? AND cle NOT LIKE ?", (limite, limite, "xml_chp_renc?%"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def couper(coupe: bool):
     """Interrupteur de l'admin : coupé, plus aucun appel et le cache est vidé sur-le-champ."""
     conn = get_db_connection()
@@ -333,9 +407,11 @@ def couper(coupe: bool):
 
 
 def etat(cursor) -> dict:
+    cursor.execute("SELECT COUNT(*), MAX(recu) FROM fftt_cache")
+    n, recu = cursor.fetchone()
     return {"configure": identifiants() is not None, "coupe": _coupe(cursor), "registre": registre(), "interne": interne(),
-            "appels_jour": _etat["appels"] if _etat["jour"] == date.today() else 0,
-            "dernier_succes": _etat["succes"], "derniere_erreur": _etat["erreur"]}
+            "adversaires": adversaires(), "appels_jour": _etat["appels"] if _etat["jour"] == date.today() else 0,
+            "dernier_succes": _etat["succes"] or recu, "derniere_erreur": _etat["erreur"], "reponses": n, "fin": FIN}
 
 
 # ---------------------------------------------------------------------------
@@ -355,6 +431,15 @@ def licencies(cursor, club_id: int) -> Tuple[List[dict], str]:
         raise Indisponible(SANS_NUMERO)
     enregistrements, recu = lire("xml_licence_b", club=numero)
     return [fftt.licencie(r) for r in enregistrements if r.get("licence")], recu
+
+
+def licencies_lus(cursor, club_id: int) -> List[dict]:
+    """Licenciés du club d'après le cache seul, sans aucun appel (accueil, dossiers) ; vide si rien n'est lu."""
+    numero = numero_club(cursor, club_id)
+    if numero is None:
+        return []
+    demande = ("xml_licence_b", {"club": numero})
+    return [fftt.licencie(r) for r in en_cache(cursor, [demande]).get(cle(demande[0], **demande[1]), []) if r.get("licence")]
 
 
 def officiels(cursor, club_id: int) -> Tuple[Dict[str, dict], Optional[str]]:
@@ -388,17 +473,28 @@ def fiche(cursor, club_id: int, ident: str) -> dict:
     if o is None:
         raise LookupError(ident)
     lic = o["licence"]
-    morceaux: Dict[str, List[dict]] = {}
-    incomplet = False
+    morceaux: Dict[str, Optional[List[dict]]] = {}
     for script, param in (("xml_joueur", "licence"), ("xml_histo_classement", "numlic"),
                           ("xml_partie_mysql", "licence"), ("xml_partie", "numlic")):
         try:
             morceaux[script], _ = lire(script, **{param: lic})
         except Indisponible:
-            morceaux[script], incomplet = [], True
-    joueur = morceaux["xml_joueur"][0] if morceaux["xml_joueur"] else None
-    return {**fftt.fiche(o, joueur, morceaux["xml_histo_classement"], morceaux["xml_partie_mysql"],
-                         morceaux["xml_partie"]), "maj": recu, "incomplet": incomplet}
+            morceaux[script] = None
+    joueur = (morceaux["xml_joueur"] or [None])[0]
+    return {**fftt.fiche(o, joueur, morceaux["xml_histo_classement"] or [], morceaux["xml_partie_mysql"],
+                         morceaux["xml_partie"] or []), "maj": recu, "incomplet": None in morceaux.values()}
+
+
+def invite(licence: str) -> dict:
+    """Joueur d'un autre club inscrit à un tournoi interne, d'après le numéro donné par l'organisateur : nom, club et
+    points. Rien n'est gardé, hors du cache de 24 h. LookupError si la FFTT ne le connaît pas."""
+    recs, _ = lire("xml_joueur", licence=licence)
+    j = recs[0] if recs else {}
+    if not j.get("nom"):
+        raise LookupError(licence)
+    mensuels = fftt.nombre(j.get("point"))
+    return {"nom": j["nom"], "prenom": j.get("prenom") or "", "club": j.get("club") or "",
+            "points": mensuels if mensuels is not None else fftt.nombre(j.get("valcla"))}
 
 
 if __name__ == "__main__":

@@ -3,6 +3,19 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot13',
+    date: '21/12/2026',
+    titre: 'Ta saison avec la FFTT',
+    items: [
+      'Fiche FFTT en trois vues : tes points et ton parcours depuis tes débuts, ta saison (victoires, performances, plus belle victoire, adversaires retrouvés) et toutes tes parties.',
+      'Accueil : tes points du mois et ceux de tes enfants ; une notification dès que la FFTT publie une nouvelle situation.',
+      'Équipes : le prochain adversaire (place, résultats), le calendrier et les résultats de toutes les équipes, et le bilan individuel de chaque joueur.',
+      'Match : itinéraire et distance jusqu’à la salle, et « Mon agenda » pour l’ajouter à ton calendrier.',
+      '« Le club en chiffres » : effectif, classements et plus fortes progressions du mois, de la phase ou de la saison. Page ouverte sans compte, à partager.',
+      'Capitaines : le tableau du brûlage de la phase. Organisateurs d’un tournoi : un invité retrouvé par son n° de licence.',
+    ],
+  },
+  {
     cle: 'lot12',
     date: '16/12/2026',
     titre: 'Critérium fédéral',

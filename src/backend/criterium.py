@@ -1,5 +1,6 @@
 """Critérium fédéral d'après la FFTT (lot 12) : parcours des joueurs du club tour par tour, classement et parties de
-chaque groupe ; tours dans l'agenda du club, rappel la veille aux joueurs du club, résultats notifiés après un tour.
+chaque groupe, classement général des divisions où la FFTT le publie (lot 13) ; tours dans l'agenda du club, rappel la
+veille aux joueurs du club, résultats notifiés après un tour.
 
 Repères gardés en base (réglage « criterium », décision de Gabriel du 16/12/2026) : épreuve de la saison, nom du club à
 la FFTT, calendrier des tours du comité et divisions où jouent des joueurs du club (identifiant, libellé, niveau ;
@@ -84,6 +85,13 @@ def partie_de(r: dict) -> dict:
 
 def _lignes(recs: Sequence[dict]) -> List[dict]:
     return [ligne_de(r) for r in recs if r.get("_") == "classement"]
+
+
+def general_de(r: dict) -> dict:
+    """Une ligne du classement général d'une division (xml_res_cla) : « NOM Prénom » dans un seul champ, points « 240F »,
+    classement « 1234 » ou « N183 - 2598 »."""
+    pts = re.search(r"(\d{3,4})\s*$", r.get("clt") or "")
+    return {**ligne_de({**r, "prenom": ""}), "clt": int(pts.group(1)) if pts else None}
 
 
 # ---------------------------------------------------------------------------
@@ -233,6 +241,17 @@ def classement(rep: dict, div: dict, t: dict) -> Tuple[List[dict], str]:
     script, params = demande(rep, div, t)
     recs, recu = smartping.lire(script, **params)
     return _lignes(recs), recu
+
+
+def generaux(rep: dict, jour: date) -> List[Tuple[dict, List[dict], str]]:
+    """(division, lignes, réception) du classement général de chaque division du club où la FFTT le publie : à ce jour les
+    divisions nationales, les autres sont vides."""
+    divs = list({div["id"]: div for div, _ in joues(rep, jour)}.values())
+    if not divs:
+        return []
+    lus = smartping.lire_lot([("xml_res_cla", {"res_division": d["id"]}) for d in divs])
+    trouves = [(d, lus.get(smartping.cle("xml_res_cla", res_division=d["id"]))) for d in divs]
+    return [(d, [general_de(r) for r in lu[0]], lu[1]) for d, lu in trouves if lu and lu[0]]
 
 
 def du_club(rep: dict, ligne: dict) -> bool:

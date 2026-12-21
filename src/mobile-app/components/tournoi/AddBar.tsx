@@ -11,7 +11,7 @@ import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { gs, sp, txt } from '@/constants/theme';
 import { usePlayers } from '@/hooks/usePlayers';
 import { useSession } from '@/hooks/useSession';
-import { freePlayers, type Entry } from '@/hooks/useTournoi';
+import { findGuest, freePlayers, type Entry } from '@/hooks/useTournoi';
 import type { Joueur, Participant } from '@/types';
 import { ptsLabel } from '@/utils/fmt';
 
@@ -95,28 +95,64 @@ function Slot({ title, v, onChange, free, resetKey }: SlotProps) {
           icon="search"
         />
       ) : (
-        <View style={[gs.row, s.guest]}>
-          <Input
-            icon="person-outline"
-            placeholder="Nom de l’invité"
-            value={v.nom}
-            onChangeText={nom => onChange({ ...v, nom })}
-            autoCapitalize="words"
-            wrapStyle={gs.fill}
-          />
-          <Input
-            placeholder="500"
-            keyboardType="number-pad"
-            maxLength={4}
-            value={v.pts}
-            onChangeText={pts => onChange({ ...v, pts })}
-            style={txt.num}
-            wrapStyle={s.pts}
-            right={<Text style={txt.caption}>pts</Text>}
-          />
-        </View>
+        <Guest key={resetKey} v={v} onChange={onChange} />
       )}
     </View>
+  );
+}
+
+// The licence number only fills the name and points, both still editable: it is neither kept nor shown.
+function Guest({ v, onChange }: { v: Pick; onChange: (p: Pick) => void }) {
+  const [lic, setLic] = useState('');
+  const [club, setClub] = useState<string | null>(null);
+  const [isLoad, setLoad] = useState(false);
+
+  const onFind = async () => {
+    setLoad(true);
+    const r = await findGuest(lic);
+    setLoad(false);
+    if (!r) return;
+    setClub(r.club);
+    onChange({ ...v, nom: r.nom, pts: String(r.points ?? EMPTY.pts) });
+  };
+
+  return (
+    <>
+      <View style={[gs.row, s.guest]}>
+        <Input
+          icon="person-outline"
+          placeholder="Nom de l’invité"
+          value={v.nom}
+          onChangeText={nom => onChange({ ...v, nom })}
+          autoCapitalize="words"
+          wrapStyle={gs.fill}
+        />
+        <Input
+          placeholder="500"
+          keyboardType="number-pad"
+          maxLength={4}
+          value={v.pts}
+          onChangeText={pts => onChange({ ...v, pts })}
+          style={txt.num}
+          wrapStyle={s.pts}
+          right={<Text style={txt.caption}>pts</Text>}
+        />
+      </View>
+      <View style={[gs.row, s.guest]}>
+        <Input
+          icon="card-outline"
+          placeholder="ou son n° de licence FFTT"
+          keyboardType="number-pad"
+          maxLength={10}
+          value={lic}
+          onChangeText={setLic}
+          style={txt.num}
+          wrapStyle={gs.fill}
+        />
+        <Btn label="Chercher" variant="secondary" isLoad={isLoad} disabled={!/^\d{4,10}$/.test(lic)} onPress={onFind} />
+      </View>
+      {club !== null && <Text style={txt.sub}>{[club, 'points du mois, source FFTT'].filter(Boolean).join(' · ')}</Text>}
+    </>
   );
 }
 

@@ -132,15 +132,21 @@ function Ligne({ j, vue, busy, onPiece, onImage }: LigneProps) {
       {vue !== 'image' &&
         (d ? (
           <Chips>
-            {PIECES.filter(p => p.key !== 'autorisation' || j.mineur).map(p => (
-              <Chip
-                key={p.key}
-                label={p.label}
-                tint={tone.success}
-                isOn={!!d[p.key]}
-                onPress={() => busy !== `${j.joueur_id}-${p.key}` && onPiece(p.key, !d[p.key])}
-              />
-            ))}
+            {PIECES.filter(p => p.key !== 'autorisation' || j.mineur).map(p => {
+              const isFFTT = p.key === 'licence' && !!d.licence_fftt;
+              return (
+                <Chip
+                  key={p.key}
+                  label={isFFTT ? 'Licence · FFTT' : p.label}
+                  tint={tone.success}
+                  isOn={!!d[p.key]}
+                  onPress={() => {
+                    if (isFFTT) return tell('Licence validée', 'La FFTT l’a validée pour cette saison : rien à cocher.');
+                    if (busy !== `${j.joueur_id}-${p.key}`) onPiece(p.key, !d[p.key]);
+                  }}
+                />
+              );
+            })}
           </Chips>
         ) : (
           <Text style={txt.sub}>Sans licence : pas de dossier d’inscription.</Text>

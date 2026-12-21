@@ -2,8 +2,9 @@
 l'API Smartping."""
 import re
 import unicodedata
+from collections import defaultdict
 from datetime import date, timedelta
-from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 def arrondi(points: Optional[float]) -> Optional[float]:
     """Points à 2 décimales (joueurs.points est en simple précision sous PostgreSQL : 612.37 y revient
@@ -162,6 +163,10 @@ def date_fr(v) -> Optional[str]:
         return None
 
 
+def ecart(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    return None if a is None or b is None else round(a - b, 2)
+
+
 def saison_mutation(v) -> Optional[str]:
     """Saison (« 2026-2027 ») pour laquelle un joueur muté le JJ/MM/AAAA compte comme muté : la période normale de
     mutation (mai-juin) prépare la saison suivante, une mutation exceptionnelle vaut pour la saison en cours."""
@@ -174,17 +179,19 @@ def saison_mutation(v) -> Optional[str]:
 
 def licencie(r: dict) -> dict:
     """Un licencié de xml_licence_b. points : situation mensuelle (à défaut, points officiels) ; officiels : points de
-    la phase ; progression de la phase : mensuels moins officiels. actif : licence validée cette saison. Avec les usages
-    internes (FFTT_INTERNE=1, jamais publiés) : étranger au sens de RG II.609 (nationalité E : hors Union européenne),
-    saison de mutation, grades d'arbitre et de juge-arbitre."""
-    officiels, mensuels = nombre(r.get("point")), nombre(r.get("pointm"))
+    la phase ; écarts de la situation mensuelle : progression (depuis le début de la phase), mois (depuis la situation
+    précédente), saison. actif : licence validée cette saison. Avec les usages internes (FFTT_INTERNE=1, jamais publiés) :
+    étranger au sens de RG II.609 (nationalité E : hors Union européenne), saison de mutation, grades d'arbitre et de
+    juge-arbitre."""
+    officiels, mensuels, initiaux = nombre(r.get("point")), nombre(r.get("pointm")), nombre(r.get("initm"))
     points = mensuels if mensuels is not None else officiels
     o = {"id": r.get("idlicence") or "", "licence": r.get("licence") or "", "nom": r.get("nom") or "",
          "prenom": r.get("prenom") or "", "sexe": normaliser_sexe(r.get("sexe")),
          "categorie": normaliser_categorie(r.get("cat")), "type_licence": TYPES_FFTT.get(r.get("type") or ""),
-         "actif": bool(r.get("validation")), "points": points, "officiels": officiels,
-         "initiaux": nombre(r.get("initm")),
-         "progression": round(mensuels - officiels, 2) if mensuels is not None and officiels is not None else None}
+         "actif": bool(r.get("validation")), "points": points, "officiels": officiels, "initiaux": initiaux,
+         # 0 point avant ou au départ : licence plus récente, pas une progression
+         "progression": ecart(mensuels, officiels), "mois": ecart(mensuels, nombre(r.get("apointm")) or None),
+         "saison": ecart(points, initiaux or None)}
     o["classe"] = est_classe(o)
     o["clt"] = clt(officiels if officiels is not None else points) if o["classe"] else None
     if "natio" in r:
@@ -195,7 +202,7 @@ def licencie(r: dict) -> dict:
     return o
 
 
-def _phases_fftt(histo: Sequence[dict], n: int = 8) -> List[dict]:
+def _phases_fftt(histo: Sequence[dict]) -> List[dict]:
     """xml_histo_classement : points de chaque phase (« Saison 2018 / 2019 », phase 2) et écart avec la précédente."""
     par_phase: Dict[Tuple[int, int], float] = {}
     for h in histo:
@@ -205,15 +212,43 @@ def _phases_fftt(histo: Sequence[dict], n: int = 8) -> List[dict]:
     res: List[dict] = []
     avant: Optional[float] = None
     for (saison, numero), points in sorted(par_phase.items()):
-        res.append({"saison": saison, "numero": numero, "points": points,
-                    "delta": None if avant is None else round(points - avant, 2)})
+        res.append({"saison": saison, "numero": numero, "points": points, "delta": ecart(points, avant)})
         avant = points
-    return res[-n:]
+    return res
 
 
-def _parties(valides: Sequence[dict], spid: Sequence[dict]) -> List[dict]:
+def _clt_adverse(*valeurs: Optional[str]) -> Optional[int]:
+    """Classement de l'adversaire : celui de la base classement (« 13 »), à défaut les centaines de ses points
+    (« 1348 », « N183 - 2598 »)."""
+    for v in valeurs:
+        m = re.fullmatch(r"(?:N\d+\s*-\s*)?(\d{1,4})", (v or "").strip())
+        n = int(m.group(1)) if m else 0
+        if n:
+            return n if n < 100 else clt(n)
+    return None
+
+
+def _perf(p: dict, sien: Optional[int]) -> Optional[str]:
+    """Performance : victoire sur un joueur mieux classé que soi à cette phase ; contre-performance : l'inverse."""
+    if p["forfait"] or sien is None or p["clt"] is None or p["clt"] == sien:
+        return None
+    if p["victoire"]:
+        return "perf" if p["clt"] > sien else None
+    return "contre" if p["clt"] < sien else None
+
+
+def epreuve_de(libelle: Optional[str]) -> str:
+    """« FED_Championnat de France par Equipes Masculin » -> « Championnat par équipes masculin »."""
+    t = re.sub(r"^[A-Z]{2,5}_", "", " ".join((libelle or "").split()))
+    m = re.fullmatch(r"championnat de france par [ée]quipes ?(.*)", t, re.I)
+    if m:
+        return f"Championnat par équipes {m[1].lower()}".strip()
+    return t[:1] + t[1:].lower() if t.isupper() else t
+
+
+def _parties(valides: Sequence[dict], spid: Sequence[dict], sien: Callable[[Optional[str]], Optional[int]]) -> List[dict]:
     """Parties de la saison, les plus récentes d'abord : celles de SPID (épreuve, forfait) complétées par la base
-    classement (points gagnés ou perdus, une fois la partie validée)."""
+    classement (points gagnés ou perdus, une fois la partie validée). sien : classement du joueur à une date."""
     par_id = {p.get("idpartie"): p for p in valides if p.get("idpartie")}
     vues = set()
     res = []
@@ -221,32 +256,100 @@ def _parties(valides: Sequence[dict], spid: Sequence[dict]) -> List[dict]:
         v = par_id.get(p.get("idpartie"))
         vues.add(p.get("idpartie"))
         res.append({"date": date_fr(p.get("date")), "adversaire": p.get("nom") or "",
-                    "classement": p.get("classement") or "",
-                    "epreuve": re.sub(r"^[A-Z]{2,4}_", "", p.get("epreuve") or ""),  # « FED_Championnat… »
+                    "classement": p.get("classement") or "", "clt": _clt_adverse((v or {}).get("advclaof"), p.get("classement")),
+                    "epreuve": epreuve_de(p.get("epreuve")),
                     "victoire": (p.get("victoire") or "").upper() == "V",
-                    "forfait": (p.get("forfait") or "0") not in ("", "0"),
+                    "forfait": (p.get("forfait") or "0") not in ("", "0"), "validee": v is not None,
                     "points": nombre(v.get("pointres")) if v else None, "coefficient": nombre(p.get("coefchamp"))})
     for v in valides:
         if v.get("idpartie") not in vues:
             res.append({"date": date_fr(v.get("date")), "adversaire": v.get("advnompre") or "",
-                        "classement": v.get("advclaof") or "", "epreuve": "",
-                        "victoire": (v.get("vd") or "").upper() == "V", "forfait": False,
+                        "classement": v.get("advclaof") or "", "clt": _clt_adverse(v.get("advclaof")), "epreuve": "",
+                        "victoire": (v.get("vd") or "").upper() == "V", "forfait": False, "validee": True,
                         "points": nombre(v.get("pointres")), "coefficient": nombre(v.get("coefchamp"))})
+    for p in res:
+        p["perf"] = _perf(p, sien(p["date"]))
     return sorted(res, key=lambda p: p["date"] or "", reverse=True)
 
 
-def fiche(o: dict, joueur: Optional[dict], histo: Sequence[dict], valides: Sequence[dict], spid: Sequence[dict]) -> dict:
-    """Fiche FFTT d'un licencié (licencie()) : sans numéro de licence, ni identifiant d'adversaire."""
-    parties = _parties(valides, spid)
+def vd(parties: Sequence[dict]) -> dict:
+    gagnees = sum(p["victoire"] for p in parties)
+    return {"victoires": gagnees, "defaites": len(parties) - gagnees}
+
+
+def _par(parties: Sequence[dict], cle_de: Callable[[dict], str]) -> Dict[str, List[dict]]:
+    res: Dict[str, List[dict]] = defaultdict(list)
+    for p in parties:
+        res[cle_de(p)].append(p)
+    return res
+
+
+def _analyse(jouees: Sequence[dict], a_jour: bool) -> dict:
+    """Saison en chiffres, d'après les parties jouées (hors forfaits) : performances, plus belle victoire (l'adversaire
+    le mieux classé), adversaires rencontrés plusieurs fois, bilan par épreuve et par mois (points des parties validées),
+    parties en attente de la prochaine situation mensuelle (None si les parties validées sont indisponibles)."""
+    gagnees = [p for p in jouees if p["victoire"] and p["clt"]]
+    belle = max(gagnees, key=lambda p: (p["clt"], entier(p["classement"]) or 0, p["date"] or ""), default=None)
+    attente = [p for p in jouees if not p["validee"]]
+    adversaires = [{"nom": ps[0]["adversaire"], "clt": ps[0]["clt"], **vd(ps)}
+                   for k, ps in _par(jouees, lambda p: cle(p["adversaire"])).items() if k and len(ps) > 1]
+    epreuves = [{"epreuve": k, **vd(ps)} for k, ps in _par(jouees, lambda p: p["epreuve"]).items() if k]
+    mois = [{"mois": k, **vd(ps), "points": round(sum(p["points"] or 0 for p in ps), 2) if any(p["validee"] for p in ps) else None}
+            for k, ps in sorted(_par(jouees, lambda p: (p["date"] or "")[:7]).items()) if k]
+    return {"perfs": sum(p["perf"] == "perf" for p in jouees), "contres": sum(p["perf"] == "contre" for p in jouees),
+            "belle": {k: belle[k] for k in ("date", "adversaire", "clt", "epreuve")} if belle else None,
+            "attente": {"parties": len(attente), **vd(attente)} if a_jour else None,
+            "adversaires": sorted(adversaires, key=lambda a: (-a["victoires"] - a["defaites"], a["nom"])),
+            "epreuves": sorted(epreuves, key=lambda e: (-e["victoires"] - e["defaites"], e["epreuve"])), "mois": mois}
+
+
+def fiche(o: dict, joueur: Optional[dict], histo: Sequence[dict], valides: Optional[Sequence[dict]],
+          spid: Sequence[dict]) -> dict:
+    """Fiche FFTT d'un licencié (licencie()) : sans numéro de licence, ni identifiant d'adversaire. valides : None si la
+    base classement est indisponible. propose : classement que la FFTT proposerait d'après la situation mensuelle."""
+    phases_ = _phases_fftt(histo)
+    clts = {(p["saison"], p["numero"]): clt(p["points"]) for p in phases_}
+
+    def sien(jour: Optional[str]) -> Optional[int]:
+        p = phase_de(jour) if jour else None
+        return clts.get((p.saison, p.numero), o["clt"]) if p else o["clt"]
+    parties = _parties(valides or [], spid, sien)
     jouees = [p for p in parties if not p["forfait"]]
     rangs = None
     if joueur:
+        # aclglob, clglob : rang mondial de la base classement le mois précédent, et maintenant
+        avant, rang = entier(joueur.get("aclglob")), entier(joueur.get("clglob"))
         rangs = {"departement": entier(joueur.get("rangdep")), "region": entier(joueur.get("rangreg")),
-                 "national": entier(joueur.get("clnat"))}
-    saison = (round(o["points"] - o["initiaux"], 2)
-              if o["points"] is not None and o["initiaux"] is not None else None)
+                 "national": entier(joueur.get("clnat")), "mois": avant - rang if avant and rang else None}
     return {**{k: o[k] for k in ("id", "nom", "prenom", "sexe", "categorie", "type_licence", "points", "officiels",
-                                 "initiaux", "progression", "classe", "clt")},
-            "saison": saison, "rangs": rangs, "phases": _phases_fftt(histo), "parties": parties,
-            "bilan": {"victoires": sum(p["victoire"] for p in jouees),
-                      "defaites": sum(not p["victoire"] for p in jouees)}}
+                                 "initiaux", "progression", "mois", "saison", "classe", "clt")},
+            "propose": entier(joueur.get("clpro")) if joueur and o["classe"] else None, "rangs": rangs, "phases": phases_,
+            "parties": parties, "bilan": vd(jouees), "analyse": _analyse(jouees, valides is not None)}
+
+
+JEUNES_FFTT = (("P", "Poussins"), ("B", "Benjamins"), ("M", "Minimes"), ("C", "Cadets"), ("J", "Juniors"))
+
+
+def chiffres(licencies_: Sequence[dict], n: int = 5) -> dict:
+    """« Le club en chiffres », d'après les licenciés de la saison (licencie(), actifs) : effectif par type de licence,
+    sexe et catégorie d'âge, joueurs classés par classement, plus fortes progressions du mois, de la phase, de la
+    saison."""
+    classes = [o for o in licencies_ if o["classe"] and o["clt"]]
+    points = sorted(o["points"] for o in classes)
+    k = len(points)
+    groupes = [(lib, sum((o["categorie"] or "").startswith(c) for o in licencies_)) for c, lib in JEUNES_FFTT]
+    groupes += [("Seniors", sum(o["categorie"] == "S" for o in licencies_)),
+                ("Vétérans", sum((o["categorie"] or "").startswith("V") for o in licencies_))]
+
+    def meilleures(champ: str) -> List[dict]:
+        ps = sorted((o for o in classes if (o[champ] or 0) > 0), key=lambda o: (-o[champ], o["nom"], o["prenom"]))
+        return [{"id": o["id"], "prenom": o["prenom"], "nom": o["nom"], "ecart": o[champ]} for o in ps[:n]]
+    clts = [o["clt"] for o in classes]
+    return {"licencies": len(licencies_), "competition": sum(o["type_licence"] != "loisir" for o in licencies_),
+            "loisir": sum(o["type_licence"] == "loisir" for o in licencies_),
+            "hommes": sum(o["sexe"] == "M" for o in licencies_), "femmes": sum(o["sexe"] == "F" for o in licencies_),
+            "categories": [{"libelle": lib, "joueurs": x} for lib, x in groupes],
+            "classements": [{"clt": c, "joueurs": clts.count(c)} for c in range(min(clts), max(clts) + 1)] if clts else [],
+            "moyenne": round(sum(points) / k) if k else None,
+            "mediane": round((points[(k - 1) // 2] + points[k // 2]) / 2) if k else None,
+            "progressions": {c: meilleures(c) for c in ("mois", "progression", "saison")}}

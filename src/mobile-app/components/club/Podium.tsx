@@ -43,7 +43,7 @@ const valOf = (p: Ranked, tri: Tri) =>
   tri === 'pts'
     ? ptsLabel(p.points, true)
     : tri === 'prog'
-      ? `${deltaLabel(p.progression)} pts`
+      ? `${deltaLabel(p.val)} pts`
       : p.assiduite
         ? `${p.assiduite.pourcentage}%`
         : '—';

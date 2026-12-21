@@ -1,14 +1,15 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { api, errMsg, useApi } from '@/hooks/useApi';
+import { api, errMsg, req, useApi } from '@/hooks/useApi';
 import { useSession } from '@/hooks/useSession';
 import { useSubmit } from '@/hooks/useSubmit';
 import type { ClubInfo, Compte, EtatFFTT, Journal, Rattachement, Role } from '@/types';
 import { ask, tell } from '@/utils/ask';
-import { dayLabel, hhmm, parseTs, search } from '@/utils/fmt';
+import { saveText } from '@/utils/fichier';
+import { dayLabel, hhmm, isoDay, parseTs, search } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
-export type ClubAdmin = ClubInfo & { code_defini: boolean };
+export type ClubAdmin = ClubInfo & { code_defini: boolean; sauvegarde: string | null };
 export type ClubForm = Omit<ClubInfo, 'id'>;
 export type Decision = { id: number; accepte: boolean };
 export type MdpTmp = { id: number; mdp: string; fin: string };
@@ -181,14 +182,42 @@ export function useClubAdmin(isOn: boolean) {
       setData(d => (d ? { ...d, code_defini: true } : d));
     });
 
-  return { club: data, isLoad, isReady, err, reload: run, info, save, code, saveCode, fftt: useFFTT(isOn) };
+  return {
+    club: data,
+    isLoad,
+    isReady,
+    err,
+    reload: run,
+    info,
+    save,
+    code,
+    saveCode,
+    fftt: useFFTT(isOn),
+    backup: useBackup(run),
+  };
 }
 
-// FFTT access: state, and the admin's switch (off: no call at all, cache emptied at once).
+// The whole club in one file, against the admin's password: saved in a folder, never shared nor kept by the app.
+function useBackup(reload: (silent?: boolean) => Promise<void>) {
+  const sub = useSubmit();
+
+  const download = (mdp: string) =>
+    sub.run(async () => {
+      const text = await req<string>('/admin/sauvegarde', { method: 'POST', body: { mdp }, isText: true });
+      const isDone = await saveText(`pingmaster-${isoDay(new Date())}.json`, text, 'application/json', true);
+      await reload(true);
+      if (!isDone) return 'Aucun dossier choisi : le fichier n’est pas enregistré.';
+    });
+
+  return { sub, download };
+}
+
+// FFTT access: state, the admin's switch (off: no call at all, cache emptied at once) and a reading right now.
 function useFFTT(isOn: boolean) {
   const path = isOn ? '/admin/fftt' : null;
   const { data, setData, run } = useApi<EtatFFTT | null>(path, null);
   const sw = useSubmit();
+  const act = useSubmit();
   useLoad(path, run);
 
   const setCoupe = (coupe: boolean) =>
@@ -196,7 +225,12 @@ function useFFTT(isOn: boolean) {
       setData(await api.put<EtatFFTT>('/admin/fftt', { coupe }));
     });
 
-  return { etat: data, sw, setCoupe };
+  const actualiser = () =>
+    act.run(async () => {
+      setData(await api.post<EtatFFTT>('/admin/fftt/actualiser'));
+    });
+
+  return { etat: data, sw, setCoupe, act, actualiser };
 }
 
 // Security log: the newest page, filtered by type, older pages appended on demand.

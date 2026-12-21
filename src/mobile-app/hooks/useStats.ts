@@ -7,20 +7,28 @@ import type { Classement, ClassementJoueur } from '@/types';
 import { catGroup, search, type CatGroup } from '@/utils/fmt';
 
 export type Tri = 'pts' | 'prog' | 'assid';
+// Gap shown by the progression: over the month, since the start of the phase, or of the season.
+export type Ecart = 'mois' | 'progression' | 'saison';
 export type Sexe = 'tous' | 'F' | 'M';
 export type Cat = 'toutes' | CatGroup;
-export type Filtre = { tri: Tri; sexe: Sexe; cat: Cat; q: string };
+export type Filtre = { tri: Tri; ecart: Ecart; sexe: Sexe; cat: Cat; q: string };
 
-export type Ranked = ClassementJoueur & { rank: number };
+export type Ranked = ClassementJoueur & { rank: number; val: number };
 
-type Val = (p: ClassementJoueur) => number | null;
+export const ECARTS: { key: Ecart; label: string }[] = [
+  { key: 'mois', label: 'Mois' },
+  { key: 'progression', label: 'Phase' },
+  { key: 'saison', label: 'Saison' },
+];
+
+type Val = (p: ClassementJoueur, ecart: Ecart) => number | null;
 
 // Points and progression rank only the classés (licence compétition with points): Loisir licences and
 // non-licenciés only show in the attendance ranking (decision 7 of the lot 2 plan).
 // A hidden attendance (minor seen by another member) is an absent key, so it never ranks.
 const VAL: Record<Tri, Val> = {
   pts: p => (p.classe ? p.points : null),
-  prog: p => (p.classe ? p.progression : null),
+  prog: (p, ecart) => (p.classe ? (p[ecart] ?? null) : null),
   assid: p => p.assiduite?.pourcentage ?? null,
 };
 
@@ -51,21 +59,21 @@ export function useRefresh(job: () => Promise<unknown>) {
 }
 
 // Competition ranking: equal values share a rank (1, 1, 3).
-function rank(list: ClassementJoueur[], tri: Tri): Ranked[] {
+function rank(list: ClassementJoueur[], tri: Tri, ecart: Ecart): Ranked[] {
   const val = VAL[tri];
   const rows = list.flatMap(p => {
-    const v = val(p);
+    const v = val(p, ecart);
     return v === null ? [] : [{ p, v }];
   });
   rows.sort((a, b) => b.v - a.v || TIE[tri](a.p, b.p));
   let cur = 0;
   return rows.map(({ p, v }, i) => {
     if (i === 0 || v !== rows[i - 1].v) cur = i + 1;
-    return { ...p, rank: cur };
+    return { ...p, rank: cur, val: v };
   });
 }
 
-export function useStats({ tri, sexe, cat, q }: Filtre) {
+export function useStats({ tri, ecart, sexe, cat, q }: Filtre) {
   const { data, isReady, err, run } = useApi<Classement | null>('/classement', null);
   const { isRefresh, refresh } = useRefresh(() => run(true));
 
@@ -84,7 +92,7 @@ export function useStats({ tri, sexe, cat, q }: Filtre) {
     [joueurs, sexe, cat],
   );
 
-  const ranked = useMemo(() => rank(base, tri), [base, tri]);
+  const ranked = useMemo(() => rank(base, tri, ecart), [base, tri, ecart]);
 
   const list = useMemo(() => search(ranked, q, p => `${p.nom} ${p.prenom}`), [ranked, q]);
 

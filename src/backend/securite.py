@@ -123,6 +123,18 @@ def verifier(mdp: str, mdp_hash: Optional[str]) -> bool:
             return False
 
 
+def confirmer_mdp(request: Request, u: dict, mdp: str, objet: str):
+    """Mot de passe redemandé avant une action irréversible ou l'envoi de toutes les données (jeton volé, téléphone
+    prêté) ; 400 s'il est faux, avec le même plafond d'essais qu'une connexion."""
+    with calcul(request, u["id"]):
+        tentative = reserver(request, str(u["id"]), "compte")
+        bon = verifier(mdp, u["mdp_hash"])
+    if not bon:
+        journaliser("connexion_echec", request, utilisateur_id=u["id"], detail=objet)
+        raise HTTPException(status_code=400, detail="Mot de passe incorrect.")
+    liberer(tentative)
+
+
 _faux_hash: Optional[str] = None
 
 

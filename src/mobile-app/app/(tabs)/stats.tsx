@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import { FlatList, Keyboard, ListRenderItemInfo, StyleSheet, Text, View } from 'react-native';
 import { PlayerRow } from '@/components/club/PlayerRow';
 import { Podium } from '@/components/club/Podium';
-import { Btn } from '@/components/ui/Btn';
+import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Header } from '@/components/ui/Header';
@@ -13,7 +13,7 @@ import { Screen } from '@/components/ui/Screen';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { C, gs, sp, tone, txt, type Tone } from '@/constants/theme';
-import { assidTone, useStats, type Cat, type Ranked, type Sexe, type Tri } from '@/hooks/useStats';
+import { assidTone, ECARTS, useStats, type Cat, type Ecart, type Ranked, type Sexe, type Tri } from '@/hooks/useStats';
 import type { IconName } from '@/types';
 import { plural, sourceFFTT } from '@/utils/fmt';
 
@@ -45,7 +45,7 @@ const NONE: Record<Tri, { icon: IconName; title: string; sub: string }> = {
   prog: {
     icon: 'trending-up',
     title: 'Pas encore de progression',
-    sub: 'La progression vient de la FFTT : points du mois moins points officiels de la phase, pour les joueurs classés.',
+    sub: 'La progression vient de la FFTT, pour les joueurs classés : elle apparaît avec la prochaine situation mensuelle.',
   },
   assid: {
     icon: 'pulse-outline',
@@ -58,10 +58,12 @@ export default function StatsScreen() {
   const router = useRouter();
   const [q, setQ] = useState('');
   const [tri, setTri] = useState<Tri>('pts');
+  const [ecart, setEcart] = useState<Ecart>('progression');
   const [sexe, setSexe] = useState<Sexe>('tous');
   const [cat, setCat] = useState<Cat>('toutes');
   const { phase, maj, joueurs, list, top, total, avg, isReady, err, isRefresh, refresh } = useStats({
     tri,
+    ecart,
     sexe,
     cat,
     q,
@@ -81,12 +83,9 @@ export default function StatsScreen() {
     [open, tri],
   );
 
+  const depuis = { mois: 'mois', progression: phase ? `phase ${phase.numero}` : 'phase', saison: 'saison' }[ecart];
   const caption =
-    tri === 'pts'
-      ? 'Classement points'
-      : tri === 'prog'
-        ? `Progression${phase ? ` · phase ${phase.numero}` : ''}`
-        : 'Classement assiduité';
+    tri === 'pts' ? 'Classement points' : tri === 'prog' ? `Progression · ${depuis}` : 'Classement assiduité';
 
   const head = (
     <View style={s.head}>
@@ -101,6 +100,7 @@ export default function StatsScreen() {
       </View>
       <SearchInput placeholder="Rechercher un joueur" value={q} onChangeText={setQ} />
       <Segmented opts={TRIS} value={tri} onChange={setTri} />
+      {tri === 'prog' && <Segmented opts={ECARTS} value={ecart} onChange={setEcart} />}
       <View style={s.filters}>
         <Segmented opts={SEXES} value={sexe} onChange={setSexe} />
         <Segmented opts={CATS} value={cat} onChange={setCat} />
@@ -142,7 +142,11 @@ export default function StatsScreen() {
 
   return (
     <Screen>
-      <Header caption="Club" title="Classement" />
+      <Header
+        caption="Club"
+        title="Classement"
+        right={<IconBtn icon="bar-chart-outline" label="Le club en chiffres" onPress={() => router.push('/public/club')} />}
+      />
       <FlatList
         data={list}
         keyExtractor={p => String(p.id)}

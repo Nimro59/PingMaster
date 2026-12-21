@@ -45,9 +45,9 @@ export function toForm(a: Fichier) {
   return form;
 }
 
-// Android: the user picks the folder (Downloads, Drive…). Without the folder picker, the system share sheet.
-// Web: a browser download. false when the user cancels.
-export async function saveText(name: string, text: string, mime = 'text/csv'): Promise<boolean> {
+// Android: the user picks the folder (Downloads, Drive…). Without the folder picker, the system share sheet, except
+// for a file that must not end up in a chat (isPrivate). Web: a browser download. false when the user cancels.
+export async function saveText(name: string, text: string, mime = 'text/csv', isPrivate = false): Promise<boolean> {
   if (Platform.OS === 'web') {
     const url = URL.createObjectURL(new Blob([text], { type: mime }));
     const a = document.createElement('a');
@@ -62,6 +62,7 @@ export async function saveText(name: string, text: string, mime = 'text/csv'): P
     dir.createFile(name, mime).write(text);
   } catch (e) {
     if (String(e).toLowerCase().includes('cancel')) return false;
+    if (isPrivate) throw fail('Enregistrement impossible dans ce dossier : choisis-en un autre.', 0);
     await Share.share({ title: name, message: text });
   }
   return true;

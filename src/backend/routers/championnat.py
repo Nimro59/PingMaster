@@ -517,10 +517,11 @@ def lire_rencontre(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
         r, e = _rencontre(cursor, rencontre_id, u["club_id"])
         d = _detail(cursor, u, r, e)
         off = _off_rencontre(cursor, u["club_id"], r, e) if not (r["domicile"] or r["lieu"] or r["adresse"]) else None
+        numero = smartping.numero_club(cursor, u["club_id"])
     finally:
         conn.close()
     # Salle de l'adversaire (à la demande) : hors connexion, l'appel peut attendre la FFTT
-    d["salle"] = ef.salle(off["adversaire"]["club"], off["adversaire"]["equipe"]) if off and _a_venir(r) else None
+    d["salle"] = ef.salle(off["adversaire"]["club"], off["adversaire"]["equipe"], numero) if off and _a_venir(r) else None
     return d
 
 
@@ -586,6 +587,44 @@ def donner_dispo(data: DispoModel, u: dict = Depends(utilisateur_courant)):
     finally:
         conn.close()
     return {"joueur_id": data.joueur_id, "journee": data.journee, "statut": data.statut, "commentaire": texte}
+
+
+@router.get("/championnat/brulage")
+def tableau_brulage(saison: Optional[str] = Query(None, pattern=SAISON), phase: Optional[int] = Query(None, ge=1, le=2),
+                    u: dict = Depends(utilisateur_courant)):
+    """Pour les capitaines et le bureau : joueurs alignés dans la phase (feuilles officielles d'abord), équipe de chaque
+    journée et équipe où chacun est brûlé (il ne joue plus dans une équipe de numéro supérieur). prevu : composition
+    publiée d'une rencontre à venir, pas encore comptée."""
+    s, p = _phase(saison, phase)
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        if not _encadre(cursor, u, s, p):
+            raise HTTPException(status_code=403, detail="Tableau réservé aux capitaines et au bureau.")
+        ctx = champ.Contexte(cursor, u["club_id"], s, p)
+        _officiel(cursor, u["club_id"], ctx)
+        joueurs = _joueurs(cursor, u["club_id"], points=True)
+        seuil = champ.regles(cursor, u["club_id"])("brulage")
+    finally:
+        conn.close()
+    jour = ent.aujourdhui()
+    par_joueur: Dict[Tuple[str, int], List[champ.Participation]] = defaultdict(list)
+    for x in champ.participations(ctx, jour):
+        par_joueur[(x.championnat, x.joueur_id)].append(x)
+
+    def prevu(x: champ.Participation) -> bool:
+        r = ctx.rencontres[x.rencontre_id]
+        return r["statut"] != "jouee" and r["date"] >= jour.isoformat()
+    res = []
+    for (championnat, j), xs in par_joueur.items():
+        sienne = ctx.equipe_de(j, championnat)
+        xs.sort(key=lambda x: (x.journee, x.numero))
+        res.append({"joueur_id": j, "prenom": joueurs[j]["prenom"], "nom": joueurs[j]["nom"], "points": joueurs[j]["points"],
+                    "championnat": championnat, "equipe": sienne["numero"] if sienne else None,
+                    "brule_en": champ.brule_en([x.numero for x in xs if not prevu(x)], seuil),
+                    "matchs": [{"journee": x.journee, "numero": x.numero, "prevu": prevu(x)} for x in xs]})
+    res.sort(key=lambda x: (x["championnat"] != "masculin", x["brule_en"] or 99, -(x["points"] or 0), x["nom"], x["prenom"]))
+    return {"saison": s, "phase": p, "seuil": seuil, "joueurs": res}
 
 
 # ---------------------------------------------------------------------------

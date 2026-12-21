@@ -8,6 +8,7 @@ import { NewsSheet } from '@/components/club/NewsSheet';
 import { NextEvent } from '@/components/club/NextEvent';
 import { InstallCard } from '@/components/club/InstallCard';
 import { NotifCard } from '@/components/club/NotifCard';
+import { PointsCard } from '@/components/club/PointsCard';
 import { PostCard } from '@/components/club/PostCard';
 import { SalleCard } from '@/components/club/SalleCard';
 import { SeanceCard } from '@/components/club/SeanceCard';
@@ -215,6 +216,12 @@ export default function Home() {
               onLink={() => router.push('/qui')}
             />
             <HomeChamp acc={acc} busy={busy} onDispo={setDispo} reload={() => reloadAcc(true)} />
+            {!!acc?.points?.length && (
+              <PointsCard
+                points={acc.points}
+                onPress={p => router.push({ pathname: '/public/joueur/[id]', params: { id: p.id, nom: p.prenom } })}
+              />
+            )}
             {!!acc?.criterium && <CritCard c={acc.criterium} onPress={() => router.push('/public/criterium')} />}
             {!!next && <NextEvent evt={next} onPress={() => setEvtId(next.id)} />}
             <Segmented

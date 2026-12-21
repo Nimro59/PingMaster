@@ -4,6 +4,7 @@ import { api, useApi, useFocused } from '@/hooks/useApi';
 import { act } from '@/hooks/useSubmit';
 import type {
   Alerte,
+  Brulage,
   Candidats,
   ChampVue,
   CompteMini,
@@ -62,6 +63,8 @@ export const rencontreDay = (r: Pick<Rencontre, 'date' | 'heure'>) => parseDay(r
 export const routeUrl = (adresse: string) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}`;
 
+export const gpsUrl = (lat: number, lon: number) => `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
+
 export const phaseLabel = (p: number) => `Phase ${p}`;
 
 const qs = (saison?: string | null, phase?: number | null) =>
@@ -81,6 +84,11 @@ export function useChampionnat(saison?: string | null, phase?: number | null, is
 export const useEquipe = (id: number) => {
   const { data, isReady, err, run } = useFocused<EquipeDetail | null>(id ? `/equipes/${id}` : null, null);
   return { e: data, isReady, err, reload: run };
+};
+
+export const useBrulage = (saison?: string | null, phase?: number | null) => {
+  const { data, isLoad, isReady, err, run } = useFocused<Brulage | null>(`/championnat/brulage${qs(saison, phase)}`, null);
+  return { b: data, isLoad, isReady, err, reload: run };
 };
 
 export const useRencontre = (id: number) => {

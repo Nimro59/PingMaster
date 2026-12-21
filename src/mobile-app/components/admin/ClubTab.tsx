@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MdpInput } from '@/components/ui/MdpInput';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
@@ -13,7 +14,7 @@ import { Toggle } from '@/components/ui/Toggle';
 import { gs, sp, txt } from '@/constants/theme';
 import { MIN_CODE, type ClubAdmin, type ClubForm, type useClubAdmin } from '@/hooks/useAdmin';
 import type { useSubmit } from '@/hooks/useSubmit';
-import { plural, stamp } from '@/utils/fmt';
+import { dmy, plural, stamp } from '@/utils/fmt';
 
 type Props = ReturnType<typeof useClubAdmin>;
 type Submit = ReturnType<typeof useSubmit>;
@@ -29,7 +30,7 @@ const toForm = (c: ClubAdmin): ClubForm => ({
 const same = (a: ClubForm, b: ClubForm) =>
   (Object.keys(a) as (keyof ClubForm)[]).every(k => (a[k] ?? '').trim() === (b[k] ?? '').trim());
 
-export function ClubTab({ club, isLoad, isReady, err, reload, info, save, code, saveCode, fftt }: Props) {
+export function ClubTab({ club, isLoad, isReady, err, reload, info, save, code, saveCode, fftt, backup }: Props) {
   const [isSaved, setSaved] = useState(false);
 
   if (!club) {
@@ -57,6 +58,7 @@ export function ClubTab({ club, isLoad, isReady, err, reload, info, save, code, 
         />
         <CodeBlock isSet={club.code_defini} code={code} onSave={saveCode} />
         <FFTTBlock {...fftt} />
+        <BackupBlock last={club.sauvegarde} {...backup} />
         <Section title="Sécurité">
           <Card style={s.form}>
             <Text style={[txt.sub, txt.para]}>
@@ -205,7 +207,8 @@ function CodeBlock({ isSet, code, onSave }: CodeProps) {
   );
 }
 
-function FFTTBlock({ etat, sw, setCoupe }: Props['fftt']) {
+function FFTTBlock({ etat, sw, setCoupe, act, actualiser }: Props['fftt']) {
+  const [isSent, setSent] = useState(false);
   if (!etat) return null;
   const isOn = etat.configure && !etat.coupe;
   return (
@@ -236,13 +239,90 @@ function FFTTBlock({ etat, sw, setCoupe }: Props['fftt']) {
           <Badge label="Liste des licenciés tenue par la FFTT" tone="primary" icon="sync-outline" />
         )}
         {!!etat.interne && (
-          <Badge label="Mutés, étrangers et arbitres tenus par la FFTT" tone="primary" icon="sync-outline" />
+          <Badge label="Mutés, étrangers, arbitres : FFTT" tone="primary" icon="sync-outline" />
         )}
-        <Text style={[txt.sub, txt.num]}>
+        {!!etat.adversaires && (
+          <Badge label="Feuilles des adversaires lues" tone="primary" icon="people-circle-outline" />
+        )}
+        <Text style={[txt.sub, txt.num, txt.para]}>
           {plural(etat.appels_jour, 'appel')} aujourd’hui
+          {etat.reponses == null ? '' : ` · ${plural(etat.reponses, 'réponse')} en mémoire`}
           {etat.dernier_succes ? ` · dernière réponse le ${stamp(new Date(etat.dernier_succes))}` : ''}
+          {etat.fin ? `\nAutorisation de la FFTT valable jusqu’au ${dmy(etat.fin)}` : ''}
         </Text>
         {!!sw.err && <Notice text={sw.err} />}
+        {isOn && etat.numero && (
+          <>
+            <Btn
+              label="Actualiser maintenant"
+              icon="refresh"
+              variant="secondary"
+              isLoad={act.isLoad}
+              disabled={isSent}
+              onPress={async () => setSent(await actualiser())}
+            />
+            {isSent ? (
+              <Notice
+                tone="success"
+                icon="checkmark-circle"
+                text="C’est lancé : licenciés, équipes, résultats et critérium sont relus en quelques minutes."
+              />
+            ) : (
+              <Text style={[txt.sub, txt.para]}>Sinon, tout est relu chaque soir. Une fois par heure au plus.</Text>
+            )}
+            {!!act.err && <Notice text={act.err} />}
+          </>
+        )}
+      </Card>
+    </Section>
+  );
+}
+
+function BackupBlock({ last, sub, download }: Props['backup'] & { last: string | null }) {
+  const [mdp, setMdp] = useState('');
+  const [isSaved, setSaved] = useState(false);
+
+  const onSub = async () => {
+    const isDone = await download(mdp);
+    setSaved(isDone);
+    if (isDone) setMdp('');
+  };
+
+  return (
+    <Section title="Sauvegarde">
+      <Card style={s.form}>
+        <Text style={[txt.sub, txt.para]}>
+          Les données du club dans un fichier : comptes, licenciés, présences, équipes, tournois, annonces, messages.
+          L’hébergeur ne permet de revenir que 6 heures en arrière : télécharges-en une par mois.
+        </Text>
+        <Notice
+          tone="live"
+          text="Il contient des coordonnées et des noms de mineurs : garde-le en lieu sûr, ne l’envoie à personne et supprime les anciens."
+        />
+        <Text style={[txt.sub, txt.num]}>
+          {last ? `Dernier téléchargement le ${stamp(new Date(last))}` : 'Aucune sauvegarde téléchargée pour l’instant.'}
+        </Text>
+        <MdpInput
+          label="Ton mot de passe"
+          placeholder="Confirme que c’est toi"
+          value={mdp}
+          onChangeText={t => {
+            setMdp(t);
+            setSaved(false);
+          }}
+          autoComplete="current-password"
+          textContentType="password"
+        />
+        {!!sub.err && <Notice text={sub.err} />}
+        {isSaved && <Notice tone="success" icon="checkmark-circle" text="Sauvegarde enregistrée." />}
+        <Btn
+          label="Télécharger la sauvegarde"
+          icon="download-outline"
+          variant="secondary"
+          isLoad={sub.isLoad}
+          disabled={!mdp}
+          onPress={onSub}
+        />
       </Card>
     </Section>
   );

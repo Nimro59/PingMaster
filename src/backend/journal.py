@@ -56,6 +56,7 @@ TYPES: Dict[str, Type] = {
     "deconnexion_partout": Type(False, "Autres appareils déconnectés"),
     "compte_supprime": Type(False, "Compte supprimé"),
     "code_club_change": Type(True, "Code d'invitation du club changé"),
+    "sauvegarde": Type(True, "Sauvegarde des données du club téléchargée"),
     "tache_refusee": Type(True, "Jeton de la tâche quotidienne refusé"),
     "erreur_interne": Type(False, "Erreur interne du serveur"),
     "fftt_refus": Type(True, "Accès à l'API de la FFTT refusé"),

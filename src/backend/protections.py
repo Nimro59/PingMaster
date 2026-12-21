@@ -217,6 +217,7 @@ REGLES: List[Regle] = [
     Regle("message", ("POST",), re.compile(r"/chat|/canaux/\d+/messages"), "compte", Seau(30, 5)),
     Regle("signalement", ("POST",), re.compile(r"/signalements"), "compte", Seau(5, 5 / 60)),
     Regle("sondage", ("POST",), re.compile(r"/sondages"), "compte", Seau(5, 10 / 60)),
+    Regle("invite", ("POST",), re.compile(r"/tournois/invite"), "compte", Seau(40, 2)),  # un appel à la FFTT chacun
 ]
 # Comptes créés dans tout le club : décomptés par la route d'inscription, à la création seulement (code club valide)
 INSCRIPTIONS = Seau(200, 200 / 1440)

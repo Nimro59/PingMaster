@@ -1,4 +1,4 @@
-import type { TypeLicence } from '@/types';
+import type { PhasePoints, TypeLicence, VD } from '@/types';
 
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const JOURS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
@@ -116,6 +116,15 @@ export function deltaLabel(d?: number | null) {
   return r > 0 ? `+${r}` : String(r || 0);
 }
 
+export const vdLabel = (x: VD) => `${x.victoires} V · ${x.defaites} D`;
+
+export const saisonLabel = (s: number) => `${s}/${String(s + 1).slice(2)}`;
+
+export const phaseNom = (p: Pick<PhasePoints, 'saison' | 'numero'>) => `phase ${p.numero} de ${saisonLabel(p.saison)}`;
+
+// « 2026-10 » to « oct. 2026 ».
+export const moisLabel = (m: string) => `${MOIS[num(m.slice(5)) - 1] ?? ''} ${m.slice(0, 4)}`.trim();
+
 export const TYPE_LABEL: Record<TypeLicence, string> = {
   competition: 'Compétition',
   loisir: 'Loisir',
@@ -160,12 +169,13 @@ export const placeLabel = (p: number) => (p === 1 ? '1er' : `${p}e`);
 export const critPlace = (rang: number | null) => (rang == null ? 'Non classé' : placeLabel(rang));
 
 export const tourDates = (dates: { niveau: string; date: string }[]) =>
-  dates
-    .map(x => {
-      const d = parseDay(x.date);
-      return `${d ? dayLabel(d) : x.date} (${x.niveau.toLowerCase()})`;
+  [...new Set(dates.map(x => x.date))]
+    .map(j => {
+      const d = parseDay(j);
+      const niveaux = dates.filter(x => x.date === j).map(x => x.niveau.toLowerCase());
+      return `${d ? dayLabel(d) : j} (${niveaux.join(', ')})`;
     })
-    .join(', ');
+    .join(' · ');
 
 export function whenLabel(jour?: string | null, heure?: string | null) {
   const d = parseDay(jour);

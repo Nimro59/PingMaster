@@ -3,6 +3,8 @@ import type { Evenement } from '@/types';
 import { saveText } from '@/utils/fichier';
 import { isHeure } from '@/utils/fmt';
 
+export type Rdv = Pick<Evenement, 'titre' | 'date' | 'heure' | 'lieu' | 'description'> & { id: number | string };
+
 const DUREE_H = 2;
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -23,7 +25,7 @@ function bornes(e: Pick<Evenement, 'date' | 'heure'>) {
 const clean = (s: string) => Array.from(s, c => ((c < ' ' && c !== '\n') || c === '\u007f' ? ' ' : c)).join('');
 const ics = (s: string) => clean(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
 
-function fichierIcs(e: Evenement, club: string) {
+function fichierIcs(e: Rdv, club: string) {
   const b = bornes(e);
   const quand = b.jour
     ? [`DTSTART;VALUE=DATE:${b.debut}`, `DTEND;VALUE=DATE:${b.fin}`]
@@ -45,7 +47,7 @@ function fichierIcs(e: Evenement, club: string) {
 
 // Android: Google Agenda opens prefilled (app or browser). Web, iPhone included: an .ics file for the phone's calendar.
 // Neither needs a native module.
-export async function addToCalendar(e: Evenement, club: string) {
+export async function addToCalendar(e: Rdv, club: string) {
   if (Platform.OS === 'web') {
     const nom = e.titre.replace(/[\\/:*?"<>|]/g, '').trim() || 'evenement';
     return saveText(`${nom}.ics`, fichierIcs(e, club), 'text/calendar');

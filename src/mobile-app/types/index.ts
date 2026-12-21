@@ -152,12 +152,14 @@ export type Phase = {
   fin: string;
 };
 
-// From the FFTT: progression = monthly points minus the official points of the phase; fftt_id opens the FFTT card
-// (licence validated this season).
+// From the FFTT: progression = monthly points minus the official points of the phase, mois and saison = gap over the
+// month and the season; fftt_id opens the FFTT card (licence validated this season).
 export type Sportif = {
   classe: boolean;
   clt: number | null;
   progression: number | null;
+  mois: number | null;
+  saison: number | null;
   fftt_id: string | null;
 };
 
@@ -234,6 +236,8 @@ export type JoueurFFTT = {
   sexe: string | null;
   classe: boolean;
   progression: number | null;
+  mois: number | null;
+  saison: number | null;
 };
 
 export type JoueursFFTT = {
@@ -244,26 +248,64 @@ export type JoueursFFTT = {
   joueurs: JoueurFFTT[];
 };
 
+export type GainFFTT = { id: string; prenom: string; nom: string; ecart: number };
+
+export type ClubFFTT = {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  phase: Phase;
+  licencies: number;
+  competition: number;
+  loisir: number;
+  hommes: number;
+  femmes: number;
+  categories: { libelle: string; joueurs: number }[];
+  classements: { clt: number; joueurs: number }[];
+  moyenne: number | null;
+  mediane: number | null;
+  progressions: Record<'mois' | 'progression' | 'saison', GainFFTT[]>;
+};
+
+// validee: counted by the FFTT, with its points; perf = beat a better ranked player, contre = lost to a lower ranked one.
 export type PartieFFTT = {
   date: string | null;
   adversaire: string;
   classement: string;
+  clt: number | null;
   epreuve: string;
   victoire: boolean;
   forfait: boolean;
+  validee: boolean;
   points: number | null;
   coefficient: number | null;
+  perf: 'perf' | 'contre' | null;
 };
 
+export type VD = { victoires: number; defaites: number };
+
+// attente: matches played since the last monthly situation (null when the validated ones are unavailable).
+export type AnalyseFFTT = {
+  perfs: number;
+  contres: number;
+  belle: { date: string | null; adversaire: string; clt: number; epreuve: string } | null;
+  attente: (VD & { parties: number }) | null;
+  adversaires: (VD & { nom: string; clt: number | null })[];
+  epreuves: (VD & { epreuve: string })[];
+  mois: (VD & { mois: string; points: number | null })[];
+};
+
+// propose: classement the FFTT would give from the monthly situation; rangs.mois: places won over the month.
 export type FicheFFTT = JoueurFFTT & {
   type_licence: TypeLicence | null;
   officiels: number | null;
   initiaux: number | null;
-  saison: number | null;
-  rangs: { departement: number | null; region: number | null; national: number | null } | null;
+  propose: number | null;
+  rangs: { departement: number | null; region: number | null; national: number | null; mois: number | null } | null;
   phases: PhasePoints[];
   parties: PartieFFTT[];
-  bilan: { victoires: number; defaites: number };
+  bilan: VD;
+  analyse: AnalyseFFTT;
   club: string;
   source: 'FFTT';
   maj: string;
@@ -271,6 +313,9 @@ export type FicheFFTT = JoueurFFTT & {
   phase: Phase;
   criterium: CritTour[] | null;
 };
+
+// Guest of an internal tournament, found from the licence number the organiser typed (never kept).
+export type InviteFFTT = { nom: string; club: string; points: number | null; source: 'FFTT' };
 
 export type EtatFFTT = {
   configure: boolean;
@@ -281,6 +326,9 @@ export type EtatFFTT = {
   derniere_erreur: string | null;
   numero: boolean;
   interne?: boolean;
+  adversaires?: boolean;
+  reponses?: number;
+  fin?: string;
 };
 
 // Public team pages (FFTT, no account): club teams, their poule, the sheets of the club's played matches.
@@ -295,7 +343,24 @@ export type EquipeFFTTBase = {
   numero: number | null;
 };
 
-export type EquipeFFTT = EquipeFFTTBase & { championnat: Championnat | null; rang: number | null; pts: number | null };
+// A match seen from one of its teams; id opens its sheet (played, and readable here).
+export type MatchFFTT = {
+  id: string | null;
+  journee: number;
+  date: string | null;
+  heure: string | null;
+  domicile: boolean;
+  adversaire: string;
+  score_pour: number | null;
+  score_contre: number | null;
+};
+
+export type EquipeFFTT = EquipeFFTTBase & {
+  championnat: Championnat | null;
+  rang: number | null;
+  pts: number | null;
+  rencontres: MatchFFTT[];
+};
 
 export type EquipesFFTT = { club: string; source: 'FFTT'; maj: string; equipes: EquipeFFTT[] };
 
@@ -328,6 +393,33 @@ export type PouleFFTT = EquipeFFTTBase & {
   maj: string;
   classement: LignePoule[];
   rencontres: RencontreFFTT[];
+};
+
+// joueurs: seen on its earlier sheets (null unless the server may read them, FFTT_ADVERSAIRES).
+export type AdversaireFFTT = MatchFFTT & {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  equipe: EquipeFFTTBase;
+  equipes: number;
+  rang: (Omit<LignePoule, 'club'> & { pf: number | null; pg: number | null; pp: number | null }) | null;
+  resultats: MatchFFTT[];
+  joueurs: { nom: string; points: number | null; rencontres: number }[] | null;
+  incomplet: boolean;
+};
+
+export type BilanLigne = VD & { rencontres: number; doubles_v: number; doubles_d: number; perfs: number };
+
+// Read from the match sheets, a few at a time: incomplet until they are all in.
+export type BilanFFTT = {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  feuilles: number;
+  lues: number;
+  incomplet: boolean;
+  equipes: (EquipeFFTTBase & { championnat: Championnat })[];
+  joueurs: (BilanLigne & { id: string | null; nom: string; equipes: (BilanLigne & { cle: string })[] })[];
 };
 
 export type FeuilleFFTT = {
@@ -370,6 +462,12 @@ export type CriteriumFFTT = {
   prochain: CritProchain | null;
   incomplet: boolean;
   joueurs: { id: string | null; nom: string; prenom: string; tours: CritTour[] }[];
+  generaux: {
+    division: string;
+    libelle: string;
+    niveau: string;
+    joueurs: { rang: number | null; nom: string; points: number | null }[];
+  }[];
 };
 
 export type LigneCrit = {
@@ -394,6 +492,16 @@ export type TourCritFFTT = {
   niveau: string;
   classement: LigneCrit[];
   parties: { phase: string; vainqueur: string; perdant: string; forfait: boolean; club: 'vainqueur' | 'perdant' }[];
+};
+
+// General classement of a division (the FFTT publishes only some of them).
+export type GeneralCritFFTT = {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  division: string;
+  niveau: string;
+  classement: LigneCrit[];
 };
 
 export type CritAccueil = {
@@ -868,7 +976,7 @@ export type RencontreDetail = Rencontre & {
   sans_accord?: string[];
   alertes?: Alerte[];
   fftt?: { equipe: string; rencontre: string | null; feuille: boolean } | null;
-  salle?: { nom: string | null; adresse: string | null } | null;
+  salle?: { nom: string | null; adresse: string | null; lat: number | null; lon: number | null; km: number | null } | null;
 };
 
 export type Suggestion = { joueurs: number[]; alertes: Alerte[] };
@@ -918,6 +1026,20 @@ export type Candidat = Statuts & {
 };
 
 export type Candidats = { joueurs: Candidat[]; compo: { joueur_id: number; statut: Convoc }[]; alertes: Alerte[] };
+
+// prevu: published line-up of a match to come, not counted yet.
+export type BrulageJoueur = {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  points: number | null;
+  championnat: Championnat;
+  equipe: number | null;
+  brule_en: number | null;
+  matchs: { journee: number; numero: number; prevu: boolean }[];
+};
+
+export type Brulage = PhaseRef & { seuil: number | null; joueurs: BrulageJoueur[] };
 
 export type MaDispo = { journee: number; statut: Dispo; commentaire: string | null };
 
@@ -971,6 +1093,16 @@ export type MaRencontre = Rencontre & {
   mes: { joueur_id: number; prenom: string; dispo: Dispo | null }[];
 };
 
+export type MesPoints = {
+  joueur_id: number;
+  prenom: string;
+  id: string;
+  points: number | null;
+  clt: number | null;
+  mois: number | null;
+  progression: number | null;
+};
+
 export type Accueil = {
   a_faire: {
     dispos: number;
@@ -986,6 +1118,7 @@ export type Accueil = {
   non_lus: { annonces: number; messages: number };
   salle: { etat: SalleEtat | null; annoncer: boolean };
   criterium: CritAccueil | null;
+  points?: MesPoints[];
 };
 
 export type SalleEtat = { statut: 'ouverte' | 'fermee'; message: string | null; le: string; par: string };
@@ -994,7 +1127,7 @@ export type Salle = { etat: SalleEtat | null; annoncer: boolean; gerer: boolean;
 
 export type SansAccord = { joueur_id: number; prenom: string; nom: string; categorie: string | null; refus: boolean };
 
-// Statuses only: no document and no medical detail is ever stored.
+// Statuses only: no document and no medical detail is ever stored. licence_fftt: validated by the FFTT, nothing to tick.
 export type DossierEtat = {
   licence: boolean;
   cotisation: boolean;
@@ -1002,6 +1135,7 @@ export type DossierEtat = {
   autorisation: boolean | null;
   complet: boolean;
   manque: string[];
+  licence_fftt?: boolean;
 };
 
 type Image = { image: boolean | null; image_source: 'app' | 'papier' | null; image_le: string | null };

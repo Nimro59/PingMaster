@@ -121,6 +121,7 @@ function RootStack() {
         <Stack.Screen name="compo/[id]" />
         <Stack.Screen name="dispos" />
         <Stack.Screen name="championnat" />
+        <Stack.Screen name="brulage" />
       </Stack.Protected>
       <Stack.Protected guard={isAuth}>
         <Stack.Screen name="mdp" />
@@ -131,13 +132,17 @@ function RootStack() {
       <Stack.Screen name="confidentialite" />
       <Stack.Screen name="installer" />
       <Stack.Screen name="analyse" />
+      <Stack.Screen name="public/club" />
       <Stack.Screen name="public/joueurs" />
       <Stack.Screen name="public/joueur/[id]" />
       <Stack.Screen name="public/equipes" />
       <Stack.Screen name="public/equipe/[id]" />
+      <Stack.Screen name="public/adversaire/[id]" />
+      <Stack.Screen name="public/bilan" />
       <Stack.Screen name="public/rencontre/[id]" />
       <Stack.Screen name="public/criterium" />
       <Stack.Screen name="public/criterium/[id]" />
+      <Stack.Screen name="public/criterium/division/[id]" />
     </Stack>
   );
 }

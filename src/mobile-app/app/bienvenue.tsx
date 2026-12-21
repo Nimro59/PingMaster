@@ -11,6 +11,7 @@ import { Screen } from '@/components/ui/Screen';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { Toggle } from '@/components/ui/Toggle';
 import { InstallCard } from '@/components/club/InstallCard';
+import { LiensFFTT } from '@/components/fftt/Liens';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { MIN_MDP } from '@/hooks/useMdp';
 import { useSession } from '@/hooks/useSession';
@@ -168,15 +169,10 @@ export default function Bienvenue() {
               ? 'Mot de passe oublié ? Demande à un administrateur du club un mot de passe temporaire (valable 72 heures).'
               : 'Ton compte sera rattaché au club. Tu pourras ensuite le relier à ta licence.'}
           </Text>
-          <Text style={[s.link, s.help]} accessibilityRole="link" onPress={() => router.push('/public/joueurs')}>
-            Voir les joueurs du club et leurs points FFTT
-          </Text>
-          <Text style={[s.link, s.help]} accessibilityRole="link" onPress={() => router.push('/public/equipes')}>
-            Voir les équipes du club, leurs poules et leurs résultats
-          </Text>
-          <Text style={[s.link, s.help]} accessibilityRole="link" onPress={() => router.push('/public/criterium')}>
-            Voir le critérium fédéral des joueurs du club
-          </Text>
+          <View style={s.fftt}>
+            <Text style={[txt.caption, s.help]}>Sans compte : le club à la FFTT</Text>
+            <LiensFFTT isCenter />
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>
@@ -201,4 +197,5 @@ const s = StyleSheet.create({
   consent: { gap: sp.md },
   link: { color: C.primary, fontWeight: '700' },
   help: { textAlign: 'center' },
+  fftt: { gap: sp.sm, alignItems: 'center' },
 });

@@ -43,15 +43,15 @@ def par_points(j: dict):
 
 def _sportif(cursor, club_id: int, joueurs: List[dict]) -> Optional[str]:
     """Données FFTT de chaque joueur : points, classé ou non, classement (points officiels de la phase), progression
-    depuis le début de la phase, identifiant de la fiche FFTT (licence validée cette saison). Renvoie la date de
-    réception, None si les données sont indisponibles."""
+    depuis le début de la phase, sur le mois et sur la saison, identifiant de la fiche FFTT (licence validée cette saison).
+    Renvoie la date de réception, None si les données sont indisponibles."""
     par_licence, recu = smartping.officiels(cursor, club_id)
     for j in joueurs:
         o = par_licence.get(cle_licence(j["licence"])) if j["licence"] else None
         j["points"] = o["points"] if o else None
         classe = est_classe(j)
         j.update(classe=classe, clt=o["clt"] if o and classe else (clt(j["points"]) if classe else None),
-                 progression=o["progression"] if o and classe else None,
+                 **{k: o[k] if o and classe else None for k in ("progression", "mois", "saison")},
                  fftt_id=o["id"] if o and o["actif"] else None)
     return recu
 
@@ -112,7 +112,7 @@ def get_classement(u: dict = Depends(utilisateur_courant)):
         "maj": maj,
         "joueurs": [vue.filtrer({
             **{k: j[k] for k in ("id", "nom", "prenom", "points", "categorie", "sexe", "classe", "clt", "progression",
-                                 "fftt_id")},
+                                 "mois", "saison", "fftt_id")},
             "assiduite": stats.get(j["id"]),
         }) for j in sorted(joueurs, key=par_points)],
     }

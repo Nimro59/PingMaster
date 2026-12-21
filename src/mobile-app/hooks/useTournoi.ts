@@ -3,7 +3,8 @@ import { useCallback, useState } from 'react';
 import { POLL } from '@/constants/config';
 import { api, errMsg, useApi } from '@/hooks/useApi';
 import { byName } from '@/hooks/usePlayers';
-import type { Joueur, Match, Palmares, Participant, Statut, Tableau, Tournoi, TournoiDetail } from '@/types';
+import { act as submit } from '@/hooks/useSubmit';
+import type { InviteFFTT, Joueur, Match, Palmares, Participant, Statut, Tableau, Tournoi, TournoiDetail } from '@/types';
 import { ask, tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
 
@@ -111,6 +112,9 @@ export function freePlayers(list: Joueur[], parts: Participant[]) {
   const taken = new Set(parts.flatMap(p => [p.joueur_id, p.joueur2_id]));
   return list.filter(j => !taken.has(j.id)).sort(byName);
 }
+
+export const findGuest = (licence: string) =>
+  submit(() => api.post<InviteFFTT>('/tournois/invite', { licence }), 'Joueur non trouvé');
 
 export function formatLabel(t: Tournoi) {
   return [

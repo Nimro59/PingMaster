@@ -15,6 +15,7 @@ import entrainements
 import equipes_fftt
 import push
 import smartping
+import suivi_fftt
 import vie
 import journal
 from routers import licencies
@@ -31,7 +32,7 @@ def taches_quotidiennes(request: Request, x_tasks_token: Optional[str] = Header(
     l'agenda (veille), anonymisation des joueurs inactifs depuis 3 saisons, reçus en attente, tickets de plus de 24 h,
     appareils inutiles, réponses FFTT de plus de 24 h, registre des licenciés tenu par la FFTT (FFTT_REGISTRE=1),
     équipes et calendrier du championnat d'après la FFTT, avec le cache du jour (classements, feuilles) ; critérium
-    fédéral (repères, tours dans l'agenda, rappel de la veille, résultats).
+    fédéral (repères, tours dans l'agenda, rappel de la veille, résultats) ; points FFTT du mois à chaque joueur.
     La réponse s'affiche dans le journal GitHub : elle ne contient que des compteurs. Idempotente."""
     secret = (os.getenv("TASKS_TOKEN") or "").strip()
     # Indispensable : compare_digest(b"", b"") vaut vrai, un en-tête vide ouvrirait la route
@@ -45,10 +46,11 @@ def taches_quotidiennes(request: Request, x_tasks_token: Optional[str] = Header(
         raise HTTPException(status_code=401, detail="Jeton de tâche invalide.")
     try:
         journal.purger()
-        return {"seances_creees": entrainements.generer_clubs(), **championnat.rappels(),
-                "rappels_agenda": vie.rappels_agenda(), "anonymises": vie.anonymiser(), **push.quotidien(),
-                "fftt_purges": smartping.purger(), **_registre(), **equipes_fftt.quotidien(),
-                **criterium.quotidien()}
+        with smartping.renouveler():
+            return {"seances_creees": entrainements.generer_clubs(), **championnat.rappels(),
+                    "rappels_agenda": vie.rappels_agenda(), "anonymises": vie.anonymiser(), **push.quotidien(),
+                    "fftt_purges": smartping.purger(), **_registre(), **equipes_fftt.quotidien(),
+                    **criterium.quotidien(), **suivi_fftt.quotidien()}
     except Exception as e:
         # Comme les tâches de fond : la classe seulement, le message pourrait contenir un jeton
         print(f"[notif] échec de la tâche quotidienne : {type(e).__name__}")

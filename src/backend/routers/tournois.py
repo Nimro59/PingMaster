@@ -3,10 +3,10 @@ appel des matchs sur les tables, classement final, annonce et palmarès."""
 import itertools
 import math
 import string
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Annotated, Dict, Iterable, List, Optional, Set, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 import entrainements as ent
 import push
@@ -56,6 +56,10 @@ class InscriptionModel(BaseModel):
     partenaire_id: Optional[int] = None
     nom_invite2: Optional[str] = Field(default=None, max_length=80)
     points2: int = 500
+
+
+class InviteModel(BaseModel):
+    licence: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{4,10}$")]
 
 
 class ScoreModel(BaseModel):
@@ -760,6 +764,21 @@ def get_palmares(u: dict = Depends(utilisateur_courant)):
         conn.close()
     joueurs = sorted(bilan.values(), key=lambda b: (-b["titres"], -b["finales"], -b["podiums"], b["nom"]))
     return {"tournois": tournois, "joueurs": joueurs}
+
+
+@router.post("/tournois/invite")
+def chercher_invite(data: InviteModel, u: dict = Depends(exiger("entraineur"))):
+    """Nom, club et points FFTT d'un invité d'après son numéro de licence, pour remplir son inscription (chacun reste
+    modifiable). Le numéro est envoyé dans le corps, jamais dans l'adresse (les journaux la gardent) ; rien n'est
+    enregistré."""
+    try:
+        j = smartping.invite(data.licence)
+    except smartping.Indisponible as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Licence inconnue de la FFTT : saisis le nom et les points.") from None
+    points = None if j["points"] is None else min(POINTS_INVITE, max(0, math.floor(j["points"] + 0.5)))
+    return {"nom": f"{j['prenom']} {j['nom']}".strip()[:80], "club": j["club"], "points": points, "source": "FFTT"}
 
 
 @router.post("/tournois/inscription")
