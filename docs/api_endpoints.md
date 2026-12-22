@@ -2,11 +2,11 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.14.0 |
+| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux et messages privés : membres, droits, non-lus), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
+| **Version** | 1.17.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
-| **Dernière mise à jour** | 16 décembre 2026 (lot 11) |
+| **Dernière mise à jour** | 22 décembre 2026 (lot 14) |
 
 ## Sommaire
 
@@ -19,7 +19,7 @@
 7. [Entraînements, présences et assiduité](#7-entraînements-présences-et-assiduité)
 8. [Championnat par équipes](#8-championnat-par-équipes)
 9. [Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers, tenues, sondages, signalements](#9-vie-du-club--accueil-annonces-agenda-documents-annuaire-dossiers-tenues-sondages-signalements)
-10. [Messagerie par canaux](#10-messagerie-par-canaux)
+10. [Messagerie : canaux et messages privés](#10-messagerie--canaux-et-messages-privés)
 11. [Tournois internes](#11-tournois-internes)
 12. [Scores en direct](#12-scores-en-direct)
 13. [Correspondance écrans de l'application ↔ routes](#13-correspondance-écrans-de-lapplication--routes)
@@ -36,7 +36,7 @@ Toutes les requêtes et réponses sont en JSON (`Content-Type: application/json`
 
 ### Authentification
 
-* **Routes publiques** : `GET /`, `POST /auth/inscription`, `POST /auth/connexion`, `GET /public/joueurs` et `GET /public/joueurs/{id}` (§15) (ainsi que `/docs`, `/redoc`, `/openapi.json`). **Toutes les autres routes exigent un jeton.**
+* **Routes publiques** : `GET /`, `POST /auth/inscription`, `POST /auth/connexion` et toutes les routes `GET /public/…` (données de la FFTT, §15) (ainsi que `/docs`, `/redoc`, `/openapi.json`). **Toutes les autres routes exigent un jeton**, sauf `POST /appareils/retrait` et la tâche quotidienne (§14).
 * **En-tête** : `Authorization: Bearer <jeton>`.
 * **Jeton** : JWT signé HS256 avec la variable d'environnement `JWT_SECRET`, valable **30 jours**. Contenu : `{"sub": "<id du compte>", "ver": <jeton_version>, "exp": <expiration>}`. Il est délivré par `POST /auth/inscription`, `POST /auth/connexion` et renouvelé par `POST /moi/mdp` et `POST /moi/deconnexion`.
 * **Jeton refusé (401)** s'il est absent, mal formé, mal signé ou expiré, si le compte n'existe plus ou est désactivé, ou si `ver` ne correspond plus à `utilisateurs.jeton_version`. Cette version augmente lors d'un changement de mot de passe, d'un mot de passe temporaire, de « Déconnecter mes autres appareils » ou d'une désactivation : toutes les sessions ouvertes du compte sont alors déconnectées. Elle n'est jamais réécrite avec une valeur relue : toujours `jeton_version = jeton_version + 1` en SQL, pour que deux actions simultanées ferment chacune les sessions.
@@ -62,13 +62,14 @@ Une seule règle, `comptes.Regard`, décide de ce qu'un compte voit des joueurs,
 | Nom, prénom, sexe, catégorie, points, classement, progression, tournois | ✓ | ✓ | ✓ | ✓ |
 | Assiduité d'un adulte (catégorie `S` ou `V40` à `V90`) | ✓ | ✓ | ✓ | ✓ |
 | Assiduité d'un mineur (`P` à `J4`) ou d'un joueur de catégorie inconnue | ✗ | ✓ | ✓ | ✓ |
+| Détail des présences (`presences` : statuts, mois par mois, motifs), mineur ou adulte | ✗ | ✓ | ✓ | ✓ |
 | Numéro et type de licence (`licence`, `type_licence`) | ✗ | ✓ | ✗ | ✓ |
 | Fiche d'un joueur inactif | ✗ | ✓ | ✗ | ✓ |
 
 * **Un champ masqué est une clé absente** de l'objet JSON, jamais `null`. `null` garde son sens : valeur inconnue (ex. `"assiduite": null` = jamais pointé).
 * `GET /joueurs` et `GET /joueur/{nom}` : `licence` et `type_licence` absents pour les autres membres. Avant le lot 2, ces routes renvoyaient les numéros de licence à tous les comptes.
 * `GET /classement` : `assiduite` absente selon la règle (cette réponse ne contient ni licence ni type).
-* `GET /joueurs/{id}` : les trois règles ; un joueur inactif non visible répond `404`.
+* `GET /joueurs/{id}` : toutes ces règles ; un joueur inactif non visible répond `404`.
 * `GET /stats/assiduite` : un joueur dont l'assiduité ou la fiche est masquée est **retiré de la liste**.
 * Les routes réservées au bureau (`/admin/licencies…`, `/admin/rattachements`) montrent tout.
 
@@ -102,7 +103,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.8.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.17.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 
@@ -114,8 +115,8 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 Club    = { id, nom, numero_affiliation: str|null, ville: str|null, salle_nom: str|null, salle_adresse: str|null }
 Lien    = { id, joueur_id, nom, prenom, lien: "moi"|"enfant", statut: "en_attente"|"valide"|"refuse" }
 Equipe  = { id, nom, numero, capitaine: bool }
-Moi     = { id, email, prenom, nom, role, telephone: str|null, annuaire: bool, doit_changer_mdp: bool, club: Club,
-            joueurs: Lien[], equipes: Equipe[] }
+Moi     = { id, email, prenom, nom, role, telephone: str|null, annuaire: bool, prive: bool, doit_changer_mdp: bool,
+            club: Club, joueurs: Lien[], equipes: Equipe[] }
 Session = { jeton: str, appareil: str, utilisateur: Moi }
 ```
 
@@ -130,7 +131,7 @@ Dans `Lien`, `nom` et `prenom` sont ceux du **licencié** rattaché. `equipes` :
 | `POST` | `/auth/inscription` | public | `{"email": "lea@exemple.fr", "mdp": "8 caractères min.", "prenom": "Léa", "nom": "Martin", "code_club": "…", "consentement": true}` | `Session` |
 | `POST` | `/auth/connexion` | public | `{"email": "lea@exemple.fr", "mdp": "…", "appareil"?: "jeton d'appareil"}` | `Session` |
 | `GET` | `/moi` | membre | — | `Moi` |
-| `PATCH` | `/moi` | membre | `{"prenom"?: "…", "nom"?: "…", "telephone"?: "06 12 34 56 78", "annuaire"?: true}` | `Moi` |
+| `PATCH` | `/moi` | membre | `{"prenom"?: "…", "nom"?: "…", "telephone"?: "06 12 34 56 78", "annuaire"?: true, "prive"?: true}` | `Moi` |
 | `POST` | `/moi/mdp` | membre | `{"ancien": "…", "nouveau": "8 caractères min."}` | `{"jeton": "…"}` |
 | `POST` | `/moi/deconnexion` | membre | — | `{"jeton": "…"}` |
 | `POST` | `/moi/joueurs` | membre | `{"joueurs": [{"joueur_id": 12, "lien": "moi"}, {"joueur_id": 31, "lien": "enfant"}]}` | `Moi` |
@@ -139,7 +140,7 @@ Dans `Lien`, `nom` et `prenom` sont ceux du **licencié** rattaché. `equipes` :
 | `GET` | `/moi/suivi` | membre | — | `{"saison", "licencies": SuiviLicencie[]}` (§9) |
 | `PUT` | `/moi/droit-image/{joueur_id}` | membre (voir §9) | `{"autorise": true}` | `SuiviLicencie` |
 
-**`PATCH /moi`** (téléphone et annuaire, lot 7) : `telephone` facultatif (espaces en trop retirés, 8 à 21 chiffres, espaces, points ou tirets, `+` en tête ; sinon `400` « Numéro de téléphone invalide. ») ; chaîne vide = numéro effacé, et le compte sort de l'annuaire. `annuaire: true` sans numéro : `400` « Ajoute d'abord ton numéro de téléphone. ».
+**`PATCH /moi`** (téléphone et annuaire, lot 7) : `telephone` facultatif (espaces en trop retirés, 8 à 21 chiffres, espaces, points ou tirets, `+` en tête ; sinon `400` « Numéro de téléphone invalide. ») ; chaîne vide = numéro effacé, et le compte sort de l'annuaire. `annuaire: true` sans numéro : `400` « Ajoute d'abord ton numéro de téléphone. ». `prive` (lot 14, vrai par défaut) : accepte les messages privés (§10).
 
 **`POST /auth/inscription`** — contrôles dans cet ordre :
 
@@ -189,7 +190,7 @@ Le nouveau mot de passe doit suivre la règle du §1 et différer de l'actuel (`
 
 **`DELETE /moi/joueurs/{lien_id}`** — retire un rattachement du compte (`404` s'il n'appartient pas au compte).
 
-**`DELETE /moi`** (suppression du compte, RGPD) — mauvais mot de passe : `400` ; dernier administrateur actif : `409` « Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte. ». Effets : rattachements, lectures et suivis de canaux, réponses aux événements et directs du compte supprimés, annonces et messages du compte anonymisés (`auteur` = « Ancien membre », `auteur_id` = `null`), auteur de ses imports de licenciés mis à `null` (`imports.utilisateur_id`), compte supprimé. Les fiches licenciés (`joueurs`) sont conservées. L'e-mail peut ensuite servir à une nouvelle inscription.
+**`DELETE /moi`** (suppression du compte, RGPD) — mauvais mot de passe : `400` ; dernier administrateur actif : `409` « Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte. ». Effets : rattachements, lectures et suivis de canaux, réponses aux événements et directs du compte supprimés, conversations privées et blocages effacés (chez l'autre membre aussi), annonces et messages des canaux anonymisés (`auteur` = « Ancien membre », `auteur_id` = `null`), auteur de ses imports de licenciés mis à `null` (`imports.utilisateur_id`), compte supprimé. Les fiches licenciés (`joueurs`) sont conservées. L'e-mail peut ensuite servir à une nouvelle inscription.
 
 ---
 
@@ -203,9 +204,10 @@ Le nouveau mot de passe doit suivre la règle du §1 et différer de l'actuel (`
 | `POST` | `/admin/utilisateurs/{id}/mdp-temporaire` | admin | — | `{"mdp_temporaire": "Ab3kPq7xYz", "expire_le": "2026-12-17T09:00:00Z"}` |
 | `GET` | `/admin/rattachements` | bureau | `?statut=en_attente` (défaut), `valide`, `refuse` ou `tous` | `Rattachement[]` |
 | `POST` | `/admin/rattachements/{id}/valider` | bureau | `{"accepte": true}` | `{"statut": "valide"}` ou `{"statut": "refuse"}` |
-| `GET` | `/admin/club` | admin | — | `Club` + `{"code_defini": bool}` |
+| `GET` | `/admin/club` | admin | — | `Club` + `{"code_defini": bool, "sauvegarde": "AAAA-MM-JJTHH:MM:SSZ"|null}` (dernier téléchargement) |
 | `PUT` | `/admin/club` | admin | `{"nom": "J.S. Ouroux TT", "numero_affiliation"?: "…", "ville"?: "…", "salle_nom"?: "…", "salle_adresse"?: "…"}` | `Club` |
 | `POST` | `/admin/club/code` | admin | `{"code": "6 caractères min."}` | `{"status": "ok"}` |
+| `POST` | `/admin/sauvegarde` | admin | `{"mdp": "…"}` (celui de l'admin) | Fichier `pingmaster-AAAA-MM-JJ.json` |
 
 ```text
 Compte       = { id, email, prenom, nom, role, actif: bool, cree_le: str, derniere_connexion: str|null, joueurs: Lien[] }
@@ -220,6 +222,7 @@ Rattachement = { id, utilisateur_id, utilisateur: "Prénom Nom", email, joueur_i
 * **`POST /admin/rattachements/{id}/valider`** : enregistre `valide_par` et `valide_le`. Accepter un lien `moi` répond `409` si un **autre** lien `moi` validé existe déjà pour ce licencié (« Ce licencié est déjà rattaché à un autre compte. ») ou si le compte demandeur a déjà un autre lien `moi` validé (« Ce compte est déjà rattaché à son propre licencié. », cas d'une ancienne demande refusée puis ré-acceptée).
 * **`PUT /admin/club`** remplace toutes les informations : `nom` obligatoire (1 à 80 caractères), autres champs facultatifs (200 caractères au plus, chaîne vide ou absente = `null`).
 * **`POST /admin/club/code`** : le code (6 à 64 caractères) est stocké **haché** (bcrypt, sans tenir compte de la casse) et n'est jamais renvoyé ; l'ancien code cesse aussitôt de fonctionner.
+* **`POST /admin/sauvegarde`** (lot 13, `sauvegarde.py`) : les données du club dans un fichier JSON, toutes les tables lues au même instant. Absents du fichier : mots de passe et code du club, motifs d'absence, **messages privés** et blocages, jetons d'envoi, journal de sécurité, données de la FFTT ; un vote anonyme n'y est qu'un total. Mauvais mot de passe : `400` ; plus de 5 par heure : `429` ; base de plusieurs clubs : `409`. Chaque téléchargement est noté au journal (`sauvegarde`, alerte aux admins). **Remise en place** dans une base neuve : `python sauvegarde.py pingmaster-AAAA-MM-JJ.json` dans `src/backend` (tout ou rien ; refusée si la base contient déjà des comptes ou des licenciés ; un mot de passe temporaire de 72 h est affiché pour un admin, qui en crée pour les autres).
 
 ---
 
@@ -231,6 +234,7 @@ Rattachement = { id, utilisateur_id, utilisateur: "Prénom Nom", email, joueur_i
 | `GET` | `/joueur/{nom}` | membre | Premier joueur actif du club dont le nom contient `nom` (sans tenir compte de la casse) : `Joueur`. Aucun : `404`. | `nom` dans l'URL |
 | `GET` | `/classement` | membre | Classement du club en une seule requête : joueurs actifs avec points, classement et progression de la FFTT, et assiduité. Même ordre que `GET /joueurs` (puis prénom). | — |
 | `GET` | `/joueurs/{id}` | membre | Fiche d'un joueur : `Fiche`. `404` « Joueur introuvable » : autre club, ou joueur inactif non visible (§1). | `id` dans l'URL |
+| `GET` | `/face-a-face?a=&b=` | membre | Parties de deux joueurs du club l'un contre l'autre dans ses tournois internes (simples, hors forfaits), vues du premier, les plus récentes d'abord : `{"parties": [{"tournoi", "date", "score": [3, 1], "victoire"}]}` ; liste vide si l'un des deux est inconnu. Complément, réservé aux membres, de `GET /public/duel` (§15). | `a`, `b` : identifiants FFTT |
 | `POST` | `/joueur/ajouter` | bureau | Ajoute un joueur au club. Licence facultative mais unique (`400` « Cette licence existe déjà. ») ; vide = `null`. Pas de points (lot 10 : ceux de la FFTT, d'après la licence ; un champ `points` envoyé est ignoré). `club` vaut par défaut le nom du club (table `club`). `sexe` et `categorie` sont enregistrés tels quels, sans contrôle (contrairement à `POST /admin/licencies`, §6). | `{"licence": "1234567", "nom": "DUPONT", "prenom": "Léa", "sexe"?: "F", "categorie"?: "B2", "type_licence"?: "competition"}` (`type_licence` : `competition`, `loisir` ou `non_licencie` ; une ancienne valeur comme `traditionnelle` donne `422`) |
 | `POST` | `/match` | membre | **Retirée au lot 7** : `410` « Les matchs libres ne sont plus enregistrés : les points des joueurs viennent de la FFTT. ». La table `matchs` garde les anciens matchs. | — |
 | `GET` | `/joueur/{id}/historique` | membre | **Retirée au lot 7** (statistiques des matchs libres) : `410`, même message. | — |
@@ -243,10 +247,14 @@ Joueur     = { id, licence?: str|null, nom, prenom, points: float|null, club, se
 Phase      = { saison: int, numero: 1|2, debut: "AAAA-MM-JJ", fin: "AAAA-MM-JJ" }
 Assiduite  = { total: int, present: int, pourcentage: int }
 Classe     = { id, nom, prenom, points: float|null, categorie: str|null, sexe: "M"|"F"|null, classe: bool,
-               clt: int|null, progression: float|null, fftt_id: str|null, assiduite?: Assiduite|null }
+               clt: int|null, progression: float|null, mois: float|null, saison: float|null, fftt_id: str|null,
+               assiduite?: Assiduite|null }
 Classement = { phase: Phase, maj: "AAAA-MM-JJTHH:MM:SSZ"|null, joueurs: Classe[] }
-Fiche      = Joueur + { classe, clt, progression, fftt_id, rang: int|null, phase: Phase, maj,
-               assiduite?: Assiduite|null, tournois: [{ id, nom, date, status, place }], equipes: [] }
+Presences  = { present, absent, absent_prevenu, blesse, sans_reponse: int,
+               mois: [{ mois: "AAAA-MM", seances: int, pourcentage: int|null }], motifs: { <motif>: int } }
+Fiche      = Joueur + { classe, clt, progression, mois, saison, fftt_id, rang: int|null, phase: Phase, maj,
+               assiduite?: Assiduite|null, presences?: Presences|null,
+               tournois: [{ id, nom, date, status, place }], equipes: [] }
 ```
 
 `?` : clé absente quand le compte ne voit pas la donnée (§1).
@@ -256,14 +264,14 @@ Fiche      = Joueur + { classe, clt, progression, fftt_id, rang: int|null, phase
 * **`classe`** : `true` si le joueur est actif, a des points, et n'a ni licence `loisir` ni le type `non_licencie` (type inconnu accepté). Sinon `clt`, `progression` et `rang` valent `null`. Les joueurs non classés restent dans la liste (tri par assiduité).
 * **`clt`** : classement officiel, d'après les points officiels de la phase : centaines de points, 5 au minimum (`max(5, points // 100)`).
 * **Phases** : phase 1 du 1er juillet au 31 décembre, phase 2 du 1er janvier au 30 juin (`fftt.DEBUT_PHASES`). `saison` = année de début (2026 pour 2026-2027). La date du jour est prise en UTC.
-* **`progression`** = points mensuels − points officiels de la phase (`pointm − point`) ; `null` sans l'un des deux.
+* **`progression`** = points mensuels − points officiels de la phase (`pointm − point`) ; **`mois`** : écart avec la situation du mois précédent ; **`saison`** : écart avec les points du début de saison ; `null` sans l'un des deux termes (ou si le point de départ est 0 : licence plus récente).
 * **`fftt_id`** : identifiant FFTT du licencié (`idlicence`), qui ouvre sa fiche FFTT publique (§15) ; `null` si sa licence n'est pas validée cette saison ou s'il est inconnu de la FFTT.
 * **`maj`** : réception des données de la FFTT (UTC) ; `null` si elles sont indisponibles (non configurées, coupées, en panne depuis plus de 24 h) : les points valent alors `null` et le reste de la réponse est servi.
 * **`rang`** (fiche) : 1 + nombre de joueurs classés actifs ayant strictement plus de points (ex æquo au même rang).
 * Les points par phase, l'historique et les parties ne sont plus dans la fiche du club : fiche FFTT publique (§15, `fftt_id`). La table `points_historique` est vidée par la migration 13.
 * **`tournois`** (fiche) : tournois du club où le joueur est inscrit (seul ou en paire), du plus récent au plus ancien, avec sa `place` finale (`null` tant qu'il n'est pas classé).
 * **`equipes`** (fiche) : équipes de la saison en cours, de son effectif ou en renfort dans une composition, `[{id, nom, phase, division, titulaire (null : renfort), rencontres}]` (§8).
-* **`assiduite`** : `null` = jamais pointé ; clé absente = masquée (§1).
+* **`assiduite`** : `null` = jamais pointé ; clé absente = masquée (§1). **`presences`** (lot 14) : détail de la saison, pour l'encadrement, le joueur et ses parents seulement.
 
 Exemple de réponse de `GET /classement`, vue par un membre sans lien avec ces joueurs (l'assiduité de Léa, catégorie `B2`, est masquée) :
 
@@ -273,12 +281,12 @@ Exemple de réponse de `GET /classement`, vue par un membre sans lien avec ces j
   "maj": "2026-12-16T07:42:10Z",
   "joueurs": [
     { "id": 4, "nom": "MARTIN", "prenom": "Hugo", "points": 718.0, "categorie": "V40", "sexe": "M",
-      "classe": true, "clt": 7, "progression": 18.0, "fftt_id": "123456",
+      "classe": true, "clt": 7, "progression": 18.0, "mois": 6.5, "saison": 31.0, "fftt_id": "123456",
       "assiduite": { "total": 12, "present": 10, "pourcentage": 83 } },
     { "id": 7, "nom": "DUPONT", "prenom": "Léa", "points": 612.0, "categorie": "B2", "sexe": "F",
-      "classe": true, "clt": 6, "progression": 0.0, "fftt_id": "123789" },
+      "classe": true, "clt": 6, "progression": 0.0, "mois": 0.0, "saison": -4.0, "fftt_id": "123789" },
     { "id": 12, "nom": "PETIT", "prenom": "Zoé", "points": null, "categorie": "S", "sexe": "F",
-      "classe": false, "clt": null, "progression": null, "fftt_id": null, "assiduite": null }
+      "classe": false, "clt": null, "progression": null, "mois": null, "saison": null, "fftt_id": null, "assiduite": null }
   ]
 }
 ```
@@ -289,7 +297,7 @@ Exemple de réponse de `GET /joueurs/4`, vue par le même membre (ni `licence` n
 {
   "id": 4, "nom": "MARTIN", "prenom": "Hugo", "points": 718.0, "club": "J.S. Ouroux TT", "sexe": "M",
   "categorie": "V40", "actif": true,
-  "classe": true, "clt": 7, "progression": 18.0, "fftt_id": "123456", "rang": 1,
+  "classe": true, "clt": 7, "progression": 18.0, "mois": 6.5, "saison": 31.0, "fftt_id": "123456", "rang": 1,
   "phase": { "saison": 2026, "numero": 1, "debut": "2026-07-01", "fin": "2026-12-31" },
   "maj": "2026-12-16T07:42:10Z",
   "assiduite": { "total": 12, "present": 10, "pourcentage": 83 },
@@ -509,9 +517,10 @@ Seule la saison en cours est concernée ; sans cache, l'app garde les données s
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/championnat?saison=&phase=` | membre | Phase en cours par défaut. `{saison, phase, courante: {saison, phase}, equipes: [EquipeVue], convocations: [Convocation], dispos_a_donner, capitaine, journees: [{journee, date}]}` ; `EquipeVue.fftt` : place dans la poule d'après la FFTT (`RangFFTT` ou `null`). `convocations` : rencontres à venir dont la composition publiée compte un joueur du compte ; `dispos_a_donner` : couples (joueur du compte membre d'une équipe, journée à venir) sans réponse ; `journees` : première date de chaque journée, exempts exclus. Saison mal formée : `400` ou `422`. | — |
-| `GET` | `/equipes/{id}` | membre | `Equipe` + `{bilan, gere, joueurs: [{joueur_id, prenom, nom, points, categorie, titulaire, rencontres}], rencontres: [Rencontre]}` ; `rencontres` d'un joueur : feuilles où il figure dans cette équipe. Statuts `etranger`, `mute`, `mutation_exceptionnelle`, `club_quitte` : bureau et capitaines de la phase seulement. `fftt` : `RangFFTT + {classement: [{rang, equipe, joue, pts, vic, nul, def, club: bool}]}` (classement de la poule), `{cle}` seul si le classement n'est pas en cache, `null` sans équipe FFTT correspondante. | — |
-| `GET` | `/rencontres/{id}` | membre | `RencontreDetail`. La composition n'est visible qu'une fois publiée (brouillon : capitaine et bureau) ; le statut de chaque convocation : capitaine, bureau, et chacun pour ses joueurs. `fftt` : `{equipe (cle de l'équipe FFTT), rencontre (identifiant FFTT de la rencontre jouée, sinon null), feuille: bool (feuille en cache)}` ou `null` ; `salle` : rencontre à venir à l'extérieur sans lieu ni adresse, salle de l'adversaire déclarée à la FFTT `{nom, adresse}` (lue à la demande, jamais le correspondant du club), sinon `null`. | — |
+| `GET` | `/championnat?saison=&phase=` | membre | Phase en cours par défaut. `{saison, phase, courante: {saison, phase}, equipes: [EquipeVue], convocations: [Convocation], dispos_a_donner, capitaine, journees: [{journee, date}]}` ; `EquipeVue.fftt` : place dans la poule d'après la FFTT, goal-average et nombre d'équipes au même total de points (`RangFFTT` ou `null`) ; `EquipeVue.prochaine.adverse` : place de l'adversaire dans la même poule. `convocations` : rencontres à venir dont la composition publiée compte un joueur du compte ; `dispos_a_donner` : couples (joueur du compte membre d'une équipe, journée à venir) sans réponse ; `journees` : première date de chaque journée, exempts exclus. Saison mal formée : `400` ou `422`. | — |
+| `GET` | `/equipes/{id}` | membre | `Equipe` + `{bilan, gere, joueurs: [{joueur_id, prenom, nom, points, categorie, titulaire, rencontres}], rencontres: [Rencontre]}` ; `rencontres` d'un joueur : feuilles où il figure dans cette équipe. Statuts `etranger`, `mute`, `mutation_exceptionnelle`, `club_quitte` : bureau et capitaines de la phase seulement. `fftt` : `RangFFTT + {classement: LignePoule[], egalites: Egalite[]}` (classement de la poule et règle qui départage les ex æquo, §15), `{cle}` seul si le classement n'est pas en cache, `null` sans équipe FFTT correspondante. | — |
+| `GET` | `/rencontres/{id}` | membre | `RencontreDetail`. La composition n'est visible qu'une fois publiée (brouillon : capitaine et bureau) ; le statut de chaque convocation : capitaine, bureau, et chacun pour ses joueurs. `fftt` : `{equipe (cle de l'équipe FFTT), rencontre (identifiant FFTT de la rencontre jouée, sinon null), feuille: bool (feuille en cache)}` ou `null` ; `salle` : rencontre à venir à l'extérieur sans lieu ni adresse, salle de l'adversaire déclarée à la FFTT `{nom, adresse, lat, lon, km}` (lue à la demande, jamais le correspondant du club ; `km` : à vol d'oiseau depuis la salle du club), sinon `null` ; `places` : place des deux équipes dans la poule `{nous: RangFFTT|null, eux: {rang, pts, ga}|null}`. | — |
+| `GET` | `/championnat/brulage?saison=&phase=` | capitaine, bureau | Tableau de brûlage de la phase, d'après les feuilles officielles puis les compositions : `{saison, phase, seuil, joueurs: [{joueur_id, prenom, nom, points, championnat, equipe (numéro de son équipe), brule_en: int|null, matchs: [{journee, numero, prevu: bool}]}]}`. `brule_en` : numéro d'équipe au-delà duquel il ne joue plus ; `prevu` : composition publiée d'une rencontre à venir, pas encore comptée. | — |
 | `GET` | `/dispos?saison=&phase=` | membre | `{saison, phase, journees: [{journee, date, passee}], joueurs: [{joueur_id, prenom, nom, equipe, dispos: [{journee, statut, commentaire}]}]}` pour soi et ses enfants rattachés. | — |
 | `PUT` | `/dispos` | membre (voir règle) | Disponibilité d'une journée (`dispo`, `incertain`, `indispo` ; `null` : retour à « pas de réponse »). Membre : soi et ses enfants, jusqu'au jour de la journée (`409` « Journée passée. ») ; capitaine d'une équipe de la phase ou bureau : tout joueur actif, à tout moment (réponse reçue de vive voix). `maj_par` garde l'auteur. | `{"saison": "2026-2027", "phase": 1, "joueur_id": 7, "journee": 3, "statut": "incertain", "commentaire": "Travail le samedi"}` |
 
@@ -523,7 +532,8 @@ Seule la saison en cours est concernée ; sans cache, l'app garde les données s
 | `GET` | `/rencontres/{id}/suggestion` | capitaine, bureau | Composition proposée, **rien n'est enregistré** : `{joueurs: [id], alertes: [Alerte]}`. Les équipes du même championnat de la journée sont remplies dans l'ordre des numéros (celles déjà composées gardent leur composition) ; pour chacune : habitués (joueurs de sa dernière rencontre), titulaires, remplaçants, puis joueurs d'équipes de numéro supérieur, sans équipe, enfin de numéro inférieur (limite de R3 en 2e journée) ; à rang égal, dispo puis incertain puis sans réponse, puis points. Écartés : indisponibles, brûlés (R1), déjà alignés la même journée ou le même jour (R2), loisirs, non-licenciés et fiches inactives (R8), hors des points de la division (R10). Résultat trié par points. | — |
 | `POST` | `/rencontres/{id}/controle` | capitaine, bureau | Avertissements d'une composition envisagée, sans rien enregistrer : `{alertes: [Alerte]}`. | `{"joueurs": [3, 8, 12, 5]}` |
 | `PUT` | `/rencontres/{id}/composition` | capitaine, bureau | Composition dans l'ordre (`nb_joueurs` au plus, `400` ; doublon `400` ; licencié inactif `404` ; rencontre jouée `409`). `publier` ou composition déjà publiée : les joueurs ajoutés reçoivent leur convocation, les joueurs retirés (sauf ceux qui avaient décliné) sont prévenus ; une réponse déjà donnée est gardée. Rencontre passée : personne n'est prévenu. Réponse : `RencontreDetail` + `alertes`. | `{"joueurs": [3, 8, 12, 5], "publier": true}` |
-| `POST` | `/rencontres/{id}/reponse` | membre (soi, ses enfants convoqués), capitaine, bureau | `confirme` ou `decline` ; un refus prévient le capitaine (« Refus · Ouroux 1 »). Pas de convocation publiée ou rencontre jouée : `409` ; joueur non convoqué : `404`. | `{"joueur_id": 8, "statut": "decline"}` |
+| `GET` | `/rencontres/{id}/feuille` | capitaine, bureau | Feuille de la rencontre à remplir (lot 14, `feuille.py`) : `{"nom": "feuille-j3-ouroux1.xlsx", "contenu": base64}`. Équipes, joueurs de la composition enregistrée (refus écartés), ordre des parties de la formule de l'équipe (règlements sportifs, I.203 : 2, 3, 4 ou 6 joueurs ; 14 ou 18 parties à 4 d'après les rencontres déjà jouées dans la poule), score calculé dans le classeur. Numéros de licence écrits pour le bureau seulement ; ni points ni classement de la FFTT. | — |
+| `POST` | `/rencontres/{id}/reponse` | membre (soi, ses enfants convoqués), capitaine, bureau | `confirme` ou `decline` ; un refus prévient le capitaine (« Refus : Ouroux 1 »). Pas de convocation publiée ou rencontre jouée : `409` ; joueur non convoqué : `404`. | `{"joueur_id": 8, "statut": "decline"}` |
 
 **Contrôles réglementaires** (`championnat.py`, règles validées par Gabriel, JA1, le 12/11/2026, d'après les règlements FFTT
 2025) : toujours des avertissements, jamais un blocage. `Alerte = {code, niveau: "alerte"|"info", joueur_id|null, message}`.
@@ -549,7 +559,7 @@ avec une composition publiée (convocations déclinées et rencontres reportées
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `PUT` | `/rencontres/{id}/resultat` | capitaine, bureau | Score (obligatoire sans `issue`, `400`), ou `issue` : `forfait_pour`, `forfait_contre`, `penalite` (score facultatif) ; compte rendu (2 000 caractères) ; `joueurs` : la feuille si elle diffère de la composition (remplace la composition, statut `confirme`, personne n'est prévenu). Avant la date : `400` (sauf forfait) ; exempt : `409`. Quand toutes les rencontres de la journée (hors reportées et exempts) ont leur résultat : annonce « Résultats du week-end · J3 » dans le vestiaire (`type = "resultats"`, une seule par journée grâce à `posts.cle`, mise à jour si un résultat change ; aucune notification). | `{"issue": null, "score_pour": 8, "score_contre": 6, "compte_rendu": "…"}` |
+| `PUT` | `/rencontres/{id}/resultat` | capitaine, bureau | Score (obligatoire sans `issue`, `400`), ou `issue` : `forfait_pour`, `forfait_contre`, `penalite` (score facultatif) ; compte rendu (2 000 caractères) ; `joueurs` : la feuille si elle diffère de la composition (remplace la composition, statut `confirme`, personne n'est prévenu). Avant la date : `400` (sauf forfait) ; exempt : `409`. Quand toutes les rencontres de la journée (hors reportées et exempts) ont leur résultat : annonce « Résultats du week-end, J3 » dans le vestiaire (`type = "resultats"`, une seule par journée grâce à `posts.cle`, mise à jour si un résultat change ; aucune notification). | `{"issue": null, "score_pour": 8, "score_contre": 6, "compte_rendu": "…"}` |
 | `DELETE` | `/rencontres/{id}/resultat` | capitaine, bureau | Retour à « prévue » (erreur de saisie) ; `409` sans résultat. | — |
 | `PUT` | `/equipes/{id}/rang` | capitaine, bureau | Rang dans la poule, saisi à la main (`null` : non renseigné) ; le rang de la FFTT (`fftt.rang`) passe devant à l'affichage. | `{"rang": 2}` |
 
@@ -575,7 +585,7 @@ forfait 0 ; victoire par forfait 3).
 | `PATCH` | `/rencontres/{id}` | Bureau : tout, dont `juge_arbitre_id` (un JA de la liste des officiels, `400` sinon) ; capitaine : `date`, `heure`, `lieu`, `adresse`, `statut` (`prevue` ou `reportee`), autre champ `403`. Rencontre jouée : seuls le JA, le lieu et l'adresse changent (`409`). Composition publiée et `prevenir` (vrai par défaut) : les convoqués sont prévenus d'un changement de date, d'heure, de lieu ou d'un report. | `{"heure": "16:00", "prevenir": true}` |
 | `DELETE` | `/rencontres/{id}` | Avec sa composition et son covoiturage ; `409` si jouée. | — |
 | `POST` | `/championnat/import?saison=&phase=&simulation=true` | Calendrier en CSV (`;` ou `,`, UTF-8 ou Windows-1252) ou `.xlsx`, mêmes limites que l'import des licenciés (1 Mo, `411`/`413`, classeur protégé contre les « bombes zip »). Colonnes reconnues : `Équipe` (le dernier nombre de la cellule), `Journée` (« J3 » ou 3), `Date` (JJ/MM/AAAA, JJ/MM/AA, AAAA-MM-JJ), `Dom/Ext` (D, E, Domicile, Extérieur…), `Adversaire` (obligatoires), `Heure` (17:00, 17h, 17h30), `Salle`, `Adresse`, `Championnat` (pour départager deux équipes de même numéro). Réponse : `{simulation, saison, phase, nouvelles, modifiees, inchangees, erreurs: [{ligne, motif}]}` ; une rencontre est retrouvée par équipe et journée ; une rencontre jouée n'est jamais modifiée ; les erreurs ne reprennent aucune valeur du fichier. `simulation=false` applique. | fichier `fichier` (multipart) |
-| `POST` | `/championnat/fftt?simulation=true` | Équipes et calendrier de la saison en cours d'après la FFTT (championnats masculin et féminin seulement) : équipe absente créée (nom « club numéro », « F » pour le féminin ; capitaine et effectif actif de la phase précédente ; formule déduite du nombre de parties de la poule), division et poule mises à jour, rencontre absente créée, rencontre **non jouée** alignée sur la FFTT (date, heure, adversaire, domicile ; un report redevient « prévue » avec sa nouvelle date). Lieu, adresse, compositions et résultats saisis ne changent jamais. Équipe dont le calendrier sort de sa phase (autre saison) : écartée. Réponse : `{simulation, saison, equipes: [{equipe, phase, championnat, division, poule, nouvelle, modifiee}], nouvelles, modifiees: [{equipe, journee, date, heure, domicile, adversaire}], inchangees, autres: ["libellé · épreuve"], ecartees: [libellé]}`. `simulation=false` applique ; convoqués d'une composition publiée prévenus d'un changement de date ou d'heure (« Rencontre modifiée · Ouroux 1 », « … (calendrier FFTT). »). FFTT indisponible : `503`, rien n'est écrit. | — |
+| `POST` | `/championnat/fftt?simulation=true` | Équipes et calendrier de la saison en cours d'après la FFTT (championnats masculin et féminin seulement) : équipe absente créée (nom « club numéro », « F » pour le féminin ; capitaine et effectif actif de la phase précédente ; joueurs par équipe d'après le nombre de parties des rencontres de la poule : 10 au plus, 3 joueurs ; 14 ou 18, 4 ; 20, 6 ; une équipe de 4 créée à tort avec 6 joueurs avant le lot 14 est corrigée), division et poule mises à jour, rencontre absente créée, rencontre **non jouée** alignée sur la FFTT (date, heure, adversaire, domicile ; un report redevient « prévue » avec sa nouvelle date). Lieu, adresse, compositions et résultats saisis ne changent jamais. Équipe dont le calendrier sort de sa phase (autre saison) : écartée. Réponse : `{simulation, saison, equipes: [{equipe, phase, championnat, division, poule, nouvelle, modifiee}], nouvelles, modifiees: [{equipe, journee, date, heure, domicile, adversaire}], inchangees, autres: ["libellé (épreuve)"], ecartees: [libellé]}`. `simulation=false` applique ; convoqués d'une composition publiée prévenus d'un changement de date ou d'heure (« Rencontre modifiée : Ouroux 1 », « … (calendrier FFTT). »). FFTT indisponible : `503`, rien n'est écrit. | — |
 | `GET` | `/championnat/joueurs` | Licenciés actifs (hors non-licenciés) et leurs statuts de la saison : `{joueur_id, prenom, nom, points, etranger, mute, mutation_exceptionnelle, club_quitte, fftt}` ; `fftt: true` quand étranger et muté viennent de la FFTT (usages internes, `FFTT_INTERNE=1`, §15). | — |
 | `PATCH` | `/championnat/joueurs/{id}` | `etranger` (compte comme étranger au sens de RG II.609 : **aucune nationalité n'est enregistrée**), `mute` (pour la saison en cours), `mutation_exceptionnelle`, `club_quitte`. Avec les usages internes : `etranger` et `mute` en `409` « Statut tenu par la FFTT (usages internes) : il se corrige dans SPID. ». | `{"mute": true, "club_quitte": "Louhans"}` |
 | `PUT` | `/championnat/regles` | Valeur d'une règle (`404` inconnue ; interrupteur : 0 ou 1, `400`) ; `points_min` et `points_max` : une ligne par division (`400` sans division ; même division à la casse près : remplacée). | `{"code": "points_max", "division": "D4", "valeur": 550}` |
@@ -606,9 +616,11 @@ le capitaine et le bureau (`403` sinon), pour une rencontre à venir et non jou�
 ```text
 Equipe          = { id, saison, phase, championnat, numero, nom, division, poule, nb_joueurs, rang,
                     capitaine: {id, nom ("Prénom N.")}|null }
-EquipeVue       = Equipe + { bilan, mienne: bool, capitaine_moi: bool, prochaine: Rencontre|null, derniere: Rencontre|null,
-                    fftt: RangFFTT|null }
-RangFFTT        = { cle: "idequipe-poule", rang: int|null, pts: int|null, equipes: int }
+EquipeVue       = Equipe + { bilan, mienne: bool, capitaine_moi: bool, derniere: Rencontre|null, fftt: RangFFTT|null,
+                    prochaine: (Rencontre + { adverse: {rang, pts, ga}|null })|null }
+RangFFTT        = { cle: "idequipe-poule", rang, pts, ga: int|null, egalite: int, regle: "parties"|"directe"|null, equipes: int }
+                  // ga : goal-average (parties gagnées moins perdues) ; egalite : autres équipes au même total de points ;
+                  // regle : ce qui les départage (voir Egalite)
 Rencontre       = { id, equipe_id, journee, date, heure, domicile: bool, adversaire, lieu, statut: "prevue"|"reportee"|"jouee",
                     issue: null|"exempt"|"forfait_pour"|"forfait_contre"|"penalite", score_pour, score_contre,
                     resultat: null|"victoire"|"nul"|"defaite"|"forfait_pour"|"forfait_contre"|"penalite", publiee: bool,
@@ -620,10 +632,11 @@ RencontreDetail = Rencontre + { adresse, compte_rendu, equipe: Equipe, gere: boo
                     covoiturages: [{id, conducteur ("Prénom N."), moi, places, libres, depart_lieu, depart_heure,
                                     commentaire, telephone (conducteur dans l'annuaire, sinon null),
                                     passagers: [{joueur_id, nom ("Prénom N."), mien}]}],
-                    fftt: {equipe, rencontre, feuille}|null, salle: {nom, adresse}|null }
+                    fftt: {equipe, rencontre, feuille}|null, salle: {nom, adresse, lat, lon, km}|null,
+                    places: {nous: RangFFTT|null, eux: {rang, pts, ga}|null} }
 ```
 
-**Notifications** (catégorie `championnat`, activée par défaut ; jamais de nom complet) : convocation (« Convocation ·
+**Notifications** (catégorie `championnat`, activée par défaut ; jamais de nom complet) : convocation (« Convocation :
 Ouroux 1 », « J3 contre TT Mâcon 2 (domicile), sam. 21/11 à 17:00. Confirme dans l'app. »), retrait de la composition,
 refus (au capitaine), rencontre modifiée ou reportée (aux convoqués), et par la tâche quotidienne : dispos à donner à J-7 puis
 J-3 (joueurs des équipes de la phase sans réponse pour la journée), rappel la veille (convoqués et capitaine). Lien :
@@ -643,12 +656,16 @@ J-3 (joueurs des équipes de la phase sans réponse pour la journée), rappel la
   rencontre: Rencontre & { equipe, saison, phase, mes: [{ joueur_id, prenom, dispo: "dispo"|"incertain"|"indispo"|null }] }|null,
   non_lus: { annonces, messages },
   salle: { etat, annoncer },
+  equipes: [{ id, nom, numero, championnat, division, mienne, fftt: RangFFTT|null,     // toutes celles du club (§8)
+              prochaine: (Rencontre + { adverse })|null, derniere: Rencontre|null }],
+  points: [{ joueur_id, prenom, id (fiche FFTT), points, clt, mois, progression }],   // mes joueurs classés
   criterium: { prochain: CritProchain|null,                   // §15
                dernier: { tour, joueurs: [{ nom: "Prénom N.", division, rang: int|null }] }|null }|null }
 ```
 
 * `dispos` : dispos manquantes de mes joueurs (moi, mes enfants) membres d'une équipe de la phase en cours, pour les journées à venir ; `convocations` : convocations publiées non encore confirmées ni déclinées ; `agenda` : événements à venir, réponse demandée, sans réponse de ma part ; `image` : licenciés pour lesquels je dois répondre au droit à l'image ; `dossier` : dossiers incomplets de mes licenciés, **une fois le suivi de la saison commencé** par le bureau (au moins un dossier) ; `sondages` : sondages ouverts où je n'ai pas voté ; `signalements` : signalements ouverts (encadrement seulement, `0` pour un membre).
 * `rencontre` : prochaine rencontre (non exempte) des équipes où joue un de mes licenciés ou dont je suis capitaine ; la dispo se donne avec `PUT /dispos` (§8).
+* `equipes` (lot 14) : équipes du club de la phase en cours, avec leur place et leur goal-average ; `points` (lot 13) : points FFTT du mois de mes joueurs classés (moi, mes enfants). D'après le **cache seul** : `[]` ou `fftt: null` s'il est vide ou coupé.
 * `criterium` : prochain tour du critérium fédéral et places des joueurs du club au dernier tour joué, d'après les repères et le **cache seul** (aucun appel à la FFTT ; sans résultat si coupé) ; `null` hors saison ou sans repères.
 * `non_lus.messages` : total des non-lus de mes canaux (§10) ; `non_lus.annonces` : annonces des autres publiées depuis ma dernière lecture.
 
@@ -675,7 +692,7 @@ Les annonces automatiques ont le type `resultats` (championnat) ou `tournoi` : l
 | `POST` | `/evenements/{id}/annulation` | auteur, bureau, admin | Annule (l'événement reste dans l'agenda) : prévient ceux qui viennent (`agenda`) et, avec `prevenir`, les autres (`evenements`). Le motif n'apparaît jamais dans la notification. `409` si déjà annulé. | `{"motif"?: "…", "prevenir"?: true}` |
 | `DELETE` | `/evenements/{id}` | auteur, bureau, admin | Supprime sans prévenir (pour prévenir : annuler), réponses comprises. | — |
 
-Types d'événements utilisés par l'application : `entrainement`, `match`, `reunion`, `ag`, `fete` (repas, galette), `stage`, `portes` (portes ouvertes) ; la réponse est demandée par défaut pour `ag`, `fete` et `stage`. La veille d'un événement à réponse, la tâche quotidienne rappelle l'événement à ceux qui viennent (« Demain · Galette des rois », catégorie `agenda`, une seule fois). « Ajouter à mon agenda » est fait par l'application seule (Google Agenda pré-rempli sur Android, fichier `.ics` sur le web).
+Types d'événements utilisés par l'application : `entrainement`, `match`, `reunion`, `ag`, `fete` (repas, galette), `stage`, `portes` (portes ouvertes) ; la réponse est demandée par défaut pour `ag`, `fete` et `stage`. La veille d'un événement à réponse, la tâche quotidienne rappelle l'événement à ceux qui viennent (« Demain : Galette des rois », catégorie `agenda`, une seule fois). « Ajouter à mon agenda » est fait par l'application seule (Google Agenda pré-rempli sur Android, fichier `.ics` sur le web).
 
 ### Documents du club
 
@@ -688,7 +705,7 @@ Types d'événements utilisés par l'application : `entrainement`, `match`, `reu
 
 ### Annuaire
 
-`GET /annuaire` (membre) : comptes actifs qui ont choisi d'y figurer (Mon compte, `PATCH /moi`), avec un numéro : `[{"id", "prenom", "nom", "telephone", "equipes": ["Ouroux 1"]}]` (équipes de la phase en cours de leurs licenciés rattachés). Le numéro d'un conducteur figurant dans l'annuaire apparaît aussi dans le covoiturage de la rencontre (`telephone`, §8).
+`GET /annuaire` (membre) : comptes actifs qui ont choisi d'y figurer (Mon compte, `PATCH /moi`), avec un numéro : `[{"id" (celui du compte, pour un message privé), "prenom", "nom", "telephone", "equipes": ["Ouroux 1"]}]` (équipes de la phase en cours de leurs licenciés rattachés). Le numéro d'un conducteur figurant dans l'annuaire apparaît aussi dans le covoiturage de la rencontre (`telephone`, §8).
 
 ### Droit à l'image et suivi administratif
 
@@ -696,7 +713,8 @@ Une seule autorisation (décision de Gabriel du 12/11/2026) : photos du club dan
 
 ```text
 Image          = { image: bool|null, image_source: "app"|"papier"|null, image_le: str|null }
-Dossier        = { licence, cotisation, sante: bool, autorisation: bool|null (mineurs seulement), complet: bool, manque: ["cotisation", …] }
+Dossier        = { licence, cotisation, sante: bool, autorisation: bool|null (mineurs seulement), complet: bool, manque: ["cotisation", …],
+                   licence_fftt: bool }   // licence validée à la FFTT cette saison (cache seul) : la pièce « licence » est alors acquise
 SuiviLicencie  = Image & { joueur_id, prenom, nom, lien, mineur, repondre: bool, dossier: Dossier|null }
 DossierLigne   = Image & { joueur_id, prenom, nom, categorie, mineur, type_licence, comptes, dossier: Dossier|null }
 ```
@@ -780,13 +798,14 @@ Tout membre signale ; l'encadrement suit le traitement. Ni prêt de matériel ni
 
 ---
 
-## 10. Messagerie par canaux
+## 10. Messagerie : canaux et messages privés
 
 Canaux (décisions de Gabriel du 12/11/2026) : **Général** (tout le club), **un par équipe** de la phase en cours (comptes rattachés aux joueurs de l'effectif, capitaine, bureau et admin ; il garde ses messages d'une phase à l'autre), **Parents des jeunes** (comptes rattachés à un mineur actif, encadrement), **Entraîneurs** (entraîneurs, bureau, admin), **Bureau** (bureau, admin). Chacun écrit dans les canaux qu'il voit ; un canal invisible répond `404` « Canal introuvable. ». Épingler : l'encadrement, et le capitaine dans le canal de son équipe. Supprimer un message : son auteur, le bureau et l'admin.
 
 ```text
 Canal   = { id, code, type: "general"|"equipe"|"parents"|"entraineurs"|"bureau", nom, non_lus, suivi: bool, epingler: bool,
-            dernier: { auteur, contenu (120 caractères), date }|null }
+            dernier: { id, auteur, contenu (120 caractères), date }|null }
+Prive   = Canal (type "prive", nom = l'autre membre) + { autre: id du compte, ouvert: bool, bloque: bool }
 Message = { id, canal_id, auteur, auteur_id, contenu, date, mentions: [id], epingle: bool }
 ```
 
@@ -803,7 +822,28 @@ Message = { id, canal_id, auteur, auteur_id, contenu, date, mentions: [id], epin
 | `GET` | `/chat` | membre | Les 50 derniers messages de Général (`[{"id", "club_id", "auteur", "auteur_id", "contenu", "date", "mentions"}]`), qui sont ensuite lus. | — |
 | `GET` | `/chat/membres` | membre | Comptes actifs du club (membres de Général). | — |
 
-**Notifications** (jamais le texte du message) : titre = nom du canal, lien `/canal/{id}`. Les mentionnés d'abord (catégorie `mentions`, coupée par défaut ; au plus 1 toutes les 2 min par couple auteur-destinataire, 30 par heure et par auteur), puis les **abonnés** du canal : membres qui le suivent (par défaut tous les canaux sauf Général) et dont la catégorie « Messages des canaux suivis » est active (par défaut, depuis le lot 7) ; au plus 1 notification toutes les 10 min par personne **et par canal** (tag `canal-{id}`). L'application interroge un canal ouvert toutes les 2 s (`POLL.chat`) et la liste des canaux toutes les 10 s (`POLL.canaux`).
+### Messages privés (lot 14)
+
+Une conversation est un canal à deux membres : lecture, envoi, suivi et suppression passent par les routes `/canaux/{id}/…` ci-dessus (`GET /canaux` ne la montre pas). Règles (`canaux.py`) :
+
+* **Entre adultes seulement** : une licence d'adulte à son nom ; à défaut, être parent rattaché d'un licencié ou encadrer le club. Un jeune, ou un compte dont l'âge n'est pas connu, n'écrit ni ne reçoit de message privé : on lui écrit dans les canaux, ou à ses parents.
+* **Personne d'autre ne lit** la conversation, pas même un admin : ni modération, ni épingle, ni mention, ni sauvegarde. Chacun supprime ses propres messages.
+* Chacun peut **couper** les messages privés (`PATCH /moi`, `prive`) ou **bloquer** un membre, qui n'en est pas averti.
+* **Effacés après un an** (tâche quotidienne) et, chez les deux membres, avec l'un des deux comptes.
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/prives` | membre | `{"disponible": bool (adulte), "actif": bool (réglage du compte), "conversations": Prive[]}` : celles qui ont au moins un message, la plus récente d'abord. | — |
+| `GET` | `/prives/contacts` | membre | Membres à qui écrire : `[{"id", "prenom", "nom", "role"}]`. | — |
+| `GET` | `/prives/blocages` | membre | Membres que j'ai bloqués : `[{"id", "prenom", "nom"}]`. | — |
+| `POST` | `/prives/{compte_id}` | membre | Ouvre ma conversation avec ce membre : `{"id": canal}`. `403` « Les messages privés sont réservés aux adultes du club. » ; `404` « Ce membre ne reçoit pas de message privé de ta part. » (mineur, réglage coupé, blocage : la raison n'est pas dite). | — |
+| `PUT` | `/prives/{compte_id}/blocage` | membre | Bloque ou débloque : ni l'un ni l'autre ne peut plus écrire. | `{"bloque": true}` |
+
+`GET /canaux/{id}/messages` ajoute `autre`, `ouvert` et `bloque` au canal d'une conversation ; écrire dans une conversation fermée répond `403` « Cette conversation est fermée : tu ne peux pas y écrire. ».
+
+### Notifications
+
+Jamais le texte du message : titre = nom du canal (« Message privé » pour une conversation), lien `/canal/{id}`. Les mentionnés d'abord (catégorie `mentions`, coupée par défaut ; au plus 1 toutes les 2 min par couple auteur-destinataire, 30 par heure et par auteur), puis les **abonnés** du canal : membres qui le suivent (par défaut tous les canaux sauf Général) et dont la catégorie « Canaux suivis et messages privés » est active (par défaut, depuis le lot 7) ; au plus 1 notification toutes les 10 min par personne **et par canal** (tag `canal-{id}`). L'application interroge un canal ouvert toutes les 2 s (`POLL.chat`) et la liste des canaux toutes les 10 s (`POLL.canaux`).
 
 ---
 
@@ -820,6 +860,7 @@ Cycle de vie d'un tournoi : `inscription` → `poules` → `tableau` → `termin
 | `GET` | `/tournois/palmares` | membre | `{"tournois": [{"id", "nom", "jour", "date", "double", "podium"}], "joueurs": [{"joueur_id", "nom", "titres", "finales", "podiums"}]}` : tournois terminés ; par licencié **encore actif** (doubles compris), places 1, 2 et 1 à 3. | — |
 | `GET` | `/tournois/{id}` | membre | Tout le tournoi en un appel (voir **Détail**). Rafraîchie par l'application toutes les 15 s pendant les poules et le tableau. | — |
 | `POST` | `/tournois/inscription` | membre (voir règle) | Inscrit un licencié du club **ou** un invité ; en double, avec un partenaire (`partenaire_id`, ou `nom_invite2` + `points2`). | `{"tournoi_id", "joueur_id"}` ou `{"tournoi_id", "nom_invite", "points"}` (+ partenaire). `409` : inscriptions closes, joueur déjà inscrit (dans une paire comprise) ; `400` : partenaire manquant en double ou présent en simple, même joueur deux fois, points d'invité hors 0-5000 ; `404` : licencié inconnu du club. |
+| `POST` | `/tournois/invite` | organisateur | Invité d'un autre club d'après son numéro de licence (4 à 10 chiffres), pour remplir son inscription : `{"nom", "club", "points": int|null, "source": "FFTT"}`. Rien n'est enregistré ; le numéro est dans le corps, jamais dans l'adresse. | `{"licence": "1234567"}`. `404` : licence inconnue de la FFTT ; `503` : FFTT indisponible ; `429` : plus de 40 recherches de suite, puis 2 par minute. |
 | `DELETE` | `/tournois/{id}/participants/{pid}` | membre (voir règle) | Retire un inscrit (ou une paire). | `409` après le lancement des poules ; pour un membre, aussi après la clôture. `403` : inscrit d'un autre compte. |
 | `GET` | `/tournois/{id}/participants` | membre | Inscrits triés par points décroissants : `[{"id", "joueur_id", "nom", "points"}]` (`joueur_id` : `null` pour un invité ; paire : « A / B », points additionnés). | — |
 | `POST` | `/tournois/{id}/generation` | organisateur | Répartit les inscrits en poules de 3 ou 4 (serpentin), génère toutes les rencontres (round-robin) et appelle les premiers matchs sur les tables. Statut → `poules`. | Minimum 2 inscrits. Uniquement depuis le statut `inscription`. |
@@ -832,7 +873,7 @@ Cycle de vie d'un tournoi : `inscription` → `poules` → `tableau` → `termin
 
 **Règle d'inscription** : un `membre` n'inscrit que des licenciés rattachés à son compte avec le statut `valide` (lui-même, ses enfants) et jamais d'invité ; en double, la paire doit compter l'un d'eux, le partenaire étant un licencié du club ; sinon `403` « Tu ne peux inscrire que toi ou tes enfants rattachés. ». Il s'inscrit et se retire jusqu'à la clôture (`cloture`), l'organisateur jusqu'au lancement des poules.
 
-**Points de départ** (placement en poule, têtes de série, handicap) : pour un licencié, ce sont les points de sa fiche (`joueurs.points`, arrondis à l'entier ; `0` pour un joueur sans points), quel que soit le demandeur ; le champ `points` envoyé n'est utilisé que pour un invité (500 par défaut). Une paire a la somme des deux.
+**Points de départ** (placement en poule, têtes de série, handicap) : pour un licencié, ce sont ses points FFTT du jour de l'inscription (arrondis à l'entier ; `0` pour un joueur sans points ou si la FFTT est indisponible), quel que soit le demandeur ; le champ `points` envoyé n'est utilisé que pour un invité (500 par défaut). Une paire a la somme des deux.
 
 **Détail** (`GET /tournois/{id}`) :
 
@@ -855,7 +896,7 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 * `table`, `appele_le`, `arbitre` : seulement pour un match en cours sur une table. `handicap` : avance à chaque manche du moins bien classé.
 * Un adversaire absent (exempt) est affiché avec le libellé `"Exempté"` ; le match est déjà terminé (n-0) et ne se saisit pas.
 
-**Fin du tournoi** : places écrites sur les inscrits ; annonce « Résultats · {nom} » publiée dans le fil (type `tournoi`, sans notification, clé unique `tournoi:{club}:{id}`), mise à jour après une correction.
+**Fin du tournoi** : places écrites sur les inscrits ; annonce « Résultats : {nom} » publiée dans le fil (type `tournoi`, sans notification, clé unique `tournoi:{club}:{id}`), mise à jour après une correction.
 
 ---
 
@@ -880,29 +921,31 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Écran / composant mobile | Hook | Routes appelées |
 | :--- | :--- | :--- |
 | Bienvenue (connexion, inscription) et session | `useSession` | `POST /auth/connexion`, `POST /auth/inscription`, `GET /moi` |
-| « Qui es-tu ? » et Réglages → Mon compte (identité, téléphone et annuaire, droit à l'image, dossier) | `useCompte`, `useSuivi` | `GET /joueurs`, `POST /moi/joueurs`, `DELETE /moi/joueurs/{id}`, `PATCH /moi`, `DELETE /moi`, `GET /moi/suivi`, `PUT /moi/droit-image/{id}` |
+| « Qui es-tu ? » et Mon compte (identité, téléphone et annuaire, droit à l'image, dossier) | `useCompte`, `useSuivi` | `GET /joueurs`, `POST /moi/joueurs`, `DELETE /moi/joueurs/{id}`, `PATCH /moi`, `DELETE /moi`, `GET /moi/suivi`, `PUT /moi/droit-image/{id}` |
 | Changement de mot de passe | `useMdp` | `POST /moi/mdp` |
-| Réglages → Administration (Liens, Membres, Club) | `useAdmin` | `GET/PATCH /admin/utilisateurs…`, `POST …/mdp-temporaire`, `GET /admin/rattachements`, `POST …/valider`, `GET/PUT /admin/club`, `POST /admin/club/code` |
-| Réglages → Administration → Licenciés (liste, import, ajout, modification) | `useLicencies`, `useImport` | `GET /admin/licencies`, `POST /admin/licencies/import`, `POST /admin/licencies`, `PATCH /admin/licencies/{id}` |
-| Accueil « Aujourd'hui » (à faire, prochaine rencontre et ma dispo, convocation, non-lus) | `useAccueil`, `useEquipes` | `GET /accueil`, `PUT /dispos`, `POST /rencontres/{id}/reponse` |
-| Accueil (actualités, agenda, réponse « je viens ») et publication | `useFeed`, `usePublish` | `GET/POST /vestiaire`, `POST /vestiaire/{id}/epingle`, `POST /vestiaire/lu`, `DELETE /vestiaire/{id}`, `GET/POST/PATCH/DELETE /evenements…`, `PUT /evenements/{id}/reponse` |
+| Menu et Réglages (notifications, compte et sécurité, messages privés, vibrations, version et mise à jour) | `useNotifs`, `usePrives`, `useMaj` | `GET`/`PUT /moi/notifications…`, `PATCH /moi`, `POST /moi/deconnexion` ; mise à jour : `expo-updates` sur Android, rechargement de la page sur le web |
+| Menu → Administration (Liens, Membres, Club) | `useAdmin` | `GET/PATCH /admin/utilisateurs…`, `POST …/mdp-temporaire`, `GET /admin/rattachements`, `POST …/valider`, `GET/PUT /admin/club`, `POST /admin/club/code`, `POST /admin/sauvegarde` |
+| Menu → Administration → Licenciés (liste, import, ajout, modification) | `useLicencies`, `useImport` | `GET /admin/licencies`, `POST /admin/licencies/import`, `POST /admin/licencies`, `PATCH /admin/licencies/{id}` |
+| Accueil (à toi de jouer, prochaine rencontre et ma réponse, nos équipes, mes points, critérium, non-lus) | `useAccueil`, `useEquipes` | `GET /accueil`, `PUT /dispos`, `POST /rencontres/{id}/reponse` |
+| Annonces et Agenda (liste, détail, réponse « je viens ») et publication ; dernières annonces à l'accueil | `useFeed`, `usePublish` | `GET/POST /vestiaire`, `POST /vestiaire/{id}/epingle`, `POST /vestiaire/lu`, `DELETE /vestiaire/{id}`, `GET/POST/PATCH/DELETE /evenements…`, `PUT /evenements/{id}/reponse` |
 | Accueil (carte de la séance : « Je suis là », absence) | `useCheckIn`, `useSeances` | `GET /seances`, `POST /seances/{id}/presences` |
 | Séances (onglet), détail d'une séance (pointage, vue entraîneur, notes, annulation) | `useSeances` | `GET /seances`, `GET /seances/{id}`, `POST`/`DELETE /seances/{id}/presences…`, `POST /seances`, `PATCH /seances/{id}`, `POST …/annulation`, `POST …/retablissement`, `DELETE /seances/{id}`, `GET /joueurs` (joueur venu en plus) |
-| Réglages → Groupes et créneaux (bureau) | `useGroupes`, `usePlayers` | `/groupes…`, `GET /entraineurs`, `/creneaux…`, `/fermetures…`, `GET /joueurs` |
-| Réglages → Présences (encadrement) | `usePresences` | `GET /stats/presences`, `GET /stats/presences.csv` (bureau) |
+| Menu → Groupes et créneaux (bureau) | `useGroupes`, `usePlayers` | `/groupes…`, `GET /entraineurs`, `/creneaux…`, `/fermetures…`, `GET /joueurs` |
+| Menu → Présences (encadrement) | `usePresences` | `GET /stats/presences`, `GET /stats/presences.csv` (bureau) |
 | Stats (classement du club) | `useStats` | `GET /classement` |
 | Fiche joueur | `useFiche` | `GET /joueurs/{id}` |
-| Joueurs du club et fiche FFTT (pages publiques `/public/joueurs`, `/public/joueur/{id}`, sans compte ; liens depuis Bienvenue et la fiche joueur) | `useJoueursFFTT`, `useFicheFFTT` | `GET /public/joueurs`, `GET /public/joueurs/{id}` |
-| Équipes du club, poule et feuille de match (pages publiques `/public/equipes`, `/public/equipe/{cle}`, `/public/rencontre/{renc}?e={cle}`, sans compte ; liens depuis Bienvenue, les joueurs du club, l'équipe et la rencontre) | `useEquipesFFTT`, `usePouleFFTT`, `useFeuilleFFTT` | `GET /public/equipes`, `GET /public/equipes/{cle}`, `GET /public/equipes/{cle}/rencontres/{renc}` |
-| Réglages → Administration → Club : « Données de la FFTT » (interrupteur, état) | `useAdmin` (`useFFTT`) | `GET`/`PUT /admin/fftt` |
-| Équipes (onglet), équipe, rencontre, composition du capitaine, mes disponibilités, carte de l'accueil | `useEquipes` | `GET /championnat`, `GET /equipes/{id}`, `GET /rencontres/{id}`, `GET …/candidats`, `GET …/suggestion` (« Proposer une composition »), `POST …/controle`, `PUT …/composition`, `POST …/reponse`, `PUT`/`DELETE …/resultat`, `PUT /equipes/{id}/rang`, `PATCH /rencontres/{id}`, covoiturage, `GET`/`PUT /dispos` |
-| Réglages → Championnat (bureau) : équipes, calendrier, règles, officiels, statuts | `useEquipes`, `usePlayers` | `/equipes…`, `/rencontres`, `POST /championnat/import`, `POST /championnat/fftt` (« Mettre à jour depuis la FFTT »), `POST /championnat/copie`, `GET /championnat/comptes`, `/championnat/regles`, `/championnat/joueurs…`, `/officiels…`, `GET /joueurs` |
-| Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
-| Discussion (liste des canaux, canal) | `useCanaux` | `GET /canaux`, `GET`/`POST /canaux/{id}/messages`, `GET /canaux/{id}/membres`, `PUT /canaux/{id}/suivi`, `POST /messages/{id}/epingle`, `DELETE /messages/{id}` |
-| Réglages → Annuaire, Documents du club | `useDocs` | `GET /annuaire`, `GET/POST/PATCH/DELETE /documents…` |
+| Joueurs du club, fiche FFTT, « Prévoir un match », club en chiffres (pages publiques `/public/joueurs`, `/public/joueur/{id}`, `/public/duel?a=&b=`, `/public/club`, sans compte) | `useStats`, `useFiche` | `GET /public/joueurs`, `GET /public/joueurs/{id}`, `GET /public/duel` (et `GET /face-a-face` pour un membre connecté), `GET /public/club` |
+| Critérium fédéral (pages publiques `/public/criterium`, `/public/criterium/{tableau}`, `/public/criterium/division/{id}`) | `useFiche` | `GET /public/criterium`, `GET /public/criterium/{tableau}`, `GET /public/criterium/divisions/{id}` |
+| Équipes du club, poule, feuille de match, prochain adversaire, bilans individuels (pages publiques `/public/equipes`, `/public/equipe/{cle}`, `/public/rencontre/{renc}?e={cle}`, `/public/adversaire/{cle}?j=`, `/public/bilan`, sans compte) | `useFiche` | `GET /public/equipes`, `GET /public/equipes/{cle}`, `GET /public/equipes/{cle}/rencontres/{renc}`, `GET /public/equipes/{cle}/adversaire/{journee}`, `GET /public/equipes/bilan` |
+| Menu → Administration → Club : « Données de la FFTT » (interrupteur, état, actualisation) | `useAdmin` | `GET`/`PUT /admin/fftt`, `POST /admin/fftt/actualiser` |
+| Équipes (onglet), équipe, rencontre, composition du capitaine, mes disponibilités, carte de l'accueil | `useEquipes` | `GET /championnat`, `GET /equipes/{id}`, `GET /rencontres/{id}`, `GET …/candidats`, `GET …/suggestion` (« Proposer une composition »), `POST …/controle`, `PUT …/composition`, `POST …/reponse`, `PUT`/`DELETE …/resultat`, `GET …/feuille` (« Télécharger la feuille à remplir »), `PUT /equipes/{id}/rang`, `PATCH /rencontres/{id}`, covoiturage, `GET`/`PUT /dispos`, `GET /championnat/brulage` |
+| Menu → Championnat (bureau) : équipes, calendrier, règles, officiels, statuts | `useEquipes`, `usePlayers` | `/equipes…`, `/rencontres`, `POST /championnat/import`, `POST /championnat/fftt` (« Mettre à jour depuis la FFTT »), `POST /championnat/copie`, `GET /championnat/comptes`, `/championnat/regles`, `/championnat/joueurs…`, `/officiels…`, `GET /joueurs` |
+| Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` (dont `POST /tournois/invite`) sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
+| Discussion (liste des canaux, canal), messages privés | `useCanaux`, `usePrives` | `GET /canaux`, `GET`/`POST /canaux/{id}/messages`, `GET /canaux/{id}/membres`, `PUT /canaux/{id}/suivi`, `POST /messages/{id}/epingle`, `DELETE /messages/{id}`, `/prives…` |
+| Menu → Annuaire, Documents du club | `useDocs` | `GET /annuaire`, `GET/POST/PATCH/DELETE /documents…` |
 | Photos (composition d'une annonce, page d'une rencontre, visionneuse), carte « Salle aujourd'hui », porteurs de clé | `usePhotos` | `POST /photos`, `DELETE /photos/{id}`, `GET /droit-image/sans-accord`, `GET/POST/DELETE /salle`, `PUT /salle/porteurs/{id}`, `GET /chat/membres` |
-| Réglages → Tenues du club (galerie, studio : face, dos, flocage d'aperçu, dessin), Sondages, Matériel et salle | `useVie` | `GET/POST/PATCH/DELETE /tenues…`, `GET/POST /sondages`, `PUT /sondages/{id}/vote`, `POST …/cloture`, `DELETE /sondages/{id}`, `GET/POST /signalements`, `PATCH`/`DELETE /signalements/{id}` |
-| Réglages → Suivi administratif (bureau) | `useSuivi` | `GET /admin/dossiers`, `PUT /admin/dossiers/{id}`, `PUT /admin/droit-image/{id}`, `POST /admin/dossiers/relance` |
+| Menu → Tenues (galerie du club, mes créations gardées sur l'appareil, studio où la tenue tourne), Sondages, Matériel et salle | `useVie`, `useCreations` (sans appel) | `GET/POST/PATCH/DELETE /tenues…`, `GET/POST /sondages`, `PUT /sondages/{id}/vote`, `POST …/cloture`, `DELETE /sondages/{id}`, `GET/POST /signalements`, `PATCH`/`DELETE /signalements/{id}` |
+| Menu → Suivi administratif (bureau) | `useSuivi` | `GET /admin/dossiers`, `PUT /admin/dossiers/{id}`, `PUT /admin/droit-image/{id}`, `POST /admin/dossiers/relance` |
 | Live & arbitrage | `useLive`, `useTournoi` | `GET /lives`, `POST /lives/update`, `DELETE /lives/{id}` ; direct d'un match de tournoi (`tournoi-{id}`) : `POST /tournois/match` à la fin (organisateur) ; direct d'une rencontre : `rencontre_id` |
 | Indicateur serveur | `useServer` | `GET /` |
 
@@ -919,18 +962,18 @@ Service d'envoi : `push.py`, en tâche de fond après la réponse : téléphones
 | `GET` | `/moi/notifications/web` | membre | Clé publique VAPID du serveur (`applicationServerKey` de l'abonnement du navigateur) : `{"cle"}`. `503` si `VAPID_PRIVE` est absente ou illisible. | — |
 | `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone ou ce navigateur (10 appareils au plus par compte). Un appareil déjà connu passe au compte connecté. Android : jeton Expo. Web : `token` = adresse d'envoi du navigateur, acceptée seulement chez les services Web Push connus (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`, en `https`, 1 024 caractères au plus) ; `cles` = `{"p256dh", "auth"}` d'un vrai navigateur (point P-256 de 65 octets, secret de 16 octets). `422` : « Jeton de notification invalide. », « Clés de notification invalides. » ou « Plateforme non prise en charge : android ou web. » ; jamais le corps reçu. | `{"token": "ExponentPushToken[…]", "plateforme": "android"}` ou `{"token": "https://fcm.googleapis.com/fcm/send/…", "plateforme": "web", "cles": {"p256dh": "…", "auth": "…"}}` |
 | `POST` | `/appareils/retrait` | **sans session** | Retire l'appareil qui détient ce jeton ou cette adresse web (déconnexion, autorisation retirée). Réponse toujours identique ; 30 par heure et par adresse IP (`429`). | `{"token": "…"}` |
-| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat` (« Championnat et critérium »), `tournois`, `agenda` (« Mes inscriptions à l'agenda »), `sondages` et `messages` (« Messages des canaux suivis ») activées par défaut ; `evenements` et `mentions` coupées par défaut ; pour un admin seulement, `securite` (« Alertes de sécurité » du journal, §4), activée par défaut, en dernier. | — |
+| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat` (« Championnat et critérium »), `tournois`, `agenda` (« Mes inscriptions à l'agenda »), `sondages` et `messages` (« Canaux suivis et messages privés ») activées par défaut ; `evenements` et `mentions` coupées par défaut ; pour un admin seulement, `securite` (« Alertes de sécurité » du journal, §4), activée par défaut, en dernier. | — |
 | `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue, ou `securite` pour un compte qui n'est pas admin). | `{"active": true}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo ; `VAPID absente` : notifications web pas configurées). | — |
-| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours, réponses FFTT de plus de 24 h supprimées (`fftt_purges`) et, avec `FFTT_REGISTRE=1` seulement, synchronisation des licenciés avec la FFTT (`fftt_registre` : résumé `Resume` + `applique`, ou `"indisponible"` sans faire échouer le reste) ; avec les identifiants FFTT, championnat par équipes (`fftt_championnat` : équipes et calendrier synchronisés comme `POST /championnat/fftt`, convoqués prévenus d'un changement, puis cache rempli pour la journée : classement et calendrier de chaque équipe du club, feuilles des rencontres jouées du club tant que la phase de l'équipe n'est pas finie ; `{equipes, rencontres, prevenus, feuilles}` ou `"indisponible"`) ; critérium fédéral (`fftt_criterium` : repères parcourus les jours utiles (§15), un événement `type: "criterium"` « Critérium fédéral · tour N » par tour à venir (créé une fois, à la première date du tour, lieu « Selon convocation » ; date et précisions suivent la FFTT tant qu'il est à venir, heure et lieu jamais touchés ; supprimé par le bureau, il ne revient pas), classements des tours joués mis en cache, rappel la veille du premier jour d'un tour aux joueurs du club de la saison et à leurs parents, places du club après un tour quand tous ses groupes sont saisis (ou 3 jours après, jamais au-delà de 7) à tout le club ; catégorie `championnat`, lien `/public/criterium`, une seule fois chacun (table `rappels`) ; `{divisions, evenements, notifications}` ou `"indisponible"`). Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
+| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), messages privés de plus d'un an effacés (`prives_effaces`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours, réponses FFTT de plus de 24 h supprimées (`fftt_purges`) et, avec `FFTT_REGISTRE=1` seulement, synchronisation des licenciés avec la FFTT (`fftt_registre` : résumé `Resume` + `applique`, ou `"indisponible"` sans faire échouer le reste) ; avec les identifiants FFTT, championnat par équipes (`fftt_championnat` : équipes et calendrier synchronisés comme `POST /championnat/fftt`, convoqués prévenus d'un changement, puis cache rempli pour la journée : classement et calendrier de chaque équipe du club, feuilles des rencontres jouées du club tant que la phase de l'équipe n'est pas finie ; `{equipes, rencontres, prevenus, feuilles}` ou `"indisponible"`) ; critérium fédéral (`fftt_criterium` : repères parcourus les jours utiles (§15), un événement `type: "criterium"` « Critérium fédéral, tour N » par tour à venir (créé une fois, à la première date du tour, lieu « Selon convocation » ; date et précisions suivent la FFTT tant qu'il est à venir, heure et lieu jamais touchés ; supprimé par le bureau, il ne revient pas), classements des tours joués mis en cache, rappel la veille du premier jour d'un tour aux joueurs du club de la saison et à leurs parents, places du club après un tour quand tous ses groupes sont saisis (ou 3 jours après, jamais au-delà de 7) à tout le club ; catégorie `championnat`, lien `/public/criterium`, une seule fois chacun (table `rappels`) ; `{divisions, evenements, notifications}` ou `"indisponible"`) ; nouvelle situation mensuelle (`fftt_points` : « Points FFTT du mois » à chaque joueur classé rattaché à un compte et à ses parents, quand ses points ont changé, catégorie `championnat`, lien `/joueur/{id}` ; rien à la première lecture ; les points ne sont pas gardés, seule une empreinte l'est, réglage `situation`) ; fin de l'habilitation de la FFTT dans 90, 30 puis 7 jours : rappel aux admins (catégorie `securite`, lien `/admin`). Pendant la tâche, toute réponse de la FFTT de plus de 6 h est relue. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
-Sur le web, le service worker de l'app (`public/sw.js`) affiche le message `{"title", "body", "lien", "categorie", "tag"?}` et, à l'appui, passe le lien à l'app déjà ouverte ou ouvre cette adresse. Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier), `/sondages` (nouveau sondage), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 · Léa M. », aux joueurs appelés et à l'arbitre).
+Sur le web, le service worker de l'app (`public/sw.js`) affiche le message `{"title", "body", "lien", "categorie", "tag"?}` et, à l'appui, passe le lien à l'app déjà ouverte ou ouvre cette adresse. Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier), `/sondages` (nouveau sondage), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 : Léa M. », aux joueurs appelés et à l'arbitre), `/joueur/{id}` (points du mois), `/public/criterium` (critérium), `/securite` et `/admin` (alertes). L'application n'ouvre que les adresses de sa liste (`utils/push.ts`, `isSafeLink`).
 
 ---
 
 ## 15. Données de la FFTT
 
-Source : **API Smartping 2.0 de la FFTT**, accès accordé au club le 16 décembre 2026 (lot 10). Appels dans `smartping.py`, lecture des réponses dans `fftt.py` (joueurs), `equipes_fftt.py` (championnat par équipes, lot 11) et `criterium.py` (critérium fédéral, lot 12), routes dans `routers/fftt.py` et `routers/championnat.py` (§8). Conditions de l'accès (CGU de l'API, dossier de demande) : appels **par le serveur seulement**, avec les seuls paramètres du club (son numéro d'affiliation, les licences de ses joueurs, les identifiants renvoyés par l'API) ; réponses gardées **24 h au plus** ; **source FFTT affichée** avec la date des données ; points jamais enregistrés hors du cache.
+Source : **API Smartping 2.0 de la FFTT**, accès accordé au club le 16 décembre 2026 (lot 10). Appels dans `smartping.py`, lecture des réponses dans `fftt.py` (joueurs), `equipes_fftt.py` (championnat par équipes, lot 11), `criterium.py` (critérium fédéral, lot 12) et `suivi_fftt.py` (points du mois, lot 13), routes dans `routers/fftt.py` et `routers/championnat.py` (§8). Habilitation valable jusqu'au 15 décembre 2028. Conditions de l'accès (CGU de l'API, dossier de demande) : appels **par le serveur seulement**, avec les seuls paramètres du club (son numéro d'affiliation, les licences de ses joueurs, les identifiants renvoyés par l'API) ; réponses gardées **24 h au plus** ; **source FFTT affichée** avec la date des données ; points jamais enregistrés hors du cache.
 
 ### Configuration
 
@@ -940,7 +983,9 @@ Source : **API Smartping 2.0 de la FFTT**, accès accordé au club le 16 décemb
 | `FFTT_ACTIF=0` | Coupe tout, comme l'interrupteur de l'admin. |
 | `FFTT_REGISTRE=1` | Registre des licenciés tenu par l'API (§6) ; à poser seulement après l'accord écrit de la FFTT. |
 | `FFTT_INTERNE=1` | Usages internes (lot 11) : mutation, nationalité (« étranger » au sens du championnat) et grades d'arbitrage lus dans `xml_licence_b` pour les seuls contrôles du championnat, jamais affichés ni enregistrés ; à poser seulement après l'accord écrit de la FFTT. |
+| `FFTT_ADVERSAIRES=1` | Feuilles des autres rencontres des poules du club (lot 13) : joueurs déjà alignés par le prochain adversaire. À **annoncer un mois avant** à la FFTT (le dossier ne prévoit que les feuilles du club) ; sans elle, la page de l'adversaire montre sa place et ses résultats. |
 | `FFTT_URL`, `FFTT_MAX_JOUR` | Adresse de l'API (`https://www.fftt.com/mobile/pxml`) et plafond d'appels par jour (1 500). |
+| `FFTT_FIN` | Fin de l'habilitation (`2028-12-15` par défaut) : rappel aux admins 90, 30 et 7 jours avant. |
 
 Le numéro d'affiliation du club (8 chiffres, Admin › Club, `PUT /admin/club`) est indispensable : sans lui, `503` « Numéro d'affiliation du club manquant ou invalide (Admin › Club). ». Un nouveau numéro de série s'initialise une fois : `python smartping.py` dans `src/backend`, avec les variables posées.
 
@@ -953,25 +998,29 @@ Le numéro d'affiliation du club (8 chiffres, Admin › Club, `PUT /admin/club`)
 | Flux | Paramètre | Usage | Champs gardés |
 | :--- | :--- | :--- | :--- |
 | `xml_licence_b` | numéro du club | Licenciés du club et leurs points | `idlicence`, `licence`, `nom`, `prenom`, `sexe`, `cat`, `type`, `validation`, `point`, `pointm`, `apointm`, `initm` |
-| `xml_joueur` | licence | Rangs départemental, régional, national | `licence`, `point`, `valcla`, `valinit`, `apoint`, `clast`, `rangdep`, `rangreg`, `clnat` |
+| `xml_joueur` | licence d'un joueur du club ou d'un invité de tournoi interne | Rangs départemental, régional, national, écart mondial du mois, classement proposé ; nom, club et points d'un invité | `licence`, `nom`, `prenom`, `club`, `point`, `valcla`, `valinit`, `apoint`, `clast`, `clpro`, `clglob`, `aclglob`, `rangdep`, `rangreg`, `clnat` |
 | `xml_histo_classement` | licence | Points de chaque phase | `saison`, `phase`, `point`, `echelon`, `place` |
 | `xml_partie_mysql` | licence | Parties validées (points gagnés ou perdus) | `idpartie`, `date`, `advnompre`, `advclaof`, `vd`, `pointres`, `coefchamp` |
 | `xml_partie` | licence | Parties de la saison (épreuve, forfait) | `idpartie`, `date`, `nom`, `classement`, `epreuve`, `victoire`, `forfait`, `coefchamp` |
 | `xml_licence_b` (usages internes) | numéro du club | Étranger, muté de la saison, grades d'arbitrage (contrôles) | en plus : `mutation`, `natio`, `arb`, `ja` (`FFTT_INTERNE=1` seulement, réponse mise en cache à part) |
 | `xml_equipe` | numéro du club | Équipes du club, toutes épreuves | `idequipe`, `libequipe`, `libdivision`, `liendivision`, `idepr`, `libepr` |
 | `xml_result_equ` | `D1`, `cx_poule` (lus dans `liendivision`) | Calendrier et résultats d'une poule ; avec `action=classement`, son classement | `tour` : `libelle`, `equa`, `equb`, `scorea`, `scoreb`, `lien`, `dateprevue`, `datereelle`, `heurereelle` ; `classement` : `poule`, `clt`, `equipe`, `joue`, `pts`, `numero`, `vic`, `def`, `nul`, `pf`, `pg`, `pp`, `idequipe` |
-| `xml_chp_renc` | paramètres du `lien` de la rencontre | Feuille d'une rencontre jouée du club | `resultat` : `equa`, `equb`, `resa`, `resb` ; `joueur` : `xja`, `xca`, `xjb`, `xcb` ; `partie` : `ja`, `scorea`, `jb`, `scoreb`, `detail` |
+| `xml_chp_renc` | paramètres du `lien` de la rencontre | Feuille d'une rencontre jouée du club (avec `FFTT_ADVERSAIRES=1` : de toute la poule) ; bilans individuels | `resultat` : `equa`, `equb`, `resa`, `resb` ; `joueur` : `xja`, `xca`, `xjb`, `xcb` ; `partie` : `ja`, `scorea`, `jb`, `scoreb`, `detail` |
 | `xml_club_detail` | numéro de l'adversaire (lu dans le calendrier) ; numéro du club (critérium) | Salle de l'adversaire ; nom du club à la FFTT | `numero`, `nom`, `nomsalle`, `adressesalle1` à `3`, `codepsalle`, `villesalle`, `latitude`, `longitude` (jamais le correspondant) |
 | `xml_organisme` | `type` (la FFTT renvoie tous les organismes) | Identifiants du comité, de la ligue, de la zone et de la fédération du club | `libelle`, `id`, `code` |
 | `xml_epreuve` | comité, `type=I` | Critérium fédéral de la saison (type `C`, identifiant le plus récent) | `idepreuve`, `libelle`, `typepreuve` |
 | `xml_division` | organisme, épreuve, `type=I` | Divisions du critérium à chaque niveau | `iddivision`, `libelle` |
 | `xml_result_indiv` | épreuve, division (repères), `action` ; `cx_tableau` (repères) | Tours d'une division (`poule`), classement d'un groupe (`classement` ; sans tableau : tous les tours joués, pour repérer le club), parties (`partie`) | `tour` : `libelle`, `lien`, `date` ; `classement` : `rang`, `nom`, `prenom`, `clt`, `club`, `points` ; `partie` : `libelle`, `vain`, `perd`, `forfait` |
+| `xml_res_cla` | division (repères) | Classement général d'une division du critérium, quand la FFTT le publie | `rang`, `nom`, `clt`, `club`, `points` |
 
-* **Cache** (table `fftt_cache`, une ligne par flux et paramètres) : une réponse de moins de 20 h est servie telle quelle ; au-delà, l'API est rappelée ; si elle est en panne, la réponse gardée sert encore jusqu'à 24 h, puis `503` « Données FFTT momentanément indisponibles : réessaie plus tard. ». Plafond du jour atteint : `503` « Données FFTT : trop d'appels aujourd'hui, réessaie demain. ». La tâche quotidienne supprime les réponses de plus de 24 h (§14).
+* **Cache** (table `fftt_cache`, une ligne par flux et paramètres) : une réponse de moins de 23 h est servie telle quelle ; au-delà, l'API est rappelée ; si elle est en panne, la réponse gardée sert encore jusqu'à 24 h, puis `503` « Données FFTT momentanément indisponibles : réessaie plus tard. ». Plafond du jour atteint : `503` « Données FFTT : trop d'appels aujourd'hui, réessaie demain. ». La tâche quotidienne supprime les réponses de plus de 24 h (§14) et relit celles de plus de 6 h : le lendemain, aucune page n'attend la FFTT. La poule d'une équipe dont un résultat est attendu (3 jours au plus après la rencontre) est relue après 3 h.
 * **Cache seul** (`smartping.en_cache`, lot 11) : les écrans des membres et les contrôles du championnat lisent les réponses de moins de 24 h sans jamais appeler la FFTT (rien si coupé) ; la tâche du soir les renouvelle. Les pages publiques, la mise à jour du calendrier et la salle de l'adversaire appellent la FFTT si besoin.
-* **Lecture des équipes** (`equipes_fftt.py`) : `cle` d'une équipe = `idequipe-cx_poule` (une équipe de la coupe des vétérans joue dans deux poules) ; `division` abrégée (« R3 », « D2 », « PN »…) et `poule` (lettre ou numéro) d'après `libdivision` ; numéro et phase d'après `libequipe` (« OUROUX 1 - Phase 1 ») ; championnat `masculin` ou `feminin` d'après l'épreuve (« Championnat de France par Équipes Masculin… »), sinon autre épreuve (pages publiques seulement). Rencontre jouée : deux scores donnés et non nuls ensemble ; côté du club par `equip_id1`/`equip_id2` du lien, à défaut par le nom de l'équipe (l'ordre A/B de la feuille peut différer du calendrier) ; `equa` reçoit. Manches : écarts vus du joueur A (« -05 » → « 5-11 », « 10 » → « 12-10 »). Formule d'une équipe créée : 3 joueurs (10 parties au plus), 4 (14), sinon 6.
-* **Critérium fédéral** (`criterium.py`, lot 12) : organismes d'après le numéro d'affiliation (2 premiers chiffres = ligue, 2 suivants = comité ; zone d'après la ligue ; `FEDE`) ; épreuve = critérium de type `C` d'identifiant le plus élevé ; une division est **au club** si un joueur du club (colonne `club` égale au nom du club à la FFTT, sans casse ni ponctuation) figure au classement d'un de ses tours joués. **Repères** (réglage `criterium`, base) : saison, épreuve, nom du club, calendrier du comité (dates des tours de sa première division), divisions du club (identifiant, libellé abrégé, niveau, tableaux : tour, groupe, date de la saison) ; ni nom de joueur ni résultat. Parcourus (≈ 50 appels) à la première lecture de la saison, du jour d'un tour aux 3 jours suivants et chaque lundi ; une seule fois par jour. Tableau « T2 Gr1 » : tour 2, groupe 1 ; rang `999` : non classé (absent) ; points « 50E » : 50 points de critérium (la lettre, barème de la division, n'est pas gardée). `xml_res_cla` (classement général) renvoie une liste vide pour les divisions du club : non utilisé.
-* **Lecture** (`fftt.licencie`) : `points` = situation mensuelle (`pointm`), à défaut points officiels (`point`) ; `officiels` = points de la phase ; `clt` d'après les points officiels ; `progression` = mensuels − officiels ; `initiaux` = points de début de saison (`initm`) ; type `T` → `competition`, `P` → `loisir`, autre (dont `A`, licence Dirigeant, qui permet la compétition) → `null`, classé ; licence validée cette saison (`validation` remplie) → joueur actif des pages publiques.
+* **Lectures groupées** (`smartping.lire_lot`, lot 13) : plusieurs réponses en une seule lecture du cache, puis un appel par réponse manquante pendant quelques secondes au plus ; la réponse dit `incomplet: true` tant qu'il en reste, et l'application redemande.
+* **Lecture des équipes** (`equipes_fftt.py`) : `cle` d'une équipe = `idequipe-cx_poule` (une équipe de la coupe des vétérans joue dans deux poules) ; `division` abrégée (« R3 », « D2 », « PN »…) et `poule` (lettre ou numéro) d'après `libdivision` ; numéro et phase d'après `libequipe` (« OUROUX 1 - Phase 1 ») ; championnat `masculin` ou `feminin` d'après l'épreuve (« Championnat de France par Équipes Masculin… »), sinon autre épreuve (pages publiques seulement). Rencontre jouée : deux scores donnés et non nuls ensemble ; côté du club par `equip_id1`/`equip_id2` du lien, à défaut par le nom de l'équipe (l'ordre A/B de la feuille peut différer du calendrier) ; `equa` reçoit. Manches : écarts vus du joueur A (« -05 » → « 5-11 », « 10 » → « 12-10 »). Joueurs d'une équipe créée : 3 (10 parties au plus), 4 (14 ou 18), sinon 6. **Goal-average** (`ga`) : parties gagnées moins parties perdues dans la poule (`pg − pp`). **Ex æquo** (`egalites`, règlements sportifs I.202) : `parties` quand toutes les parties d'une rencontre sont jouées (quotient des parties gagnées et perdues dans toute la poule, I.202.2), `directe` quand une rencontre s'arrête au score acquis (rencontres entre les équipes à égalité, I.202.1), `null` si aucune des deux règles ne retrouve l'ordre de la FFTT, qui fait toujours foi.
+* **Critérium fédéral** (`criterium.py`, lot 12) : organismes d'après le numéro d'affiliation (2 premiers chiffres = ligue, 2 suivants = comité ; zone d'après la ligue ; `FEDE`) ; épreuve = critérium de type `C` d'identifiant le plus élevé ; une division est **au club** si un joueur du club (colonne `club` égale au nom du club à la FFTT, sans casse ni ponctuation) figure au classement d'un de ses tours joués. **Repères** (réglage `criterium`, base) : saison, épreuve, nom du club, calendrier du comité (dates des tours de sa première division), divisions du club (identifiant, libellé abrégé, niveau, tableaux : tour, groupe, date de la saison) ; ni nom de joueur ni résultat. Parcourus (≈ 50 appels) à la première lecture de la saison, du jour d'un tour aux 3 jours suivants et chaque lundi ; une seule fois par jour. Tableau « T2 Gr1 » : tour 2, groupe 1 ; rang `999` : non classé (absent) ; points « 50E » : 50 points de critérium (la lettre, barème de la division, n'est pas gardée). `xml_res_cla` (classement général d'une division) est lu pour les divisions du club : à ce jour, la FFTT ne le remplit que pour les divisions nationales ; ailleurs, rien n'est affiché.
+* **Analyse d'un joueur** (`fftt._analyse`, lot 14), d'après ses parties de la saison, hors forfaits : **perf** et **contre-perf** (victoire sur un joueur mieux classé, défaite contre un moins bien classé, au classement de la phase) ; **forme** : 10 dernières parties, victoires comparées à celles attendues au vu des points (« hausse » : une de plus au moins, « baisse » : une de moins), `null` avant 3 parties ; **bête noire** (`bete`) : adversaire qui l'a battu 2 fois au moins et plus souvent que l'inverse ; **favori** : le contraire ; bilan contre les mieux classés, de même classement, moins bien classés.
+* **Chances de gagner** (`fftt.chances`, `fftt.duel`) : l'écart de points donne la chance que lui prête le barème officiel (100 points de plus : 62 %) ; il est corrigé de la forme (20 points par victoire de plus qu'attendu) et des parties entre les deux joueurs (30 points par victoire d'écart), 60 points au plus pour chacune. Estimation **calculée à l'affichage, jamais enregistrée** ; aucun point à gagner ou à perdre n'est annoncé.
+* **Lecture** (`fftt.licencie`) : `points` = situation mensuelle (`pointm`), à défaut points officiels (`point`) ; `officiels` = points de la phase ; `clt` d'après les points officiels ; `progression` = mensuels − officiels ; `mois` = mensuels − ceux du mois précédent (`apointm`) ; `initiaux` = points de début de saison (`initm`), `saison` = points − initiaux ; type `T` → `competition`, `P` → `loisir`, autre (dont `A`, licence Dirigeant, qui permet la compétition) → `null`, classé ; licence validée cette saison (`validation` remplie) → joueur actif des pages publiques.
 
 ### Routes
 
@@ -979,34 +1028,68 @@ Le numéro d'affiliation du club (8 chiffres, Admin › Club, `PUT /admin/club`)
 | :--- | :--- | :--- | :--- |
 | `GET` | `/public/joueurs` | **sans compte** | Licenciés du club dont la licence est validée cette saison, par points décroissants (sans points en dernier), puis nom et prénom : `JoueursFFTT`. |
 | `GET` | `/public/joueurs/{id}` | **sans compte** | Fiche FFTT d'un licencié actif du club : `FicheFFTT`. `id` = identifiant FFTT (1 à 12 chiffres, `422` sinon), **jamais le numéro de licence**. `404` « Joueur introuvable parmi les licenciés du club. » (autre club, licence non validée). |
-| `GET` | `/public/equipes` | **sans compte** | Équipes du club de la saison (championnat par équipes d'abord, puis les autres épreuves), avec leur place : `EquipesFFTT`. |
-| `GET` | `/public/equipes/{cle}` | **sans compte** | Poule d'une équipe du club : `PouleFFTT` (classement, rencontres par journée ; `id` seulement pour les rencontres jouées du club). `cle` = `idequipe-poule` (`422` sinon) ; `404` « Équipe introuvable parmi celles du club. ». |
+| `GET` | `/public/club` | **sans compte** | Le club en chiffres : effectif de la saison, joueurs par classement, plus fortes progressions : `ClubFFTT`. |
+| `GET` | `/public/duel?a=&b=` | **sans compte** | « Prévoir un match » : face-à-face de deux joueurs du club (`a`, `b` : identifiants FFTT), ou d'un joueur et d'un adversaire dont on donne les points (`points=` 500 à 4500, ni gardés ni envoyés à la FFTT) : `DuelFFTT`. `422` : ni l'un ni l'autre, les deux, ou le même joueur ; `404` : joueur inconnu du club. |
+| `GET` | `/public/equipes` | **sans compte** | Équipes du club de la saison (championnat par équipes d'abord, puis les autres épreuves), avec leur place, leur goal-average et leurs rencontres : `EquipesFFTT`. |
+| `GET` | `/public/equipes/bilan` | **sans compte** | Bilan individuel des joueurs du club au championnat par équipes, d'après les feuilles officielles : `BilanFFTT`. Feuilles manquantes lues pendant 8 s ; `incomplet` tant qu'il en reste. |
+| `GET` | `/public/equipes/{cle}` | **sans compte** | Poule d'une équipe du club : `PouleFFTT` (classement avec goal-average, règle qui départage les ex æquo, rencontres par journée ; `id` seulement pour les feuilles consultables). `cle` = `idequipe-poule` (`422` sinon) ; `404` « Équipe introuvable parmi celles du club. ». |
 | `GET` | `/public/equipes/{cle}/rencontres/{renc}` | **sans compte** | Feuille d'une rencontre jouée de l'équipe : `FeuilleFFTT`. Seules les rencontres du club ; les paramètres de l'appel viennent du calendrier de la FFTT, jamais de la requête. `404` sinon. |
+| `GET` | `/public/equipes/{cle}/adversaire/{journee}` | **sans compte** | Adversaire d'une rencontre à venir de l'équipe : `AdversaireFFTT` (place, résultats dans la poule ; joueurs déjà alignés avec `FFTT_ADVERSAIRES=1`). `404` « Pas d'adversaire à venir pour cette journée. » (jouée, exempt). |
 | `GET` | `/public/criterium` | **sans compte** | Critérium fédéral de la saison : `CriteriumFFTT` (joueurs du club tour par tour, prochain tour). Première lecture de la saison : repères parcourus sur-le-champ. Tour indisponible omis (`incomplet: true`) ; `503` si aucun ne l'est. |
 | `GET` | `/public/criterium/{tableau}` | **sans compte** | Un tour joué d'une division du club : `TourCritFFTT` (classement complet du groupe, parties des seuls joueurs du club). `tableau` = 1 à 9 chiffres (`422` sinon) ; seuls les tableaux des repères, déjà joués : `404` « Tour introuvable parmi ceux joués par les joueurs du club. ». |
+| `GET` | `/public/criterium/divisions/{id}` | **sans compte** | Classement général d'une division du club, si la FFTT le publie : `GeneralFFTT`. `404` sinon. |
 | `GET` | `/admin/fftt` | admin | État de l'accès : `EtatFFTT`. |
+| `POST` | `/admin/fftt/actualiser` | admin | Relit tout de suite licenciés, équipes, calendriers, classements et critérium, en tâche de fond. `409` : accès coupé ou non configuré ; `429` : déjà fait il y a moins d'une heure. Réponse : `EtatFFTT`. |
 | `PUT` | `/admin/fftt` | admin | Interrupteur `{"coupe": true}` : coupé, plus aucun appel et le cache est vidé sur-le-champ, sans redéploiement ; `false` rétablit. Journal de sécurité `fftt_coupe` (« coupées » / « rétablies »). Réponse : `EtatFFTT`. |
 
 ```text
 JoueurFFTT  = { id: str, prenom, nom, points: float|null, clt: int|null, categorie: str|null, sexe: "M"|"F"|null,
-                classe: bool, progression: float|null }
+                classe: bool, progression: float|null, mois: float|null, saison: float|null }
 JoueursFFTT = { club: str, source: "FFTT", maj: "AAAA-MM-JJTHH:MM:SSZ", phase: Phase, joueurs: JoueurFFTT[] }
-FicheFFTT   = JoueurFFTT + { type_licence, officiels: float|null, initiaux: float|null, saison: float|null,
-                rangs: { departement, region, national: int|null }|null,
+Bilan       = { victoires: int, defaites: int }
+FicheFFTT   = JoueurFFTT + { type_licence, officiels: float|null, initiaux: float|null,
+                propose: int|null,             // classement que la FFTT proposerait d'après la situation du mois
+                rangs: { departement, region, national: int|null, mois: int|null }|null,   // mois : places gagnées au rang mondial
                 phases: [{ saison, numero, points, delta: float|null }], parties: PartieFFTT[],
-                bilan: { victoires: int, defaites: int }, club, source: "FFTT", maj, incomplet: bool, phase: Phase,
+                bilan: Bilan, analyse: Analyse, club, source: "FFTT", maj, incomplet: bool, phase: Phase,
                 criterium: CritTour[]|null }   // tours de la saison ; null : critérium pas encore lu ou indisponible
-PartieFFTT  = { date: "AAAA-MM-JJ"|null, adversaire: str, classement: str, epreuve: str, victoire: bool, forfait: bool,
-                points: float|null, coefficient: float|null }
-EtatFFTT    = { configure: bool, coupe: bool, registre: bool, interne: bool, appels_jour: int, dernier_succes: str|null,
-                derniere_erreur: str|null, numero: bool }
+PartieFFTT  = { date: "AAAA-MM-JJ"|null, adversaire: str, classement: str, clt: int|null, epreuve: str, victoire: bool,
+                forfait: bool, validee: bool, points: float|null, coefficient: float|null,
+                niveau: "mieux"|"egal"|"moins"|null, perf: "perf"|"contre"|null }
+Adversaire  = { nom, clt: int|null } + Bilan
+Analyse     = { perfs: int, contres: int, belle: { date, adversaire, clt, epreuve }|null,   // plus belle victoire
+                attente: ({ parties: int } + Bilan)|null,   // parties pas encore dans les points du mois
+                forme: ({ parties: bool[] (10 au plus, de la plus ancienne à la plus récente), ecart: float,
+                          suite: { victoires: bool, nombre: int }, niveau: "hausse"|"stable"|"baisse" } + Bilan)|null,
+                bete: Adversaire|null, favori: Adversaire|null, niveaux: [{ niveau } + Bilan],
+                adversaires: Adversaire[] (rencontrés 2 fois au moins), epreuves: [{ epreuve } + Bilan],
+                mois: [{ mois: "AAAA-MM", points: float|null } + Bilan] }
+DuelFFTT    = { club, source: "FFTT", maj, incomplet, a: Cote, b: Cote|null, points: int|null,
+                chances: int|null (1 à 99, celles de a), facteurs: { points: int|null, forme: int, directs: int },
+                directs: [{ date, epreuve, victoire }], communs: [{ nom, clt, a: Bilan, b: Bilan }] }
+Cote        = { id, nom, prenom, points, clt, categorie, bilan: Bilan, forme, perfs, contres, niveaux }
+ClubFFTT    = { club, source: "FFTT", maj, phase: Phase, licencies, competition, loisir, hommes, femmes: int,
+                categories: [{ libelle, joueurs }], classements: [{ clt, joueurs }], moyenne: int|null, mediane: int|null,
+                progressions: { mois, progression, saison: [{ id, prenom, nom, ecart }] (5 au plus) } }
+EtatFFTT    = { configure: bool, coupe: bool, registre: bool, interne: bool, adversaires: bool, appels_jour: int,
+                dernier_succes: str|null, derniere_erreur: str|null, reponses: int, fin: "AAAA-MM-JJ", numero: bool }
 EquipeFFTT  = { cle, libelle, epreuve, division, poule: str|null, phase: int|null, numero: int|null,
-                championnat: "masculin"|"feminin"|null, rang: int|null, pts: int|null }
+                championnat: "masculin"|"feminin"|null, rang: int|null, pts: int|null, ga: int|null, egalite: int,
+                regle: "parties"|"directe"|null, equipes: int, rencontres: MatchFFTT[] }
+MatchFFTT   = { id: str|null, journee, date, heure, domicile: bool, adversaire, score_pour: int|null, score_contre: int|null }
 EquipesFFTT = { club, source: "FFTT", maj, equipes: EquipeFFTT[] }
 PouleFFTT   = { club, source: "FFTT", maj, cle, libelle, epreuve, division, poule, phase, numero,
-                classement: [{ rang, equipe, joue, pts, vic, nul, def, pf, pg, pp: int|null, club: bool }],
+                classement: LignePoule[], egalites: Egalite[],
                 rencontres: [{ id: str|null, journee, date: "AAAA-MM-JJ"|null, heure: "HH:MM"|null, a, b,
                                score_a: int|null, score_b: int|null, club: "a"|"b"|null }] }
+LignePoule  = { rang, equipe, joue, pts, vic, nul, def, pf, pg, pp, ga: int|null, club: bool }
+Egalite     = { pts: int, equipes: str[], regle: "parties"|"directe"|null }   // équipes au même total de points
+BilanFFTT   = { club, source: "FFTT", maj, feuilles: int, lues: int, incomplet: bool, equipes: [{ cle, libelle, … }],
+                joueurs: [{ id: str|null, nom } + Compte + { equipes: [{ cle } + Compte] }] }
+Compte      = { rencontres, victoires, defaites, doubles_v, doubles_d, perfs: int }
+AdversaireFFTT = MatchFFTT + { club, source: "FFTT", maj, equipe: {cle, …}, rang: LignePoule (sans club)|null, equipes: int,
+                   nous: { rang, pts, ga }|null, resultats: MatchFFTT[], incomplet: bool,
+                   joueurs: [{ nom, points: int|null, rencontres: int }]|null }   // null sans FFTT_ADVERSAIRES=1
 FeuilleFFTT = { club, source: "FFTT", maj, equipe: {cle, libelle, epreuve, division, poule, phase, numero}, journee, date,
                 a, b, score_a, score_b, joueurs: [{ a, a_points: int|null, b, b_points: int|null }],
                 parties: [{ a, b, vainqueur: "a"|"b"|null, manches: ["11-7", "5-11", …] }] }
@@ -1014,16 +1097,19 @@ CritTour    = { tour: int, date: "AAAA-MM-JJ"|null, tableau: str, groupe: str|nu
                 niveau: "Comité"|"Ligue"|"Zone"|"National", rang: int|null, points: int|null }   // rang null : non classé
 CritProchain = { tour: int, dates: [{ niveau, date: "AAAA-MM-JJ" }] }   // par date, puis du niveau le plus haut
 CriteriumFFTT = { club, source: "FFTT", maj: str|null, saison: "AAAA-AAAA", prochain: CritProchain|null, incomplet: bool,
-                  joueurs: [{ id: str|null, nom, prenom, tours: CritTour[] }] }   // id : fiche FFTT (licencié actif, sans homonyme)
+                  joueurs: [{ id: str|null, nom, prenom, tours: CritTour[] }],   // id : fiche FFTT (licencié actif, sans homonyme)
+                  generaux: [{ division: id, libelle, niveau, joueurs: [{ rang, nom, points }] }] }
+GeneralFFTT = { club, source: "FFTT", maj, division, niveau,
+                classement: [{ rang: int|null, nom, prenom, clt: int|null, club, points: int|null, du_club: bool, id: str|null }] }
 TourCritFFTT = { club, source: "FFTT", maj, tour, groupe, date, division, niveau,
                  classement: [{ rang: int|null, nom, prenom, clt: int|null, club, points: int|null, du_club: bool, id: str|null }],
                  parties: [{ phase, vainqueur, perdant, forfait: bool, club: "vainqueur"|"perdant" }] }
 ```
 
-* **`maj`** : réception de la liste des licenciés (UTC), affichée « Source : FFTT · données du … ».
-* **`saison`** : points gagnés depuis le début de la saison (`points − initiaux`). **`phases`** : les 8 dernières phases, avec l'écart à la précédente. **`parties`** : celles de la saison, les plus récentes d'abord ; `points` (gagnés ou perdus) une fois la partie validée par la FFTT ; le préfixe d'épreuve (`FED_`…) est retiré ; jamais l'identifiant d'un adversaire. **`bilan`** : forfaits exclus.
+* **`maj`** : réception de la liste des licenciés (UTC), affichée « Source : FFTT, données du … ».
+* **`saison`** : points gagnés depuis le début de la saison (`points − initiaux`). **`phases`** : toutes les phases connues de la FFTT, avec l'écart à la précédente. **`parties`** : celles de la saison, les plus récentes d'abord ; `points` (gagnés ou perdus) une fois la partie validée par la FFTT ; le préfixe d'épreuve (`FED_`…) est retiré ; jamais l'identifiant d'un adversaire. **`bilan`** : forfaits exclus.
 * **`incomplet`** : `true` si l'un des 4 flux de la fiche est indisponible (la partie concernée est vide) ; la fiche reste servie.
 * Critérium : joueurs triés par leur dernier tour (le plus récent, puis le niveau, puis la place) ; `id` de fiche seulement pour un joueur du club. Dans un tour, les autres joueurs du groupe n'ont que nom, prénom, club, classement FFTT, place et points.
-* Pages des équipes : `maj` = la plus ancienne réception des données affichées ; ni numéro de club, ni numéro de licence. Une page publique appelle la FFTT si son cache est vieux (20 h).
+* Pages des équipes : `maj` = la plus ancienne réception des données affichées ; ni numéro de club, ni numéro de licence. Une page publique appelle la FFTT si son cache est vieux (23 h).
 * Ces pages ne montrent que des données sportives publiques : ni numéro de licence, ni assiduité, ni coordonnées. Les limites de débit communes s'appliquent (§1).
 * `503` (non configuré, coupé, en panne, plafond, numéro manquant) : `{"detail": "<message>"}`, affiché tel quel par l'application.

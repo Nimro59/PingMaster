@@ -68,6 +68,8 @@ Premier admin : le compte inscrit avec l'e-mail défini dans la variable Render 
 | 10 | Données FFTT : socle Smartping et joueurs | Non |
 | 11 | Données FFTT : championnat par équipes | Non |
 | 12 | Données FFTT : critérium fédéral | Non |
+| 13 | Données FFTT : tout le reste de l'API | Non |
+| 14 | Refonte visuelle, analyse des matchs, messages privés | Non |
 
 ---
 
@@ -347,12 +349,33 @@ Réalisé le 16/12/2026 : mise à jour des équipes et du calendrier, résultat 
 
 Réalisé le 16/12/2026 : pages publiques du critérium, fiche FFTT, agenda, rappel et résultats, carte d'accueil ; décisions, appels, règles de lecture confirmées, mise en service et essais : `docs/plan/15-plan-lot12.md`.
 
+### Lot 13 — Données FFTT : tout le reste de l'API
+
+- **But** (Gabriel, 21/12/2026) : tirer de l'API tout ce que permettent l'habilitation et le dossier de demande.
+- **Fiche FFTT** : parcours complet, mois, saison, rangs, performances, adversaires retrouvés, bilans par épreuve et par mois.
+- **Pages publiques** : le club en chiffres, bilan individuel au championnat, prochain adversaire, classement général d'une division du critérium, calendrier de toutes les équipes.
+- **Dans l'app** : points du mois (accueil et notification, aucun point gardé), tableau du brûlage, itinéraire vers la salle adverse, invité de tournoi retrouvé par sa licence, licence validée dans les dossiers.
+- **Exploitation** : actualisation à la demande, rappel de fin d'habilitation, sauvegarde téléchargeable et remise en place, intégration continue (SQLite et PostgreSQL).
+
+Réalisé le 21/12/2026 ; choix, ce qui est laissé de côté et pourquoi, règles de lecture à confirmer et essais : `docs/plan/16-plan-lot13.md`.
+
+### Lot 14 — Refonte visuelle, analyse des matchs, messages privés
+
+- **But** (Gabriel, 21/12/2026) : goal-average visible, accueil refait, refonte visuelle finale, toutes les fonctionnalités demandées à l'origine (« Moneyball », bête noire…), réglages optimisés.
+- **Refonte** : la table et la balle (`docs/ui_design_system.md`) ; accueil, menu et réglages réécrits.
+- **Championnat** : goal-average et règle qui départage les ex æquo ; feuille de rencontre à remplir.
+- **Joueurs** : forme, bête noire, favori, bilan par niveau, « Prévoir un match », détail des présences.
+- **Messages privés** entre adultes, sans accès du bureau ni de l'admin.
+- **Tenues** qui tournent et créations gardées sur l'appareil ; **analyse vidéo** : échange rebond par rebond, fin probable du point.
+
+Réalisé le 22/12/2026 ; audit des demandes d'origine, règles à confirmer, mise en service et essais : `docs/plan/17-plan-lot14.md`.
+
 ---
 
 ## 4. Qualité et exploitation (au fil des lots)
 
-- **Intégration continue** : workflow GitHub Actions (gratuit) qui lance `tests/test_api.py`, `tsc` et `lint` à chaque push.
-- **Sauvegardes** : export JSON/CSV des données du club depuis l'administration (gardé par le bureau, jamais dans Git) ; vérifier la durée de restauration offerte par l'offre gratuite de Neon.
+- **Intégration continue** : workflow GitHub Actions (gratuit) qui lance `tests/test_api.py`, `tsc` et `lint` à chaque push. → En place depuis le lot 13 (`.github/workflows/verifications.yml`), sur SQLite et PostgreSQL.
+- **Sauvegardes** : export JSON/CSV des données du club depuis l'administration (gardé par le bureau, jamais dans Git) ; vérifier la durée de restauration offerte par l'offre gratuite de Neon. → Fait au lot 13 : Neon ne remonte que 6 heures en arrière ; fichier JSON à télécharger chaque mois (Menu › Administration › Club), remis en place par `python sauvegarde.py`.
 - **Render gratuit** : mise en veille après 15 min, environ 50 s au réveil. L'appel quotidien du lot 3 réveille le serveur ; un réveil avant les créneaux d'entraînement est possible si besoin.
 - **Version** affichée dans Réglages, `CHANGELOG.md` tenu à jour.
 - **Docs** : `docs/architecture_bdd.md` et `docs/api_endpoints.md` mis à jour à chaque lot.
@@ -387,3 +410,5 @@ Réalisé le 16/12/2026 : pages publiques du critérium, fiche FFTT, agenda, rap
 - [x] Points des compositions (R10) et des têtes de série : situation mensuelle (`pointm`) ou points officiels de la phase (`point`) ? → Situation mensuelle (Gabriel, 16/12/2026).
 - [x] Lecture du championnat de la FFTT (lot 11) : nationalité `E` = étranger hors UE, `C` (UE) non compté ; mutation de mai ou juin = saison suivante ; l'équipe A du calendrier reçoit ; formule d'une équipe créée déduite des feuilles de sa poule. → Confirmé par Gabriel (JA1), 16/12/2026.
 - [x] Lecture du critérium fédéral de la FFTT (lot 12) : rang 999 = non classé ; points « 50E » = 50 ; joueur du club = colonne club égale au nom du club à la FFTT ; zone 05 pour la ligue 02 ; pas de rappel avant le tour 1. → Confirmé par Gabriel, 16/12/2026.
+- [ ] Règles de lecture du lot 13 (`16-plan-lot13.md`, §4) et règles du lot 14 (`17-plan-lot14.md`, §3 : ex æquo, forme, bête noire, chances de gagner, messages privés) : à confirmer.
+- [ ] Joueurs déjà alignés par le prochain adversaire (`FFTT_ADVERSAIRES=1`) : à annoncer un mois avant à la FFTT.

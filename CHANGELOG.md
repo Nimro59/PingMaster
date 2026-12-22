@@ -2,6 +2,86 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.17.0] — Lot 14 : refonte visuelle, analyse des matchs, messages privés — 2026-12-22
+
+**Pas de nouvel APK, une migration automatique (14)** : `eas update` pour Android, le site web se reconstruit au push.
+L'API passe en 1.17.0, sans nouvelle dépendance ni variable. Audit des demandes, choix, règles, mise en service et
+essais : `docs/plan/17-plan-lot14.md` ; nouvelle charte : `docs/ui_design_system.md`.
+
+### Serveur
+- Goal-average des équipes (`ga`), nombre d'équipes à égalité (`egalite`) et règle qui les départage (`regle` : toutes les
+  parties, ou rencontres directes ; règlements sportifs I.202) dans `/championnat`, `/accueil`, `/equipes/{id}`,
+  `/rencontres/{id}` et `/public/equipes` ; `egalites` détaille celles d'une poule. L'ordre de la FFTT fait toujours foi.
+- Analyse d'un joueur (`analyse`, fiche FFTT) : forme du moment, bête noire, adversaire favori, bilan selon le niveau de
+  l'adversaire. `GET /public/duel` : face-à-face de deux joueurs du club, ou d'un joueur et d'un adversaire dont on donne
+  les points, avec les chances de gagner (barème officiel, forme, parties entre eux) ; rien n'est enregistré.
+  `GET /face-a-face` (membres) : leurs parties dans les tournois du club.
+- `GET /accueil` : `equipes` (place, goal-average, prochaine rencontre de chaque équipe) ; `/championnat` : place du
+  prochain adversaire ; `GET /rencontres/{id}` : place des deux équipes.
+- `GET /rencontres/{id}/feuille` (`feuille.py`) : feuille de rencontre .xlsx à remplir, avec la composition et l'ordre
+  des parties de la formule de l'équipe ; numéros de licence pour le bureau seulement.
+- Messages privés entre adultes (migration 14 ; `/prives…`) : contacts, blocage, réglage du compte, effacement après un
+  an ; aucun accès du bureau ni de l'admin, absents de la sauvegarde.
+- `GET /joueurs/{id}` : `presences` (détail de la saison, mois par mois), pour l'encadrement et les proches seulement.
+- Titres des notifications et des annonces automatiques réécrits sans point médian (« Convocation : Ouroux 1 »).
+- **Corrigé** : une équipe de 4 joueurs qui dispute 18 parties était créée avec 6 joueurs par la mise à jour depuis la
+  FFTT (composition, règle de la 2e journée, proposition) ; les équipes déjà créées sont corrigées à la prochaine mise à
+  jour du calendrier.
+
+### Application
+- Refonte visuelle complète : couleurs de l'icône, police Barlow Condensed (déjà permise par l'APK 1.2.0), un match
+  toujours lu sur une table vue de dessus, la balle dorée pour ce qui attend une réponse, des listes au lieu des piles de
+  cartes, textes réécrits.
+- Accueil refait : à toi de jouer, prochaine rencontre et réponse en un geste, entraînement et salle, annonces, équipes
+  du club avec leur goal-average, points du mois.
+- Onglet « Menu » (vie du club, jeu, gestion) à la place de « Réglages », qui devient une page courte : notifications,
+  compte et sécurité, messages privés, vibrations, version et mise à jour. Annonces et Agenda ont leur page.
+- Fiche joueur : forme, bête noire, favori, bilan par niveau, présences. Page « Prévoir un match » (sans compte).
+- Discussion : messages privés. Équipes : goal-average et règle des ex æquo. Rencontre : feuille à télécharger.
+- Tournois : inscrits, poules, tableau et score sur la table, « À toi de jouer » quand un match est appelé.
+- Tenues : la tenue tourne sous le doigt, « Mes créations » gardées sur l'appareil. Analyse vidéo : échanges rebond par
+  rebond, fin probable du point (un avis, pas un arbitrage ; essayé sur des échanges simulés seulement).
+- Page « Page introuvable », contour visible au clavier, mouvements coupés si l'appareil le demande.
+- Page ouverte depuis un lien partagé : un bouton « Accueil » à la place du retour.
+- **Corrigé** : sans compte, « Ouvrir PingMaster » (page d'installation) ne menait nulle part ; le bouton ouvre maintenant
+  la page de connexion.
+
+## [1.16.0] — Lot 13 : toute l'API de la FFTT — 2026-12-21
+
+**Pas de nouvel APK, pas de migration** : `eas update` pour Android, le site web se reconstruit au push. L'API passe en
+1.16.0 ; variables facultatives `FFTT_ADVERSAIRES` et `FFTT_FIN`. Choix, appels à la FFTT, règles de lecture, mise en
+service et essais : `docs/plan/16-plan-lot13.md`.
+
+### Serveur
+- Fiche FFTT : parcours complet (toutes les phases), écarts du mois et de la saison, classement proposé, places gagnées
+  au rang mondial, performances et contre-performances, plus belle victoire, parties en attente, adversaires retrouvés,
+  bilan par épreuve et par mois.
+- Pages publiques sans compte : `GET /public/club` (le club en chiffres), `/public/equipes/bilan` (bilan individuel
+  d'après les feuilles officielles), `/public/equipes/{cle}/adversaire/{journee}` (place et résultats du prochain
+  adversaire ; ses joueurs avec `FFTT_ADVERSAIRES=1`), `/public/criterium/divisions/{id}` (classement général, quand la
+  FFTT le publie) ; `/public/equipes` : toutes les rencontres de chaque équipe.
+- `suivi_fftt.py` : notification « Points FFTT du mois » au joueur et à ses parents quand ses points changent (seule une
+  empreinte est gardée) ; rappel aux admins 90, 30 et 7 jours avant la fin de l'habilitation ; `POST
+  /admin/fftt/actualiser` (une fois par heure).
+- `GET /championnat/brulage` (capitaines, bureau) : tableau du brûlage de la phase. `GET /rencontres/{id}` : coordonnées
+  et distance de la salle adverse. `GET /accueil` : `points` ; `/classement` et `/joueurs/{id}` : `mois`, `saison`.
+- `POST /tournois/invite` (organisateur) : nom, club et points d'un invité d'après son numéro de licence.
+- Dossiers : licence validée à la FFTT reconnue (`licence_fftt`).
+- `sauvegarde.py` : `POST /admin/sauvegarde` (données du club en un fichier, contre le mot de passe de l'admin) et remise
+  en place dans une base neuve (`python sauvegarde.py <fichier>`).
+- Cache : réponses relues par la tâche du soir (plus de 6 h) et servies 23 h, lectures groupées, poule relue après 3 h
+  tant qu'un résultat du club est attendu.
+- Intégration continue (`.github/workflows/verifications.yml`) : tests du serveur sur SQLite et PostgreSQL 17, types et
+  lint de l'application, à chaque push.
+
+### Application
+- Fiche FFTT en trois vues (Points, Saison, Parties). Pages « Le club en chiffres », « Bilans », « Prochain
+  adversaire », « Classement général » d'une division. Accueil : points du mois. Stats : mois, phase, saison.
+- Équipes : calendrier et résultats de toutes les équipes, tableau du brûlage. Rencontre : itinéraire, distance, « Mon
+  agenda ». Tournoi : invité retrouvé par son numéro de licence.
+- Administration › Club : état de l'accès à la FFTT, « Actualiser », sauvegarde à télécharger.
+- **Corrigé** : toucher une notification du critérium ou une alerte de l'administration n'ouvrait rien.
+
 ## [1.15.0] — Lot 12 : critérium fédéral de la FFTT — 2026-12-16
 
 **Pas de nouvel APK, pas de migration** : `eas update` pour Android, le site web se reconstruit au push. L'API passe en
