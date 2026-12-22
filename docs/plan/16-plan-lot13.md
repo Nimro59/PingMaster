@@ -84,4 +84,4 @@ En même temps que le lot 14 : voir `17-plan-lot14.md`, §5.
   lot (8 171 vérifications).
 - Lectures vérifiées sur les vraies réponses de la FFTT pour le club, gardées hors du dépôt.
 - `npx tsc --noEmit`, `npm run lint` et construction web : sans erreur.
-- PostgreSQL : pas rejoué sur ce poste (Docker arrêté) ; l'intégration continue s'en charge au premier push.
+- PostgreSQL : rejoué avec le lot 14 (`17-plan-lot14.md`, §6).

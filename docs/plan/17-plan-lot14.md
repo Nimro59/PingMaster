@@ -102,10 +102,10 @@ feuille de rencontre lisent le cache seul.
 
 ## 5. Mise en service (lots 13 et 14)
 
-1. Claude, après accord : pousser une **branche d'essai**, pour que l'intégration continue rejoue toute la suite sur
-   PostgreSQL (jamais fait pour ces deux lots, Docker étant arrêté sur ce poste) ; puis `main` : Render déploie l'API 1.17.0
-   (migration 14 automatique) et le site web ; contrôle de la version en ligne (`GET /`), des pages publiques et de
-   l'accueil ; enfin `eas update` pour Android.
+1. Claude, après accord : pousser `main`. Render déploie l'API 1.17.0 (migration 14 automatique) et reconstruit le site
+   web ; GitHub lance l'intégration continue pour la première fois (le droit `workflow` est nécessaire sur l'identifiant
+   Git). Contrôle des nouvelles routes et des pages publiques en ligne, puis `eas update` pour Android. D'ici là,
+   l'application déjà installée continue de marcher : aucune route n'a disparu.
 2. Rien à configurer sur Render. À poser seulement à l'accord écrit de la FFTT : `FFTT_REGISTRE=1`, `FFTT_INTERNE=1` ; un mois
    après l'avoir annoncé : `FFTT_ADVERSAIRES=1`.
 3. Gabriel : informer la FFTT des nouveaux usages (texte prêt dans `docs/demande-api-fftt-2026/`, hors du dépôt) ;
@@ -121,7 +121,9 @@ Faits le 22/12/2026 :
 - `npx tsc --noEmit` et `npm run lint` : ni erreur ni avertissement ; construction web réussie.
 - Tous les écrans regardés un par un, au format d'un téléphone, sur des données inventées.
 - Analyse vidéo : 27 fins de point sur 27 reconnues sur des échanges **simulés**. **Jamais essayée sur une vraie vidéo.**
-- PostgreSQL et téléphone Android : pas encore.
+- PostgreSQL 16 : 8 307 vérifications. Mise à jour essayée sur une base remplie par la version en production (API 1.15.0,
+  50 tables, 9 128 lignes) : migration 14 en moins d'une seconde, aucune ligne perdue, 812 lectures sans erreur.
+- Téléphone Android : pas encore.
 
 À faire par Gabriel après la mise en service, sur Android et sur la version web :
 
