@@ -22,7 +22,7 @@ import entrainements as ent
 import push
 import smartping
 from database import get_db_connection, insert, one, rows
-from fftt import cle, clt, date_fr, entier, epreuve_de, phases
+from fftt import cle, clt, date_fr, entier, epreuve_de, phases, prenom_nom
 from import_licencies import cle_licence
 
 FEUILLE = ("renc_id", "is_retour", "phase", "res_1", "res_2", "equip_1", "equip_2", "equip_id1", "equip_id2",
@@ -374,7 +374,7 @@ def adversaire(e: dict, rencontres: Sequence[dict], classement_: Sequence[dict],
             s = cote_feuille(f, autre["libelle"])
             for j in f["joueurs"] if s else []:
                 if j[s].strip():
-                    vu = joueurs.setdefault(cle(j[s]), {"nom": j[s], "points": None, "rencontres": 0})
+                    vu = joueurs.setdefault(cle(j[s]), {"nom": prenom_nom(j[s]), "points": None, "rencontres": 0})
                     vu.update(points=j[f"{s}_points"], rencontres=vu["rencontres"] + 1)
         res.update(joueurs=sorted(joueurs.values(), key=lambda j: (-j["rencontres"], -(j["points"] or 0), j["nom"])),
                    incomplet=None in lues)

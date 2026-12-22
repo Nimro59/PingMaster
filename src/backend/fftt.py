@@ -38,6 +38,20 @@ def cle(texte) -> str:
     return re.sub(r"[^a-z0-9]", "", plat(str(texte)))
 
 
+def decoupe(texte: str) -> Tuple[str, str]:
+    """(nom, prénom) d'un « NOM Prénom » de la FFTT : le nom va jusqu'au dernier mot en majuscules (« DE la TOUR Jean »).
+    Prénom vide si rien ne les distingue."""
+    mots = texte.split()
+    n = max((i for i, m in enumerate(mots, 1) if len(m) > 1 and m.isupper()), default=0)
+    return (" ".join(mots[:n]), " ".join(mots[n:])) if 0 < n < len(mots) else (" ".join(mots), "")
+
+
+def prenom_nom(texte: str) -> str:
+    """« DUPONT Jean » -> « Jean DUPONT », l'ordre de l'application ; de même pour les deux joueurs d'un double. À l'affichage
+    seulement : les rapprochements par nom gardent l'ordre de la FFTT."""
+    return " et ".join(" ".join(filter(None, reversed(decoupe(t)))) for t in re.split(r"\s+et\s+", texte))
+
+
 # ---------------------------------------------------------------------------
 # Catégories d'âge (codes courts stockés dans joueurs.categorie)
 # ---------------------------------------------------------------------------
@@ -348,13 +362,14 @@ def _analyse(jouees: Sequence[dict], a_jour: bool, points: Optional[float]) -> d
     gagnees = [p for p in jouees if p["victoire"] and p["clt"]]
     belle = max(gagnees, key=lambda p: (p["clt"], entier(p["classement"]) or 0, p["date"] or ""), default=None)
     attente = [p for p in jouees if not p["validee"]]
-    adversaires = [{"nom": ps[0]["adversaire"], "clt": ps[0]["clt"], **vd(ps)}
+    adversaires = [{"nom": prenom_nom(ps[0]["adversaire"]), "clt": ps[0]["clt"], **vd(ps)}
                    for k, ps in _par(jouees, lambda p: cle(p["adversaire"])).items() if k and len(ps) > 1]
     epreuves = [{"epreuve": k, **vd(ps)} for k, ps in _par(jouees, lambda p: p["epreuve"]).items() if k]
     mois = [{"mois": k, **vd(ps), "points": round(sum(p["points"] or 0 for p in ps), 2) if any(p["validee"] for p in ps) else None}
             for k, ps in sorted(_par(jouees, lambda p: (p["date"] or "")[:7]).items()) if k]
     return {"perfs": sum(p["perf"] == "perf" for p in jouees), "contres": sum(p["perf"] == "contre" for p in jouees),
-            "belle": {k: belle[k] for k in ("date", "adversaire", "clt", "epreuve")} if belle else None,
+            "belle": {**{k: belle[k] for k in ("date", "clt", "epreuve")}, "adversaire": prenom_nom(belle["adversaire"])}
+            if belle else None,
             "attente": {"parties": len(attente), **vd(attente)} if a_jour else None,
             "forme": _forme(jouees, points), "bete": _bete(adversaires, "defaites", "victoires"),
             "favori": _bete(adversaires, "victoires", "defaites"),
@@ -411,8 +426,8 @@ def duel(a: dict, b: Optional[dict], points: Optional[int] = None) -> dict:
     v = vd(directs)
     facteurs = {"points": round(a["points"] - face) if a["points"] is not None and face is not None else None,
                 "forme": effet((forme(a) - forme(b)) * FORME_PTS), "directs": effet((v["victoires"] - v["defaites"]) * DIRECT_PTS)}
-    communs = [{"nom": siennes[k][0]["adversaire"], "clt": siennes[k][0]["clt"], "a": vd(siennes[k]), "b": vd(autres[k])}
-               for k in siennes if k and k in autres]
+    communs = [{"nom": prenom_nom(siennes[k][0]["adversaire"]), "clt": siennes[k][0]["clt"], "a": vd(siennes[k]),
+                "b": vd(autres[k])} for k in siennes if k and k in autres]
     return {"chances": None if facteurs["points"] is None else round(chances(sum(facteurs.values())) * 100),
             "facteurs": facteurs, "directs": [{k: p[k] for k in ("date", "epreuve", "victoire")} for p in directs],
             "communs": sorted(communs, key=lambda c: (-(c["clt"] or 0), c["nom"]))}

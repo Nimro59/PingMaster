@@ -564,7 +564,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.17.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.17.1", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -6204,7 +6204,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.17.0", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.17.1", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -8416,9 +8416,11 @@ with TestClient(api.app) as anon:
     r = anon.get("/public/equipes/101-7001/rencontres/5003")
     fe_ = r.json()
     ok(r.status_code == 200 and (fe_["a"], fe_["b"], fe_["score_a"], fe_["score_b"], fe_["journee"]) == ("CLUB TEST 1", "ADV B 1", 8, 6, 2)
-       and fe_["joueurs"][0] == {"a": nom11(1), "a_points": 1500, "b": "ADVERSE Joueur1", "b_points": 900}
-       and fe_["parties"][0] == {"a": nom11(1), "b": "ADVERSE Joueur1", "vainqueur": "a", "manches": ["11-5", "8-11", "11-9", "11-7"]}
-       and fe_["parties"][1]["vainqueur"] == "b" and fe_["source"] == "FFTT", f"feuille publique {r.text[:400]}")
+       and fe_["joueurs"][0] == {"a": "Ana ONZE", "a_points": 1500, "b": "Joueur1 ADVERSE", "b_points": 900}
+       and fe_["parties"][0] == {"a": "Ana ONZE", "b": "Joueur1 ADVERSE", "vainqueur": "a", "manches": ["11-5", "8-11", "11-9", "11-7"]}
+       and {k: fe_["parties"][1][k] for k in ("a", "b", "vainqueur")}
+       == {"a": "Ana ONZE et Bob ONZE", "b": "Joueur1 ADVERSE et Joueur2 ADVERSE", "vainqueur": "b"}
+       and fe_["source"] == "FFTT", f"feuille publique {r.text[:400]}")
     ok(not re.search(r"(?<!\d)79\d{5}(?!\d)", r.text), "feuille publique : aucun numéro de licence")
     for chemin, statut in (("/public/equipes/999-1", 404), ("/public/equipes/abc", 422), ("/public/equipes/101-7001/rencontres/5002", 404),
                            ("/public/equipes/101-7001/rencontres/5004", 404), ("/public/equipes/101-7001/rencontres/x", 422)):
@@ -8619,8 +8621,8 @@ with TestClient(api.app) as anon:
     ok(r.status_code == 200 and (to_["tour"], to_["groupe"], to_["date"], to_["division"], to_["niveau"]) == (2, "1", "2029-11-17", "Seniors M D1", "Comité")
        and [(x["rang"], x["prenom"], x["du_club"], x["id"] is not None) for x in to_["classement"]]
        == [(1, "Ana", True, True), (2, "One", False, False), (3, "Cyr", True, True), (4, "Three", False, False)]
-       and [(p_["vainqueur"], p_["forfait"], p_["club"]) for p_ in to_["parties"]] == [("CRIT Ana", False, "vainqueur"), ("CRIT Cyr", True, "vainqueur")],
-       f"tour : groupe complet, parties du club seulement {r.text[:600]}")
+       and [(p_["vainqueur"], p_["forfait"], p_["club"]) for p_ in to_["parties"]] == [("Ana CRIT", False, "vainqueur"), ("Cyr CRIT", True, "vainqueur")]
+       and to_["parties"][0]["perdant"] == "One ADV", f"tour : groupe complet, parties du club seulement {r.text[:600]}")
     ok(anon.get("/public/criterium/6011").json()["classement"][3]["rang"] is None, "absent : non classé")
     for chemin, statut in (("/public/criterium/6013", 404), ("/public/criterium/6021", 404), ("/public/criterium/9999", 404),
                            ("/public/criterium/abc", 422)):
@@ -8728,6 +8730,15 @@ def vieillir(heures, comme="%"):
     sql("UPDATE fftt_cache SET recu = ? WHERE cle LIKE ?", (ilya(heures), comme))
 
 
+# --- Noms de la FFTT, affichés dans l'ordre de l'application
+ok([fftt.prenom_nom(x) for x in ("DUPONT Jean", "LE GOFF Anne-Marie", "DUPONT-DURAND Jean Paul", "D'ALMEIDA Zoé", "DE la TOUR Jean",
+                                 "ÉTIENNE Éric", "MARTIN J", "DUPONT Jean et LE GOFF Anne")]
+   == ["Jean DUPONT", "Anne-Marie LE GOFF", "Jean Paul DUPONT-DURAND", "Zoé D'ALMEIDA", "Jean DE la TOUR", "Éric ÉTIENNE", "J MARTIN",
+       "Jean DUPONT et Anne LE GOFF"], "« NOM Prénom » de la FFTT : affiché « Prénom NOM », doubles compris")
+ok([fftt.prenom_nom(x) for x in ("DUPONT JEAN", "Jean DUPONT", "Absent Absent", "DUPONT", "")]
+   == ["DUPONT JEAN", "Jean DUPONT", "Absent Absent", "DUPONT", ""] and fftt.decoupe(" DUPONT  Jean ") == ("DUPONT", "Jean"),
+   "nom et prénom impossibles à distinguer : texte inchangé")
+
 # --- Analyse des parties : classement de l'adversaire, performances, belle victoire, regroupements
 ok([fftt._clt_adverse(*v) for v in (("13", "1348"), ("", "1348"), (None, "N183 - 2598"), ("0", ""), (None, "499"), ("NC",))]
    == [13, 13, 25, None, 5, None], "classement de l'adversaire : base classement, sinon centaines de ses points")
@@ -8751,7 +8762,7 @@ ok([(p["adversaire"], p["perf"], p["validee"]) for p in f13["parties"]]
    == [("ADV Trois", "perf", False), ("ADV Quatre", None, False), ("Adv UN", None, False), ("ADV Un", "perf", True), ("ADV Deux", "contre", True)],
    f"parties : performances d'après le classement de la phase {f13['parties']}")
 a13 = f13["analyse"]
-ok((a13["perfs"], a13["contres"], a13["belle"]) == (2, 1, {"date": "2028-10-14", "adversaire": "ADV Trois", "clt": 13, "epreuve": "Critérium"}),
+ok((a13["perfs"], a13["contres"], a13["belle"]) == (2, 1, {"date": "2028-10-14", "adversaire": "Trois ADV", "clt": 13, "epreuve": "Critérium"}),
    f"analyse : performances, plus belle victoire (à classement égal, le plus de points) {a13}")
 ok(a13["attente"] == {"parties": 2, "victoires": 1, "defaites": 1}
    and a13["adversaires"] == [{"nom": "Adv UN", "clt": 13, "victoires": 1, "defaites": 1}]
@@ -8864,13 +8875,13 @@ with TestClient(api.app) as anon:
        f"bilan complet : championnat seulement {r.text[:300]}")
     par_ = {x["nom"]: x for x in b_["joueurs"]}
 
-    def ligne13(nom):
-        return tuple(par_[nom][k] for k in ("rencontres", "victoires", "defaites", "doubles_v", "doubles_d", "perfs"))
-    ok([ligne13(nom11(i)) for i in (1, 2, 4, 5, 6, 7)] == [(2, 2, 0, 0, 2, 0), (2, 0, 0, 0, 2, 0), (1, 0, 0, 0, 0, 0), (2, 0, 1, 1, 0, 0),
+    def ligne13(prenom):
+        return tuple(par_[f"{prenom} ONZE"][k] for k in ("rencontres", "victoires", "defaites", "doubles_v", "doubles_d", "perfs"))
+    ok([ligne13(x) for x in ("Ana", "Bob", "Dan", "Eve", "Fil", "Gus")] == [(2, 2, 0, 0, 2, 0), (2, 0, 0, 0, 2, 0), (1, 0, 0, 0, 0, 0), (2, 0, 1, 1, 0, 0),
                                                            (2, 1, 1, 2, 0, 1), (2, 0, 0, 1, 0, 0)],
        f"simples, doubles, performance ; partie contre un absent ignorée {b_['joueurs']}")
-    ok([(e["cle"], e["rencontres"], e["defaites"]) for e in par_[nom11(5)]["equipes"]] == [("101-7001", 1, 0), ("102-7002", 1, 1)]
-       and par_[nom11(1)]["id"] == f"9{LIC1}" and par_["INCONNU Zed"]["id"] is None and not any("ADV" in n for n in par_),
+    ok([(e["cle"], e["rencontres"], e["defaites"]) for e in par_["Eve ONZE"]["equipes"]] == [("101-7001", 1, 0), ("102-7002", 1, 1)]
+       and par_["Ana ONZE"]["id"] == f"9{LIC1}" and par_["Zed INCONNU"]["id"] is None and not any("ADV" in n for n in par_),
        "par équipe ; identifiant FFTT des licenciés ; jamais les adversaires")
     faux_fftt.vider()
     ok(anon.get("/public/equipes/bilan").json() == b_ and not faux_fftt.appels, "bilan : du cache")
@@ -8893,7 +8904,7 @@ with TestClient(api.app) as anon:
     try:
         a_ = anon.get("/public/equipes/101-7001/adversaire/3").json()
         ok([(j["nom"], j["points"], j["rencontres"]) for j in a_["joueurs"]]
-           == [("CDV Deux", 900, 1), ("CDV Quatre", 900, 1), ("CDV Trois", 900, 1), ("CDV Un", 900, 1)] and a_["resultats"][0]["id"] == "5002",
+           == [("Deux CDV", 900, 1), ("Quatre CDV", 900, 1), ("Trois CDV", 900, 1), ("Un CDV", 900, 1)] and a_["resultats"][0]["id"] == "5002",
            f"FFTT_ADVERSAIRES=1 : joueurs déjà alignés {a_}")
         ok(anon.get("/public/equipes/101-7001/rencontres/5002").json()["a"] == "ADV B 1"
            and [x["id"] for x in anon.get("/public/equipes/101-7001").json()["rencontres"]][:2] == ["5001", "5002"]
@@ -9025,11 +9036,12 @@ with TestClient(api.app) as anon:
                                  {"rang": "2", "nom": "CRIT Bob", "clt": "1234", "club": "CLUB TEST", "points": "180F"}]
     oublier_fftt()
     ge_ = anon.get("/public/criterium").json()["generaux"]
-    ok(ge_ == [{"division": "611", "libelle": "Elite Reg Senior R1", "niveau": "Ligue", "joueurs": [{"rang": 2, "nom": "CRIT Bob", "points": 180}]}],
+    ok(ge_ == [{"division": "611", "libelle": "Elite Reg Senior R1", "niveau": "Ligue", "joueurs": [{"rang": 2, "nom": "Bob CRIT", "points": 180}]}],
        f"classement général : joueurs du club {ge_}")
     r = anon.get("/public/criterium/divisions/611")
-    ok(r.status_code == 200 and [(x["rang"], x["nom"], x["clt"], x["points"], x["du_club"], x["id"] is not None) for x in r.json()["classement"]]
-       == [(1, "ADV Six", 2598, 240, False, False), (2, "CRIT Bob", 1234, 180, True, True)], f"classement général complet {r.text}")
+    ok(r.status_code == 200 and [(x["rang"], x["nom"], x["prenom"], x["clt"], x["points"], x["du_club"], x["id"] is not None)
+                                 for x in r.json()["classement"]]
+       == [(1, "ADV", "Six", 2598, 240, False, False), (2, "CRIT", "Bob", 1234, 180, True, True)], f"classement général complet {r.text}")
     for ident, statut in (("601", 404), ("602", 404), ("9999", 404), ("abc", 422)):
         ok(anon.get(f"/public/criterium/divisions/{ident}").status_code == statut, f"classement général {ident} : {statut}")
     faux_fftt.equipes.clear()
@@ -9313,7 +9325,10 @@ with TestClient(api.app) as anon:
                               "xml_partie_mysql": [], "xml_partie": SPID_13 + [{"idpartie": "9", "date": "15/10/2028", "nom": "ONZE Bob", "classement": "1400",
                                                                                "epreuve": "FED_Critérium", "victoire": "V", "forfait": "0", "coefchamp": "1"}]}
     faux_fftt.fiches[LIC2] = {"xml_joueur": [{"licence": LIC2}], "xml_histo_classement": [], "xml_partie_mysql": [], "xml_partie": SPID_13[:1]}
-    fa_ = anon.get(f"/public/joueurs/9{LIC1}").json()["analyse"]
+    fa_ = anon.get(f"/public/joueurs/9{LIC1}").json()
+    ok([p_["adversaire"] for p_ in fa_["parties"]] == ["Bob ONZE", "Trois ADV", "Quatre ADV", "Adv UN", "Un ADV", "Deux ADV"],
+       f"fiche publique : adversaires en « Prénom NOM » {fa_['parties']}")
+    fa_ = fa_["analyse"]
     ok(fa_["forme"]["victoires"] == 3 and fa_["bete"] is None and [n["niveau"] for n in fa_["niveaux"]] == ["moins"], f"fiche publique : forme et niveaux {fa_}")
     duel_ = {"a": f"9{LIC1}", "b": f"9{LIC2}"}
     r = anon.get("/public/duel", params=duel_)

@@ -3,7 +3,7 @@
 | | |
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux et messages privés : membres, droits, non-lus), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.17.0 |
+| **Version** | 1.17.1 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
 | **Dernière mise à jour** | 22 décembre 2026 (lot 14) |
@@ -103,7 +103,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.17.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.17.1", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 
@@ -973,7 +973,7 @@ Sur le web, le service worker de l'app (`public/sw.js`) affiche le message `{"ti
 
 ## 15. Données de la FFTT
 
-Source : **API Smartping 2.0 de la FFTT**, accès accordé au club le 16 décembre 2026 (lot 10). Appels dans `smartping.py`, lecture des réponses dans `fftt.py` (joueurs), `equipes_fftt.py` (championnat par équipes, lot 11), `criterium.py` (critérium fédéral, lot 12) et `suivi_fftt.py` (points du mois, lot 13), routes dans `routers/fftt.py` et `routers/championnat.py` (§8). Habilitation valable jusqu'au 15 décembre 2028. Conditions de l'accès (CGU de l'API, dossier de demande) : appels **par le serveur seulement**, avec les seuls paramètres du club (son numéro d'affiliation, les licences de ses joueurs, les identifiants renvoyés par l'API) ; réponses gardées **24 h au plus** ; **source FFTT affichée** avec la date des données ; points jamais enregistrés hors du cache.
+Source : **API Smartping 2.0 de la FFTT**, accès accordé au club le 15 décembre 2026 (lot 10). Appels dans `smartping.py`, lecture des réponses dans `fftt.py` (joueurs), `equipes_fftt.py` (championnat par équipes, lot 11), `criterium.py` (critérium fédéral, lot 12) et `suivi_fftt.py` (points du mois, lot 13), routes dans `routers/fftt.py` et `routers/championnat.py` (§8). Habilitation valable jusqu'au 15 décembre 2028. Conditions de l'accès (CGU de l'API, dossier de demande) : appels **par le serveur seulement**, avec les seuls paramètres du club (son numéro d'affiliation, les licences de ses joueurs, les identifiants renvoyés par l'API) ; réponses gardées **24 h au plus** ; **source FFTT affichée** avec la date des données ; points jamais enregistrés hors du cache.
 
 ### Configuration
 
@@ -981,8 +981,8 @@ Source : **API Smartping 2.0 de la FFTT**, accès accordé au club le 16 décemb
 | :--- | :--- |
 | `FFTT_ID`, `FFTT_MDP`, `FFTT_SERIE` | Identifiants de l'accès : jamais dans le code, ni dans les journaux, ni dans les réponses. Sans eux : `503` « Données FFTT non configurées sur le serveur. » (et alerte au démarrage en production). |
 | `FFTT_ACTIF=0` | Coupe tout, comme l'interrupteur de l'admin. |
-| `FFTT_REGISTRE=1` | Registre des licenciés tenu par l'API (§6) ; à poser seulement après l'accord écrit de la FFTT. |
-| `FFTT_INTERNE=1` | Usages internes (lot 11) : mutation, nationalité (« étranger » au sens du championnat) et grades d'arbitrage lus dans `xml_licence_b` pour les seuls contrôles du championnat, jamais affichés ni enregistrés ; à poser seulement après l'accord écrit de la FFTT. |
+| `FFTT_REGISTRE=1` | Registre des licenciés tenu par l'API (§6). Usage soumis à la FFTT le 16/12/2026 : `docs/plan/17-plan-lot14.md`, §5. |
+| `FFTT_INTERNE=1` | Usages internes (lot 11) : mutation, nationalité (« étranger » au sens du championnat) et grades d'arbitrage lus dans `xml_licence_b` pour les seuls contrôles du championnat, jamais affichés ni enregistrés. Usage soumis à la FFTT le 16/12/2026 : `docs/plan/17-plan-lot14.md`, §5. |
 | `FFTT_ADVERSAIRES=1` | Feuilles des autres rencontres des poules du club (lot 13) : joueurs déjà alignés par le prochain adversaire. À **annoncer un mois avant** à la FFTT (le dossier ne prévoit que les feuilles du club) ; sans elle, la page de l'adversaire montre sa place et ses résultats. |
 | `FFTT_URL`, `FFTT_MAX_JOUR` | Adresse de l'API (`https://www.fftt.com/mobile/pxml`) et plafond d'appels par jour (1 500). |
 | `FFTT_FIN` | Fin de l'habilitation (`2028-12-15` par défaut) : rappel aux admins 90, 30 et 7 jours avant. |
@@ -1107,6 +1107,7 @@ TourCritFFTT = { club, source: "FFTT", maj, tour, groupe, date, division, niveau
 ```
 
 * **`maj`** : réception de la liste des licenciés (UTC), affichée « Source : FFTT, données du … ».
+* **Noms** : la FFTT envoie souvent « NOM Prénom » d'un bloc (feuilles, adversaires, parties du critérium) ; l'API répond « Prénom NOM », doubles compris (« Jean DUPONT et Anne LE GOFF »), et laisse tel quel un nom impossible à découper (`fftt.prenom_nom`).
 * **`saison`** : points gagnés depuis le début de la saison (`points − initiaux`). **`phases`** : toutes les phases connues de la FFTT, avec l'écart à la précédente. **`parties`** : celles de la saison, les plus récentes d'abord ; `points` (gagnés ou perdus) une fois la partie validée par la FFTT ; le préfixe d'épreuve (`FED_`…) est retiré ; jamais l'identifiant d'un adversaire. **`bilan`** : forfaits exclus.
 * **`incomplet`** : `true` si l'un des 4 flux de la fiche est indisponible (la partie concernée est vide) ; la fiche reste servie.
 * Critérium : joueurs triés par leur dernier tour (le plus récent, puis le niveau, puis la place) ; `id` de fiche seulement pour un joueur du club. Dans un tour, les autres joueurs du groupe n'ont que nom, prénom, club, classement FFTT, place et points.

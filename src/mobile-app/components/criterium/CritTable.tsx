@@ -30,7 +30,7 @@ export function CritTable({ rows, onOpen }: Props) {
             <Text style={[txt.h3, txt.num, s.rang, fg]}>{x.rang ?? '–'}</Text>
             <View style={gs.fill}>
               <Text style={[txt.body, fg]} numberOfLines={1}>
-                {x.nom} {x.prenom}
+                {`${x.prenom} ${x.nom}`.trim()}
               </Text>
               <Text style={txt.sub} numberOfLines={1}>
                 {x.rang == null ? `${x.club}, non classé` : x.club}

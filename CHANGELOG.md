@@ -2,6 +2,22 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.17.1] — Noms des joueurs dans l'ordre de l'application — 2026-12-22
+
+**Pas de nouvel APK, pas de migration.** Les noms viennent du serveur : les téléphones les affichent dès le déploiement.
+
+### Serveur
+- Pages publiques de la FFTT : les noms qu'elle envoie d'un bloc (« DUPONT Jean ») s'affichent « Jean DUPONT », comme dans
+  le reste de l'application : bilan individuel, feuilles de match (doubles compris), adversaires d'une fiche, « Prévoir un
+  match », prochain adversaire, critérium. Un nom impossible à découper reste tel quel.
+- Classement général du critérium : `nom` et `prenom` séparés.
+
+### Application
+- Classement d'un groupe du critérium : « Prénom NOM » (site web au push ; Android à la prochaine `eas update`).
+
+### Documentation
+- `README.md`, `docs/README.md` et `docs/plan/02-specs-jso-tt.md` remis à jour (lots 10 à 14, lot de fin).
+
 ## [1.17.0] — Lot 14 : refonte visuelle, analyse des matchs, messages privés — 2026-12-22
 
 **Pas de nouvel APK, une migration automatique (14)** : `eas update` pour Android, le site web se reconstruit au push.

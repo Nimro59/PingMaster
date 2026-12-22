@@ -22,7 +22,7 @@ import equipes_fftt as ef
 import push
 import smartping
 from database import get_db_connection, insert, one
-from fftt import cle, date_fr, entier
+from fftt import cle, date_fr, decoupe, entier
 
 NIVEAUX = {"F": "National", "Z": "Zone", "L": "Ligue", "D": "Comité"}  # du plus haut au plus bas
 ORDRE = {n: i for i, n in enumerate(NIVEAUX)}
@@ -91,7 +91,8 @@ def general_de(r: dict) -> dict:
     """Une ligne du classement général d'une division (xml_res_cla) : « NOM Prénom » dans un seul champ, points « 240F »,
     classement « 1234 » ou « N183 - 2598 »."""
     pts = re.search(r"(\d{3,4})\s*$", r.get("clt") or "")
-    return {**ligne_de({**r, "prenom": ""}), "clt": int(pts.group(1)) if pts else None}
+    nom, prenom = decoupe(r.get("nom") or "")
+    return {**ligne_de({**r, "nom": nom, "prenom": prenom}), "clt": int(pts.group(1)) if pts else None}
 
 
 # ---------------------------------------------------------------------------

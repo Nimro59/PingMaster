@@ -15,7 +15,8 @@ export default function GeneralCritScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { fiche, isLoad, isReady, isGone, err, retry, isRefresh, refresh } = useGeneralCritFFTT(id);
-  const open = (x: LigneCrit) => x.id && router.push({ pathname: '/public/joueur/[id]', params: { id: x.id, nom: x.nom } });
+  const open = (x: LigneCrit) =>
+    x.id && router.push({ pathname: '/public/joueur/[id]', params: { id: x.id, nom: `${x.prenom} ${x.nom}` } });
 
   return (
     <Screen edges={['top', 'bottom']}>

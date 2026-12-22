@@ -15,7 +15,7 @@ import smartping
 import suivi_fftt
 from comptes import club_public
 from database import get_db_connection
-from fftt import IDENT, chiffres, cle, duel, phase_de
+from fftt import IDENT, chiffres, cle, duel, phase_de, prenom_nom
 from routers.joueurs import par_points, phase_json
 from routers.licencies import aujourdhui
 from securite import exiger, journaliser
@@ -86,7 +86,8 @@ def fiche_publique(ident: str = Path(pattern=IDENT)):
     if rep and rep.get("epreuve") and rep.get("saison") == ent.saison(jour):
         classements, erreur = crit.classements_lus(rep, jour, lambda div, t: crit.classement(rep, div, t)[0])
         tours = None if erreur else [{k: t[k] for k in TOUR} for t in crit.du_joueur(rep, classements, f["nom"], f["prenom"])]
-    return {**f, "club": club, "source": "FFTT", "phase": phase_json(phase_de(aujourdhui())), "criterium": tours}
+    return {**f, "parties": [{**p, "adversaire": prenom_nom(p["adversaire"])} for p in f["parties"]], "club": club,
+            "source": "FFTT", "phase": phase_json(phase_de(aujourdhui())), "criterium": tours}
 
 
 @router.get("/public/duel")
@@ -206,7 +207,7 @@ def bilan_public():
     return {"club": club, "source": "FFTT", "maj": recu, "feuilles": len(jouees), "lues": lues, "incomplet": lues < len(jouees),
             "equipes": [{k: e[k] for k in (*E_PUBLICS, "championnat")}
                         for e in sorted(eqs, key=lambda e: (e["championnat"] != "masculin", e["numero"] or 99, e["phase"] or 0))],
-            "joueurs": [{"id": ids.get(cle(b["nom"])), "nom": b["nom"], **b["total"],
+            "joueurs": [{"id": ids.get(cle(b["nom"])), "nom": prenom_nom(b["nom"]), **b["total"],
                          "equipes": [{"cle": k, **v} for k, v in b["equipes"].items()]} for b in bilans]}
 
 
@@ -260,8 +261,11 @@ def feuille_publique(cle: str = Path(pattern=EQUIPE), renc: str = Path(pattern=r
     except smartping.Indisponible as err:
         raise HTTPException(status_code=503, detail=str(err)) from None
     f = ef.feuille_de(recs)
+
+    def noms(lignes: List[dict]) -> List[dict]:
+        return [{**y, "a": prenom_nom(y["a"]), "b": prenom_nom(y["b"])} for y in lignes]
     return {"club": club, "source": "FFTT", "maj": recu, "equipe": {k: e[k] for k in E_PUBLICS},
-            "journee": x["journee"], "date": x["date"], **f}
+            "journee": x["journee"], "date": x["date"], **f, "joueurs": noms(f["joueurs"]), "parties": noms(f["parties"])}
 
 
 def _criterium() -> tuple:
@@ -308,7 +312,8 @@ def criterium_public():
             "prochain": crit.prochain(rep, jour) if rep.get("epreuve") else None, "incomplet": bool(erreur),
             "joueurs": joueurs,
             "generaux": [{"division": d["id"], "libelle": d["libelle"], "niveau": crit.NIVEAUX[d["niveau"]],
-                          "joueurs": [{k: x[k] for k in ("rang", "nom", "points")} for x in lignes if crit.du_club(rep, x)]}
+                          "joueurs": [{"rang": x["rang"], "nom": f"{x['prenom']} {x['nom']}".strip(), "points": x["points"]}
+                                      for x in lignes if crit.du_club(rep, x)]}
                          for d, lignes, _ in _generaux(rep)]}
 
 
@@ -322,7 +327,7 @@ def general_public(ident: str = Path(pattern=r"^\d{1,9}$")):
     div, lignes, recu = trouve
     return {"club": club, "source": "FFTT", "maj": recu, "division": div["libelle"], "niveau": crit.NIVEAUX[div["niveau"]],
             "classement": [{**{k: x[k] for k in ("rang", "nom", "prenom", "clt", "club", "points")}, "du_club": crit.du_club(rep, x),
-                            "id": ids.get(cle(x["nom"])) if crit.du_club(rep, x) else None} for x in lignes]}
+                            "id": ids.get(cle(x["nom"] + x["prenom"])) if crit.du_club(rep, x) else None} for x in lignes]}
 
 
 @router.get("/public/criterium/{tableau}")
@@ -348,7 +353,8 @@ def tour_public(tableau: str = Path(pattern=r"^\d{1,9}$")):
             "classement": [{**{k: x[k] for k in ("rang", "nom", "prenom", "clt", "club", "points")},
                             "du_club": crit.du_club(rep, x),
                             "id": ids.get(cle(x["nom"] + x["prenom"])) if crit.du_club(rep, x) else None} for x in lignes],
-            "parties": [{**p, "club": "vainqueur" if cle(p["vainqueur"]) in siens else "perdant"} for p in parties]}
+            "parties": [{**p, "vainqueur": prenom_nom(p["vainqueur"]), "perdant": prenom_nom(p["perdant"]),
+                         "club": "vainqueur" if cle(p["vainqueur"]) in siens else "perdant"} for p in parties]}
 
 
 @router.get("/admin/fftt")
