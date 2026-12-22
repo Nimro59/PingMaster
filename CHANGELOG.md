@@ -43,6 +43,8 @@ essais : `docs/plan/17-plan-lot14.md` ; nouvelle charte : `docs/ui_design_system
   rebond, fin probable du point (un avis, pas un arbitrage ; essayé sur des échanges simulés seulement).
 - Page « Page introuvable », contour visible au clavier, mouvements coupés si l'appareil le demande.
 - Page ouverte depuis un lien partagé : un bouton « Accueil » à la place du retour.
+- Page d'installation : empreinte SHA-256 de l'APK à côté de son lien (annoncée dans le dossier de demande à la FFTT). Elle
+  change avec l'APK : `APK_URL` et `APK_SHA256` dans `constants/config.ts`.
 - **Corrigé** : sans compte, « Ouvrir PingMaster » (page d'installation) ne menait nulle part ; le bouton ouvre maintenant
   la page de connexion.
 

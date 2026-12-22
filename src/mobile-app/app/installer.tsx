@@ -2,12 +2,13 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Btn } from '@/components/ui/Btn';
+import { Fold } from '@/components/ui/Fold';
 import { List } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Notice } from '@/components/ui/Notice';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
-import { APK_URL, INSTALL_URL } from '@/constants/config';
+import { APK_SHA256, APK_URL, INSTALL_URL } from '@/constants/config';
 import { C, gs, sp, txt } from '@/constants/theme';
 import { useHome } from '@/hooks/useSession';
 import { shareLink } from '@/utils/ask';
@@ -125,6 +126,18 @@ export default function InstallerScreen() {
           variant="secondary"
           onPress={() => shareLink('Installer PingMaster', INSTALL_URL)}
         />
+        {os === 'android' && isWeb && !!APK_URL && (
+          <List isFull>
+            <Fold title="Vérifier le fichier téléchargé">
+              <Text style={[txt.sub, txt.para]}>
+                Facultatif : si l’empreinte SHA-256 du fichier est la même que celle-ci, c’est bien celui du club.
+              </Text>
+              <Text style={[txt.sub, txt.num]} selectable>
+                {APK_SHA256}
+              </Text>
+            </Fold>
+          </List>
+        )}
         <Text style={[txt.sub, s.foot]}>Rien à payer, aucune publicité.</Text>
       </ScrollView>
     </Screen>
