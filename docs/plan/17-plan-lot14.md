@@ -102,10 +102,11 @@ feuille de rencontre lisent le cache seul.
 
 ## 5. Mise en service (lots 13 et 14)
 
-1. Claude, après accord : pousser `main`. Render déploie l'API 1.17.0 (migration 14 automatique) et reconstruit le site
-   web ; GitHub lance l'intégration continue pour la première fois (le droit `workflow` est nécessaire sur l'identifiant
-   Git). Contrôle des nouvelles routes et des pages publiques en ligne, puis `eas update` pour Android. D'ici là,
-   l'application déjà installée continue de marcher : aucune route n'a disparu.
+1. **Fait le 22/12/2026**, après accord de Gabriel : `main` poussée ; Render a déployé l'API 1.17.0 (migration 14) et
+   reconstruit le site web ; première intégration continue réussie (SQLite, PostgreSQL, application). Contrôlé en ligne :
+   nouvelles routes, pages publiques avec les vraies données, aucun numéro de licence. Puis `eas update` pour Android
+   (runtime 1.2.0), relue comme la reçoit un téléphone. Aucune route n'a disparu : une application pas encore mise à jour
+   continue de marcher.
 2. Rien à configurer sur Render. À poser seulement à l'accord écrit de la FFTT : `FFTT_REGISTRE=1`, `FFTT_INTERNE=1` ; un mois
    après l'avoir annoncé : `FFTT_ADVERSAIRES=1`.
 3. Gabriel : informer la FFTT des nouveaux usages (texte prêt dans `docs/demande-api-fftt-2026/`, hors du dépôt) ;
