@@ -10,6 +10,7 @@ import { C, font, gs, rad, sp, txt } from '@/constants/theme';
 import type { Analyse } from '@/hooks/useTraceur';
 import type { Coup, Effet } from '@/utils/traceur/analyse';
 import { TABLE } from '@/utils/traceur/camera';
+import { SOUS_FILET } from '@/utils/traceur/echanges';
 import { Echanges } from './Echanges';
 import { COTES, COUL, VueCote, VueDessus } from './Schemas';
 
@@ -30,7 +31,10 @@ function detail(c: Coup) {
     out.push(EFFET[c.effet] + (c.force ? ` ${FORCE[c.force]}` : ''));
     if (c.tours !== null && c.effet !== 'neutre') out.push(`environ ${Math.round(Math.abs(c.tours))} tours par seconde`);
   } else out.push('Effet indéterminé');
-  if (c.filet !== null) out.push(c.filet < 0.01 ? 'au ras du filet' : `${Math.round(c.filet * 100)} cm au-dessus du filet`);
+  if (c.filet !== null) {
+    if (c.filet < SOUS_FILET && c.fiab !== 'faible') out.push('dans le filet');
+    else out.push(c.filet < 0.01 ? 'au ras du filet' : `${Math.round(c.filet * 100)} cm au-dessus du filet`);
+  }
   if (c.rebond) {
     const d = Math.abs(c.rebond.x - TABLE.L / 2);
     out.push(`rebond ${d < 0.45 ? 'court' : d < 0.95 ? 'mi-long' : 'long'}`);
@@ -52,7 +56,7 @@ function CoupRow({ c, a, isSel, onPress }: { c: Coup; a: Analyse; isSel: boolean
       </View>
       <View style={[gs.fill, s.mid]}>
         <Text style={txt.body}>
-          {c.service ? 'Service' : 'Coup'} {COTES[a.cam.vue][c.cote]}
+          {c.service ? 'Service' : 'Coup'} {COTES[c.cote]}
         </Text>
         <Text style={[txt.sub, txt.num]}>{detail(c)}</Text>
         {c.fiab === 'faible' && <Badge label="Mesure incertaine" tone="live" />}
@@ -102,7 +106,6 @@ export function Resultats({ a, sel, onSel }: { a: Analyse; sel: number | null; o
           {onglet === 'echanges' && <Echanges a={a} onSel={onSel} />}
           {onglet === 'table' && (
             <VueDessus
-              a={a}
               marques={a.coups.flatMap(c => (c.rebond ? [{ ...c.rebond, key: c.n, de: c.cote, isOn: c.n === sel }] : []))}
             />
           )}

@@ -4,8 +4,7 @@ import { add, cross, dot, lm, mm, mtv, mul, mv, norm, rot, solve, sub, unit, typ
 export const TABLE = { L: 2.74, W: 1.525, filet: 0.1525, poteau: 0.1525, r: 0.02 } as const;
 
 export type Pt = { x: number; y: number };
-export type Vue = 'cote' | 'bout';
-export type Cam = { f: number; cx: number; cy: number; R: M3; t: V3; w: number; h: number; err: number; vue: Vue };
+export type Cam = { f: number; cx: number; cy: number; R: M3; t: V3; w: number; h: number; err: number };
 
 const { L, W } = TABLE;
 export const COINS: V3[] = [
@@ -141,8 +140,8 @@ const F0 = 0.8;
 
 // The four corners can be touched in any order: they are put back in turn around their centre, then every way
 // of laying the table on them is tried. Mirror images put the camera under the table; the two placements turned
-// half a turn are the same camera, the one in front of the near side (Y < 0, or X < 0 from an end) is kept.
-export function calibrer(coins: Pt[], filet: Pt | null, w: number, h: number, vue: Vue): Cam | null {
+// half a turn are the same camera, the one in front of the near side (Y < 0) is kept.
+export function calibrer(coins: Pt[], filet: Pt | null, w: number, h: number, vue: 'cote' | 'bout' = 'cote'): Cam | null {
   if (coins.length !== 4) return null;
   const S = Math.max(w, h);
   const cx = w / 2;
@@ -167,11 +166,19 @@ export function calibrer(coins: Pt[], filet: Pt | null, w: number, h: number, vu
       const dx = Math.abs(C[0] - L / 2) - L / 2;
       const dy = Math.abs(C[1] - W / 2) - W / 2;
       if ((dy >= dx ? 'cote' : 'bout') !== vue) continue;
-      ok.push({ ...p, pref: vue === 'cote' ? C[1] < W / 2 : C[0] < L / 2 });
+      ok.push({ ...p, pref: C[1] < W / 2 });
     }
   if (!ok.length) return null;
   const min = Math.min(...ok.map(e => e.cost));
   const near = ok.filter(e => e.cost <= min * 1.02 + 1e-9);
   const best = near.find(e => e.pref) ?? near[0];
-  return { f: best.f * S, cx, cy, R: best.R, t: best.t, w, h, err: best.err * S, vue };
+  return { f: best.f * S, cx, cy, R: best.R, t: best.t, w, h, err: best.err * S };
+}
+
+// Filmed from behind one end, the ball flies along the line of sight: its speed cannot be measured. The four
+// corners then fit that view far better than a view from the side.
+export function duBout(coins: Pt[], filet: Pt | null, w: number, h: number) {
+  const cote = calibrer(coins, filet, w, h)?.err ?? Infinity;
+  const bout = calibrer(coins, filet, w, h, 'bout')?.err ?? Infinity;
+  return cote > 6 && bout < cote / 3;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analyser, type Resultat } from '@/utils/traceur/analyse';
-import { calibrer, type Cam, type Pt, type Vue } from '@/utils/traceur/camera';
+import { calibrer, duBout, type Cam, type Pt } from '@/utils/traceur/camera';
 import { detecteur, planifier, type Cand, type Img } from '@/utils/traceur/detect';
 
 export type Etape = 'choix' | 'calage' | 'analyse' | 'resultat';
@@ -97,15 +97,15 @@ export function useTraceur() {
   const [fps, setFps] = useState(240);
   const [coins, setCoins] = useState<Pt[]>([]);
   const [filet, setFilet] = useState<Pt | null>(null);
-  const [vue, setVue] = useState<Vue>('cote');
   const [prog, setProg] = useState(0);
   const [res, setRes] = useState<Analyse | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [isLoad, setLoad] = useState(false);
 
+  const isBout = useMemo(() => !!video && duBout(coins, filet, video.w, video.h), [video, coins, filet]);
   const cam = useMemo(
-    () => (video && coins.length === 4 ? calibrer(coins, filet, video.w, video.h, vue) : null),
-    [video, coins, filet, vue]
+    () => (video && !isBout ? calibrer(coins, filet, video.w, video.h) : null),
+    [video, coins, filet, isBout]
   );
 
   useEffect(() => () => {
@@ -270,8 +270,7 @@ export function useTraceur() {
     setCoins,
     filet,
     setFilet,
-    vue,
-    setVue,
+    isBout,
     cam,
     prog,
     res,

@@ -7,7 +7,7 @@
 // neon: lights flickering at 100 Hz. t0-t1 (seconds): candidates and tracks of that stretch, to debug the tracking.
 import { add, cross, dot, mul, norm, sub, unit, type V3 } from '../utils/traceur/algebre';
 import { analyser } from '../utils/traceur/analyse';
-import { calibrer, centre, COINS, proj, pxParM, TABLE, type Cam, type Pt } from '../utils/traceur/camera';
+import { calibrer, centre, COINS, duBout, proj, pxParM, TABLE, type Cam, type Pt } from '../utils/traceur/camera';
 import { detecteur, planifier, type Img } from '../utils/traceur/detect';
 import { choisir, pister } from '../utils/traceur/track';
 
@@ -179,7 +179,7 @@ function regarder(C: V3, cible: V3, f: number): Cam {
   const y = cross(z, x);
   const Rm = [...x, ...y, ...z];
   const t: V3 = mul([dot(x, C), dot(y, C), dot(z, C)], -1);
-  return { f, cx: VW / 2, cy: VH / 2, R: Rm, t, w: VW, h: VH, err: 0, vue: 'cote' };
+  return { f, cx: VW / 2, cy: VH / 2, R: Rm, t, w: VW, h: VH, err: 0 };
 }
 
 // Drawing: a static background (hall, table and its lines, net), two players and the ball with its motion blur.
@@ -333,13 +333,16 @@ function main() {
     return { x: p.x + (rng() - 0.5) * 4, y: p.y + (rng() - 0.5) * 4 };
   });
   const t0 = performance.now();
-  const cam = calibrer(coins, null, VW, VH, 'cote');
+  const cam = calibrer(coins, null, VW, VH);
   if (!cam) throw new Error('calage impossible');
   const C = centre(cam);
   const Cv = centre(vraiCam);
   console.log(
     `Calage : f ${cam.f.toFixed(0)} px (vrai ${vraiCam.f.toFixed(0)}), écart ${cam.err.toFixed(2)} px, caméra à ${norm(sub(C, Cv)).toFixed(2)} m de la vraie, ${(performance.now() - t0).toFixed(0)} ms`
   );
+  const camBout = regarder([-2.8, W / 2 + 0.9, 1.5], [L / 2, W / 2, 0.15], 0.75 * VW);
+  const bout = COINS.map(c => proj(camBout, c)!);
+  console.log(`Vue de côté admise : ${duBout(coins, null, VW, VH) ? 'NON' : 'oui'} ; vue depuis un bout refusée : ${duBout(bout, null, VW, VH) ? 'oui' : 'NON'}`);
   const plan = planifier(cam, FPS);
   const det = detecteur(plan);
   const bruits = [0, 1, 2].map(() => {

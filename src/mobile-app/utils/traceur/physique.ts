@@ -1,4 +1,4 @@
-import { cross, lm, norm, polyfit, type V3 } from './algebre';
+import { cross, lm, norm, polyfit, polyval, type V3 } from './algebre';
 import { proj, surPlan, TABLE, type Cam, type Pt } from './camera';
 import type { Obs } from './detect';
 import type { Evt, Seg } from './track';
@@ -15,6 +15,8 @@ export type Vol = {
   v0: V3;
   w: number;
   sw: number;
+  // Covariance of (p0, v0, w); a start pinned on a bounce counts as exact.
+  cov: number[][] | null;
   rms: number;
   vDep: number;
   vFin: number;
@@ -55,7 +57,9 @@ export function acc(v: V3, w: number): V3 {
 
 const pas = (a: V3, b: V3, h: number): V3 => [a[0] + b[0] * h, a[1] + b[1] * h, a[2] + b[2] * h];
 
-// Runge-Kutta 4 with steps of at most 1 ms; ts must be increasing, from t0.
+// Runge-Kutta 4 with steps of at most 5 ms, enough for a path exact to a few micrometres; ts must be increasing,
+// from t0.
+const PAS = 5e-3;
 export function simuler(p0: V3, v0: V3, w: number, t0: number, ts: number[]) {
   const ps: V3[] = [];
   const vs: V3[] = [];
@@ -63,8 +67,9 @@ export function simuler(p0: V3, v0: V3, w: number, t0: number, ts: number[]) {
   let v = v0;
   let t = t0;
   for (const tc of ts) {
-    while (tc - t > 1e-9) {
-      const h = Math.min(1e-3, tc - t);
+    const n = Math.ceil((tc - t) / PAS - 1e-6);
+    const h = (tc - t) / n;
+    for (let k = 0; k < n; k++) {
       const a1 = acc(v, w);
       const v2 = pas(v, a1, h / 2);
       const a2 = acc(v2, w);
@@ -82,20 +87,54 @@ export function simuler(p0: V3, v0: V3, w: number, t0: number, ts: number[]) {
         v[1] + (h / 6) * (a1[1] + 2 * a2[1] + 2 * a3[1] + a4[1]),
         v[2] + (h / 6) * (a1[2] + 2 * a2[2] + 2 * a3[2] + a4[2]),
       ];
-      t += h;
     }
+    t = Math.max(t, tc);
     ps.push(p);
     vs.push(v);
   }
   return { ps, vs };
 }
 
+// Longest stretch of a track that a single smooth curve explains: near a racket or the net, a few points of
+// something else at one end are enough to throw the whole fit off.
+function epurer(pts: Obs[], tol: number): [number, number] | null {
+  const tient = (a: number, b: number) => {
+    const s = pts.slice(a, b);
+    const ts = s.map(o => o.t - s[0].t);
+    const cx = polyfit(ts, s.map(o => o.x), 3);
+    const cy = polyfit(ts, s.map(o => o.y), 3);
+    return !!cx && !!cy && s.every((o, k) => Math.hypot(polyval(cx, ts[k]) - o.x, polyval(cy, ts[k]) - o.y) < tol);
+  };
+  for (let len = pts.length; len >= 8; len--)
+    for (let a = 0; a + len <= pts.length; a++) if (tient(a, a + len)) return [a, a + len];
+  return null;
+}
+
 // One camera only: the flight is found in 3D by fitting the physical model to the image points. A bounce, seen on
-// the table plane, pins the start or the end in depth; without one, the flight is held near the middle of the table.
-export function ajuster(seg: Seg, cam: Cam, sig: number, deb: Ancre | null, fin: Ancre | null): Vol | null {
+// the table plane, pins the start or the end in depth. A racket sends the ball back from where it arrived (coup),
+// to within some ten centimetres. Without any of these, the flight is held near the middle of the table.
+export function ajuster(
+  seg: Seg,
+  cam: Cam,
+  sig: number,
+  deb: Ancre | null,
+  fin: Ancre | null,
+  coup: V3 | null = null
+): Vol | null {
+  const v = estimer(seg, cam, sig, deb, fin, coup);
+  if (!v || (v.rms < 2 * sig && v.obs.length > 0.7 * seg.pts.length)) return v;
+  const r = epurer(seg.pts, 2 * sig);
+  if (!r) return v;
+  const a = r[0] === 0;
+  const b = r[1] === seg.pts.length;
+  const s: Seg = { pts: seg.pts.slice(r[0], r[1]), deb: a ? seg.deb : 'rupture', fin: b ? seg.fin : 'rupture' };
+  return estimer(s, cam, sig, a ? deb : null, b ? fin : null, a ? coup : null) ?? v;
+}
+
+function estimer(seg: Seg, cam: Cam, sig: number, deb: Ancre | null, fin: Ancre | null, coup: V3 | null): Vol | null {
   if (seg.pts.length < 5) return null;
   const t0 = deb?.t ?? seg.pts[0].t;
-  const yPlan = deb?.p[1] ?? fin?.p[1] ?? TABLE.W / 2;
+  const yPlan = deb?.p[1] ?? fin?.p[1] ?? coup?.[1] ?? TABLE.W / 2;
   const pl = seg.pts
     .map(o => ({ t: o.t - t0, q: surPlan(cam, o, 1, yPlan) }))
     .filter((a): a is { t: number; q: V3 } => !!a.q);
@@ -117,6 +156,8 @@ export function ajuster(seg: Seg, cam: Cam, sig: number, deb: Ancre | null, fin:
     deb
       ? { p0: deb.p, v0: [p[0], p[1], p[2]] as V3, w: p[3] }
       : { p0: [p[0], p[1], p[2]] as V3, v0: [p[3], p[4], p[5]] as V3, w: p[6] };
+  // Spin expected from a racket (turns/s, one sigma): almost free at first.
+  let tours = 200;
   const residus = (obs: Obs[]) => (p: number[]) => {
     const { p0, v0, w } = parts(p);
     const { ps } = simuler(
@@ -136,8 +177,9 @@ export function ajuster(seg: Seg, cam: Cam, sig: number, deb: Ancre | null, fin:
       const q = ps[ps.length - 1];
       out.push((q[0] - fin.p[0]) / 0.03, (q[1] - fin.p[1]) / 0.03, (q[2] - fin.p[2]) / 0.01);
     }
-    if (!deb && !fin) out.push((p0[1] - TABLE.W / 2) / 0.4, v0[1] / 3);
-    out.push(w / (2 * Math.PI * 200));
+    if (!deb && coup) out.push((p0[0] - coup[0]) / 0.1, (p0[1] - coup[1]) / 0.1, (p0[2] - coup[2]) / 0.1);
+    else if (!deb && !fin) out.push((p0[1] - TABLE.W / 2) / 0.4, v0[1] / 3);
+    out.push(w / (2 * Math.PI * tours));
     return out;
   };
   const v0i = [cx[1], 0, cz[1]];
@@ -152,13 +194,32 @@ export function ajuster(seg: Seg, cam: Cam, sig: number, deb: Ancre | null, fin:
     obs = obs.filter((_, k) => !bad[k]);
     fit = lm(residus(obs), fit.p, steps);
   }
-  const { p0, v0, w } = parts(fit.p);
-  const r = residus(obs)(fit.p);
-  let e2 = 0;
-  for (let k = 0; k < 2 * obs.length; k++) e2 += r[k] * r[k];
-  const rms = Math.sqrt(e2 / (2 * obs.length)) * sig;
+  const erreur = (p: number[]) => {
+    const r = residus(obs)(p);
+    let e2 = 0;
+    for (let k = 0; k < 2 * obs.length; k++) e2 += r[k] * r[k];
+    return Math.sqrt(e2 / (2 * obs.length)) * sig;
+  };
+  let rms = erreur(fit.p);
   const wi = libre ? 6 : 3;
-  const sw = fit.cov ? Math.sqrt(Math.max(0, fit.cov[wi][wi])) : Infinity;
+  let sw = fit.cov ? Math.sqrt(Math.max(0, fit.cov[wi][wi])) : Infinity;
+  // A spin out of reach of a racket, or known to ±60 turns/s: a slow or short flight hardly bends with it. When
+  // the same points accept an ordinary spin, the path is kept and only the spin stays unknown; otherwise the model
+  // does not fit this flight (bounce missed, two balls mixed up).
+  const vague = (w: number) => Math.abs(w) > 2 * Math.PI * 250 || sw > 2 * Math.PI * 60;
+  let absurde = vague(parts(fit.p).w);
+  if (absurde) {
+    tours = 40;
+    const f2 = lm(residus(obs), [...fit.p.slice(0, wi), 0], steps);
+    const e2 = erreur(f2.p);
+    if (e2 < 1.3 * rms + 0.1 * sig) {
+      fit = f2;
+      rms = e2;
+      sw = Infinity;
+      absurde = false;
+    }
+  }
+  const { p0, v0, w } = parts(fit.p);
 
   const t1 = Math.max(fin?.t ?? 0, obs[obs.length - 1].t);
   const tc: number[] = [];
@@ -183,11 +244,12 @@ export function ajuster(seg: Seg, cam: Cam, sig: number, deb: Ancre | null, fin:
   }
   const n = obs.length;
   const ancre = !!(deb || fin);
-  // A spin out of reach of a racket, or known to ±60 turns/s, means the model does not fit this flight
-  // (bounce missed, two balls mixed up).
-  const absurde = Math.abs(w) > 2 * Math.PI * 250 || sw > 2 * Math.PI * 60;
+  const k0 = libre ? 0 : 3;
+  const cov =
+    fit.cov &&
+    Array.from({ length: 7 }, (_, a) => Array.from({ length: 7 }, (__, b) => (a < k0 || b < k0 ? 0 : fit.cov![a - k0][b - k0])));
   const fiab: Fiab =
-    absurde || n < 6 || rms > 4 * sig
+    absurde || n < 6 || n < seg.pts.length / 2 || rms > 4 * sig
       ? 'faible'
       : n >= 10 && rms <= 2.5 * sig && sw <= 2 * Math.PI * 15 && ancre
         ? 'bonne'
@@ -202,6 +264,7 @@ export function ajuster(seg: Seg, cam: Cam, sig: number, deb: Ancre | null, fin:
     v0,
     w,
     sw,
+    cov,
     rms,
     vDep,
     vFin,
@@ -210,4 +273,43 @@ export function ajuster(seg: Seg, cam: Cam, sig: number, deb: Ancre | null, fin:
     courbe,
     fiab,
   };
+}
+
+// Where a ball lost in flight comes down (its centre at rest height over the table plane), and how high it passes
+// over the net if it had yet to do so: from its own path, with one sigma for each (m).
+export type Chute = { t: number; x: number; y: number; sx: number; sy: number; filet: number | null; sf: number };
+
+export function chute(v: Vol): Chute | null {
+  const { cov } = v;
+  if (!cov) return null;
+  const ts = Array.from({ length: 250 }, (_, k) => v.t1 + k * 0.01);
+  const tomber = (q: number[]) => {
+    const { ps } = simuler([q[0], q[1], q[2]], [q[3], q[4], q[5]], q[6], v.t0, ts);
+    const k = ps.findIndex(p => p[2] < TABLE.r);
+    if (k < 1) return null;
+    const entre = (j: number, u: number, d: number) => ps[j - 1][d] + u * (ps[j][d] - ps[j - 1][d]);
+    const u = (ps[k - 1][2] - TABLE.r) / (ps[k - 1][2] - ps[k][2]);
+    const j = ps.findIndex((p, i) => i > 0 && i <= k && (p[0] - TABLE.L / 2) * (ps[i - 1][0] - TABLE.L / 2) < 0);
+    const f = j < 0 ? 0 : (TABLE.L / 2 - ps[j - 1][0]) / (ps[j][0] - ps[j - 1][0]);
+    return {
+      t: ts[k - 1] + u * 0.01,
+      x: entre(k, u, 0),
+      y: entre(k, u, 1),
+      f: j < 0 ? null : entre(j, f, 2) - TABLE.r - TABLE.filet,
+    };
+  };
+  const q0 = [...v.p0, ...v.v0, v.w];
+  const c = tomber(q0);
+  if (!c) return null;
+  const J = [1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2, 1].map((h, i) => {
+    const d = tomber(q0.map((a, k) => (k === i ? a + h : a)));
+    return d && [(d.x - c.x) / h, (d.y - c.y) / h, c.f === null || d.f === null ? 0 : (d.f - c.f) / h];
+  });
+  if (J.some(l => !l)) return null;
+  const sd = (o: number) => {
+    let s = 0;
+    J.forEach((a, i) => J.forEach((b, k) => (s += a![o] * cov[i][k] * b![o])));
+    return Math.sqrt(Math.max(0, s));
+  };
+  return { t: c.t, x: c.x, y: c.y, sx: sd(0), sy: sd(1), filet: c.f, sf: sd(2) };
 }

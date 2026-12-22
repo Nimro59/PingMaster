@@ -9,20 +9,16 @@ import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { CADENCES, tFichier, tReel, useTraceur } from '@/hooks/useTraceur';
 import type { Coup } from '@/utils/traceur/analyse';
-import type { Pt, Vue } from '@/utils/traceur/camera';
+import type { Pt } from '@/utils/traceur/camera';
 import { dessinerLoupe, dessinerPoints, dessinerRejeu, dessinerTable, dessinerVif } from './dessin';
 import { Guide } from './Guide';
 import { Resultats } from './Resultats';
 import { Scene } from './Scene';
 
-const VUES: SegOpt<Vue>[] = [
-  { key: 'cote', label: 'Filmé de côté' },
-  { key: 'bout', label: 'Depuis un bout' },
-];
 const RALENTIS: SegOpt<'8' | '4' | '1'>[] = [
   { key: '8', label: 'Ralenti ×8' },
   { key: '4', label: '×4' },
-  { key: '1', label: 'Temps réel' },
+  { key: '1', label: 'Normal' },
 ];
 
 type Prise = { k: number | 'filet'; p: Pt };
@@ -117,7 +113,9 @@ export function Traceur() {
       ? `Touche les 4 coins du plateau de la table, dans l’ordre que tu veux (${coins.length} sur 4). Fais glisser un point pour l’ajuster.`
       : modeFilet
         ? 'Touche le bord supérieur du filet, à n’importe quel endroit.'
-        : 'Vérifie que le cadre bleu clair suit le bord de la table et que le trait cyan tombe sur le filet.';
+        : cam
+          ? 'Vérifie que le cadre bleu clair suit le bord de la table et que le trait cyan tombe sur le filet.'
+          : 'Fais glisser un point pour l’ajuster.';
 
   return (
     <Screen edges={['top', 'bottom']}>
@@ -155,13 +153,14 @@ export function Traceur() {
               <Text style={[txt.sub, txt.para]}>{consigne}</Text>
             </View>
             {coins.length === 4 &&
-              (cam ? (
+              (t.isBout ? (
+                <Notice text="Table filmée depuis un bout : la vitesse, l’effet et les rebonds ne s’y mesurent pas. Refais la vidéo avec le téléphone sur le côté de la table, face au filet." />
+              ) : cam ? (
                 cam.err > 6 && <Notice tone="live" icon="alert-circle-outline" text="Les coins ne collent pas bien entre eux : ajuste-les avec la loupe." />
               ) : (
-                <Notice text="Calage impossible : vérifie que les 4 points sont les coins du plateau, et la façon dont la table a été filmée." />
+                <Notice text="Calage impossible : vérifie que les 4 points sont bien les coins du plateau." />
               ))}
             {t.err && <Notice text={t.err} />}
-            <Segmented opts={VUES} value={t.vue} onChange={t.setVue} />
             <View style={[gs.row, s.btns]}>
               {coins.length > 0 && (
                 <Btn

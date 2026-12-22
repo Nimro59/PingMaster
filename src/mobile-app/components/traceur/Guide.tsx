@@ -10,7 +10,8 @@ const CONSEILS = [
   },
   {
     titre: 'De côté, un peu plus haut que la table',
-    texte: 'Toute la table dans l’image, avec de la place au-dessus. Évite d’avoir d’autres tables dans le champ.',
+    texte:
+      'Face au filet, toute la table dans l’image, avec de la place au-dessus. Depuis un bout de la table, rien ne se mesure. Évite d’avoir d’autres tables dans le champ.',
   },
   {
     titre: 'Téléphone posé, à l’horizontale',

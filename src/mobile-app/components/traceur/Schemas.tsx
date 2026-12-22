@@ -15,24 +15,18 @@ function useLarg() {
   return [w, (e: LayoutChangeEvent) => setW(Math.round(e.nativeEvent.layout.width))] as const;
 }
 
-export const COTES = {
-  cote: { g: 'depuis la gauche', d: 'depuis la droite' },
-  bout: { g: 'côté caméra', d: 'côté opposé' },
-} as const;
-export const CAMPS = {
-  cote: { g: 'à gauche', d: 'à droite' },
-  bout: COTES.bout,
-} as const;
+export const COTES = { g: 'depuis la gauche', d: 'depuis la droite' } as const;
+export const CAMPS = { g: 'à gauche', d: 'à droite' } as const;
 
 export type Marque = Pt & { key: number; de: Cote; label?: string; isOn?: boolean };
 
-function Legende({ a }: { a: Analyse }) {
+function Legende() {
   return (
     <View style={[gs.row, s.leg]}>
       {(['g', 'd'] as const).map(k => (
         <View key={k} style={[gs.row, s.legItem]}>
           <Dot color={COUL[k]} />
-          <Text style={txt.sub}>Coups {COTES[a.cam.vue][k]}</Text>
+          <Text style={txt.sub}>Coups {COTES[k]}</Text>
         </View>
       ))}
     </View>
@@ -40,7 +34,7 @@ function Legende({ a }: { a: Analyse }) {
 }
 
 // Seen from above, the camera side at the bottom: where the balls land.
-export function VueDessus({ a, marques }: { a: Analyse; marques: Marque[] }) {
+export function VueDessus({ marques }: { marques: Marque[] }) {
   const [w, onLayout] = useLarg();
   const m = 12;
   const k = (w - 2 * m) / L;
@@ -73,7 +67,7 @@ export function VueDessus({ a, marques }: { a: Analyse; marques: Marque[] }) {
           ))}
         </Svg>
       )}
-      <Legende a={a} />
+      <Legende />
     </View>
   );
 }

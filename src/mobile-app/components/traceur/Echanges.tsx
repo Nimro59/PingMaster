@@ -19,6 +19,7 @@ const RAISON: Record<Fin, string> = {
 const DOUTE = {
   bord: 'Un rebond tombe au ras du bord : revois-le image par image.',
   suivi: 'La balle est mal suivie sur la fin : revois-la image par image.',
+  seul: 'Un seul coup : un service gagnant, ou une balle rendue entre deux points.',
 };
 
 const sec = (e: Echange) => (e.t1 - e.t0).toFixed(1).replace('.', ',');
@@ -30,7 +31,7 @@ export function Echanges({ a, onSel }: { a: Analyse; onSel: (c: Coup) => void })
       {a.echanges.map(e => (
         <Section
           key={e.n}
-          title={e.gagnant ? `Point probable ${CAMPS[a.cam.vue][e.gagnant]}` : 'Pas d’avis'}
+          title={e.gagnant ? `Point probable ${CAMPS[e.gagnant]}` : 'Pas d’avis'}
           sub={`${a.echanges.length > 1 ? `Échange ${e.n}, ` : ''}${plural(e.coups.length, 'coup')}, ${sec(e)} s`}
         >
           <View>
@@ -38,15 +39,14 @@ export function Echanges({ a, onSel }: { a: Analyse; onSel: (c: Coup) => void })
             {!!e.doute && <Text style={txt.sub}>{DOUTE[e.doute]}</Text>}
           </View>
           <VueDessus
-            a={a}
             marques={e.rebonds.map((r, i) => ({ key: i, x: r.x, y: r.y, de: r.de, label: String(i + 1) }))}
           />
           <Btn label="Revoir la fin" variant="secondary" size="sm" onPress={() => onSel(e.coups[e.coups.length - 1])} />
         </Section>
       ))}
       <Text style={[txt.sub, txt.para]}>
-        Un avis, pas un arbitrage : une seule caméra ne voit ni le service qui frôle le filet, ni la balle sur l’arête, ni la
-        main posée sur la table.
+        Un avis, pas un arbitrage : sur de vrais matchs filmés à 120 images par seconde, il s’est trompé une fois sur dix.
+        Une seule caméra ne voit ni le service qui frôle le filet, ni la balle sur l’arête, ni la main posée sur la table.
       </Text>
     </View>
   );

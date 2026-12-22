@@ -1,5 +1,5 @@
 import { polyder, polyfit, polyval, type V3 } from './algebre';
-import { surPlan, TABLE, type Cam } from './camera';
+import { pxParM, surPlan, TABLE, type Cam } from './camera';
 import type { Img, Obs } from './detect';
 
 export type Evt = 'debut' | 'fin' | 'frappe' | 'rebond' | 'rupture';
@@ -69,9 +69,8 @@ export function pister(imgs: Img[], fps: number, d: number, vMax: number): Point
 
 const med = (a: number[]) => [...a].sort((u, v) => u - v)[a.length >> 1];
 
-// From the side, a track must stay around the table, at a ball's speed.
+// A track must stay around the table, at a ball's speed.
 function plausible(p: Point[], cam: Cam) {
-  if (cam.vue !== 'cote') return true;
   const q = p.map(o => surPlan(cam, o, 1, TABLE.W / 2)).filter((v): v is V3 => !!v);
   if (q.length < p.length / 2) return false;
   const x = med(q.map(v => v[0]));
@@ -84,21 +83,25 @@ function plausible(p: Point[], cam: Cam) {
   return vit > 0.8 && vit < 45;
 }
 
-// Tracks that look like a flying ball, longest first; each next one keeps only its stretches outside the time
-// already taken (there is one ball). Near a racket, a track often starts on the hand and goes on with the ball.
+const etendue = (p: Point[]) => {
+  const xs = p.map(q => q.x);
+  const ys = p.map(q => q.y);
+  return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+};
+
+// Tracks that look like a flying ball, those that travel furthest first (a hand or a shirt is seen longer than the
+// ball, but goes less far); each next one keeps only its stretches outside the time already taken (there is one
+// ball). Near a racket, a track often starts on the hand and goes on with the ball.
 export function choisir(pistes: Point[][], cam: Cam, fps: number, d: number): Point[] {
   const minLen = Math.max(4, Math.round(fps * 0.02));
-  const ok = pistes.filter(p => {
-    if (p.length < minLen) return false;
-    const xs = p.map(q => q.x);
-    const ys = p.map(q => q.y);
-    const ext = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-    return ext >= 2 * d && plausible(p, cam);
-  });
-  ok.sort((a, b) => b.length - a.length);
+  const ok = pistes
+    .filter(p => p.length >= minLen)
+    .map(p => ({ p, ext: etendue(p) }))
+    .filter(({ p, ext }) => ext >= 2 * d && plausible(p, cam))
+    .sort((a, b) => b.ext - a.ext);
   const pris: [number, number][] = [];
   const out: Point[] = [];
-  for (const p of ok) {
+  for (const { p } of ok) {
     let run: Point[] = [];
     const garder = () => {
       if (run.length >= minLen) {
@@ -118,13 +121,16 @@ export function choisir(pistes: Point[][], cam: Cam, fps: number, d: number): Po
 
 // Flights between events. Around each point, the velocity just before and just after (straight fits on a few
 // frames, in the vertical plane of the table's long axis); a jump marks an event: the direction along the table
-// turns round (racket) or the fall turns into a rise on the table (bounce). A hole in the track cuts too.
+// turns round (racket) or the fall turns into a rise on the table (bounce). A hole in the track cuts too, and so does
+// a leap no ball can make: the next track is something else.
 export function decouper(obs: Obs[], cam: Cam, fps: number): Seg[] {
   const W = Math.max(4, Math.round(fps * 0.025));
+  const vMax = 45 * pxParM(cam);
   const morceaux: Obs[][] = [];
   for (const o of obs) {
     const last = morceaux[morceaux.length - 1];
-    if (last && o.t - last[last.length - 1].t <= 0.1) last.push(o);
+    const z = last?.[last.length - 1];
+    if (z && o.t - z.t <= 0.1 && Math.hypot(o.x - z.x, o.y - z.y) <= vMax * (o.t - z.t)) last.push(o);
     else morceaux.push([o]);
   }
   const segs: Seg[] = [];
@@ -174,8 +180,10 @@ export function decouper(obs: Obs[], cam: Cam, fps: number): Seg[] {
       let e: Evt = 'rupture';
       if (a.x * b.x < 0 && Math.abs(a.x) > 0.8 && Math.abs(b.x) > 0.8) e = 'frappe';
       else if (a.z < -0.3 && b.z > 0.3 && a.x * b.x > 0) {
+        // The frame nearest to the bounce may be half a frame away from it: 6 cm for a smash.
         const q = surPlan(cam, ch[k], 2, TABLE.r);
-        if (q && q[0] > -0.06 && q[0] < TABLE.L + 0.06 && q[1] > -0.06 && q[1] < TABLE.W + 0.06) e = 'rebond';
+        const m = 0.06 + Math.abs(a.x) / fps / 2;
+        if (q && q[0] > -m && q[0] < TABLE.L + m && q[1] > -0.06 && q[1] < TABLE.W + 0.06) e = 'rebond';
       }
       if (e !== 'rupture' || dv[k] >= 2.5) evts.push({ k, e });
     }
