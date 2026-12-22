@@ -133,6 +133,10 @@ class EnTetes:
         if self.production and _entete(scope, b"x-forwarded-proto") == b"http":
             await JSONResponse({"detail": "HTTPS obligatoire."}, status_code=400)(scope, receive, envoyer)
             return
+        # « /photos%0A » : Starlette < 1.11.1 l'envoie à /photos, sans les limites propres à ce chemin (REGLES, ENVOIS)
+        if scope["path"].endswith("\n"):
+            await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, envoyer)
+            return
         await self.app(scope, receive, envoyer)
 
 
@@ -214,7 +218,7 @@ REGLES: List[Regle] = [
     Regle("tache", ("POST",), re.compile(r"/taches/quotidiennes"), "ip", Seau(5, 5 / 60), Seau(10, 10 / 60)),
     Regle("photos", ("POST",), re.compile(r"/photos"), "compte", Seau(60, 2)),
     Regle("import", ("POST",), re.compile(r"/admin/licencies/import|/championnat/import"), "compte", Seau(10, 1)),
-    Regle("message", ("POST",), re.compile(r"/chat|/canaux/\d+/messages|/prives/\d+"), "compte", Seau(30, 5)),
+    Regle("message", ("POST",), re.compile(r"/chat|/canaux/[^/]+/messages|/prives/[^/]+"), "compte", Seau(30, 5)),
     Regle("signalement", ("POST",), re.compile(r"/signalements"), "compte", Seau(5, 5 / 60)),
     Regle("sondage", ("POST",), re.compile(r"/sondages"), "compte", Seau(5, 10 / 60)),
     Regle("invite", ("POST",), re.compile(r"/tournois/invite"), "compte", Seau(40, 2)),  # un appel à la FFTT chacun
@@ -355,7 +359,7 @@ class TailleCorps:
                 compte = _compte(scope)
             if compte is None:
                 return await _refus(401, "Connexion requise.", scope, receive, send, {"WWW-Authenticate": "Bearer"})
-            # Le parseur urlencoded de Starlette 0.50 est vulnérable (GHSA-82w8-qh3p-5jfq) et l'app n'envoie que du multipart
+            # L'app n'envoie que du multipart
             if _entete(scope, b"content-type").lower().startswith(b"application/x-www-form-urlencoded"):
                 return await _refus(415, FORMULAIRE, scope, receive, send)
             ip, reseau = securite.cles_ip(securite.adresse_ip(Request(scope)))

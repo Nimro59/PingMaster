@@ -43,7 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jwt  # noqa: E402
 import openpyxl  # noqa: E402
 from fastapi import BackgroundTasks, FastAPI  # noqa: E402
-from fastapi.routing import APIRoute  # noqa: E402
+from fastapi.routing import APIRoute, iter_route_contexts  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import api  # noqa: E402
@@ -548,7 +548,8 @@ PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connex
              ("GET", "/public/criterium"), ("GET", "/public/criterium/1"), ("GET", "/public/criterium/divisions/1"),
              ("GET", "/public/duel")}
 PROTEGEES = sorted(
-    {(m, re.sub(r"\{[^}]+\}", "1", r.path)) for r in api.app.routes if isinstance(r, APIRoute) for m in r.methods}
+    {(m, re.sub(r"\{[^}]+\}", "1", r.path)) for r in iter_route_contexts(api.app.routes)
+     if isinstance(r.route, APIRoute) for m in r.methods}
     - PUBLIQUES
 )
 
@@ -564,7 +565,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.17.2", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.17.3", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -6204,7 +6205,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.17.2", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.17.3", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -6321,6 +6322,9 @@ print(json.dumps(sortie))
         statuts = [get("/joueurs", tok("secu1"), ip="198.18.3.1").status_code for _ in range(3)]
         ok(statuts == [200, 200, 429], f"plafond par adresse IP {statuts}")
         ok(get("/", ip="198.18.3.1").status_code == 200, "GET / jamais limité (réveil, contrôle de santé de Render)")
+        message = next(r for r in protections.REGLES if r.nom == "message")
+        ok(all(message.chemin.fullmatch(p) for n in ("1", " 1", "+1", "1.0") for p in (f"/canaux/{n}/messages", f"/prives/{n}")),
+           "plafond des messages : le même quelle que soit l'écriture du numéro")
         protections.REGLES[0] = regle
         ok(sql("SELECT COUNT(*) FROM journal_securite WHERE type = 'limite_debit'")[0][0] >= 3, "dépassements journalisés")
     finally:
@@ -6339,6 +6343,8 @@ print(json.dumps(sortie))
     r = post("/photos", tok("secu1"), content=b"cible=post&cible_id=1",
              entetes={"Content-Type": "application/x-www-form-urlencoded"})
     ok(r.status_code == 415 and r.json()["detail"] == protections.FORMULAIRE, "envoi de fichier : multipart seulement (415)")
+    for m_, p_ in (("GET", "/moi"), ("GET", "/public/joueurs"), ("POST", "/photos"), ("POST", "/auth/connexion")):
+        ok(req(m_, p_ + "%0A", tok("secu1")).status_code == 404, f"{m_} {p_} suivi d'un saut de ligne : 404")
     r = post("/photos", content=b"x" * 100, entetes={"Content-Type": "multipart/form-data; boundary=x"})
     ok(r.status_code == 401, "envoi de fichier sans session : 401 avant lecture")
 
