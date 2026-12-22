@@ -1,30 +1,38 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
-import { evtOf, type Agenda } from '@/hooks/useFeed';
+import { evtOf, usePublish, type Agenda } from '@/hooks/useFeed';
+import { useSession } from '@/hooks/useSession';
 import type { IconName, Rsvp } from '@/types';
 import { addToCalendar } from '@/utils/agenda';
 import { dayLabel, plural, today } from '@/utils/fmt';
 
 const MAX_ACC = 10;
 
-type Props = {
-  evt: Agenda | null;
-  club: string;
-  isBusy: boolean;
-  onClose: () => void;
-  onAnswer: (statut: Rsvp, accompagnants: number) => void;
-  onEdit?: () => void;
-};
+type Props = { evt: Agenda | null; onClose: () => void; onChanged: () => void };
 
-export function EventSheet({ evt, club, isBusy, onClose, onAnswer, onEdit }: Props) {
+// An event of the agenda: details, my answer, and the way to edit it for its author and the bureau.
+export function EventSheet({ evt, onClose, onChanged }: Props) {
+  const router = useRouter();
+  const { club, moi, can } = useSession();
+  const pub = usePublish();
   const [acc, setAcc] = useState(0);
   useEffect(() => setAcc(evt?.ma_reponse?.accompagnants ?? 0), [evt?.id, evt?.ma_reponse?.accompagnants]);
   if (!evt) return null;
+
+  const isMine = can('bureau') || (can('entraineur') && !!evt.auteur_id && evt.auteur_id === moi?.id);
+  const onAnswer = async (statut: Rsvp, accompagnants: number) => {
+    if (await pub.answer(evt.id, statut, accompagnants)) onChanged();
+  };
+  const onEdit = () => {
+    onClose();
+    router.push({ pathname: '/modal', params: { kind: 'event', id: String(evt.id) } });
+  };
 
   const { label, tone: t } = evtOf(evt.type);
   const isOff = evt.statut === 'annule';
@@ -60,7 +68,7 @@ export function EventSheet({ evt, club, isBusy, onClose, onAnswer, onEdit }: Pro
                   label="Je viens"
                   icon={mine === 'oui' ? 'checkmark-circle' : 'checkmark'}
                   variant={mine === 'oui' ? 'primary' : 'secondary'}
-                  isLoad={isBusy}
+                  isLoad={pub.isLoad}
                   onPress={() => onAnswer('oui', acc)}
                   style={gs.fill}
                 />
@@ -102,9 +110,14 @@ export function EventSheet({ evt, club, isBusy, onClose, onAnswer, onEdit }: Pro
         )}
 
         {isOpen && (
-          <Btn label="Ajouter à mon agenda" icon="calendar-outline" variant="secondary" onPress={() => addToCalendar(evt, club)} />
+          <Btn
+            label="Ajouter à mon agenda"
+            icon="calendar-outline"
+            variant="secondary"
+            onPress={() => addToCalendar(evt, club?.nom ?? '')}
+          />
         )}
-        {!!onEdit && <Btn label="Modifier ou annuler" icon="create-outline" variant="ghost" onPress={onEdit} />}
+        {isMine && <Btn label="Modifier ou annuler" variant="ghost" onPress={onEdit} />}
       </View>
     </Sheet>
   );
@@ -124,7 +137,7 @@ const s = StyleSheet.create({
   body: { gap: sp.md },
   badges: { gap: sp.xs },
   line: { gap: sp.sm },
-  rsvp: { gap: sp.md, padding: sp.md, borderRadius: rad.md, backgroundColor: C.bgElevated },
+  rsvp: { gap: sp.md, padding: sp.md, borderRadius: rad.md, backgroundColor: C.bgMain },
   pair: { gap: sp.sm },
   step: { gap: sp.md },
   n: { minWidth: 28, textAlign: 'center' },

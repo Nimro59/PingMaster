@@ -1,10 +1,6 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { Btn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
-import { C, gs, sp, txt } from '@/constants/theme';
+import { InviteCard } from '@/components/club/InviteCard';
 import { isLater, setLater } from '@/utils/later';
 import { isAndroidWeb, isIos, isStandalone } from '@/utils/web';
 
@@ -29,26 +25,17 @@ export function InstallCard({ canHide = true }: { canHide?: boolean }) {
   };
 
   return (
-    <Card elevated style={s.card}>
-      <View style={[gs.row, s.head]}>
-        <Ionicons name={isIos ? 'phone-portrait-outline' : 'logo-android'} size={20} color={C.primary} />
-        <Text style={txt.h2}>{isIos ? 'Ajoute PingMaster à ton iPhone' : 'Installe l’application Android'}</Text>
-      </View>
-      <Text style={[txt.sub, txt.para]}>
-        {isIos
+    <InviteCard
+      icon={isIos ? 'phone-portrait-outline' : 'logo-android'}
+      title={isIos ? 'Ajoute PingMaster à ton iPhone' : 'Installe l’application Android'}
+      text={
+        isIos
           ? 'Dans Safari : bouton Partager, puis « Sur l’écran d’accueil ». L’app s’ouvre alors en plein écran, avec les notifications.'
-          : 'Plus rapide qu’un onglet du navigateur, avec les notifications du club.'}
-      </Text>
-      <View style={[gs.row, s.actions]}>
-        {canHide && <Btn label="Plus tard" variant="ghost" size="sm" onPress={later} />}
-        <Btn label="Comment faire" size="sm" onPress={() => router.push('/installer')} />
-      </View>
-    </Card>
+          : 'Plus rapide qu’un onglet du navigateur, avec les notifications du club.'
+      }
+      action="Comment faire"
+      onAction={() => router.push('/installer')}
+      onLater={canHide ? later : undefined}
+    />
   );
 }
-
-const s = StyleSheet.create({
-  card: { gap: sp.sm },
-  head: { gap: sp.sm },
-  actions: { justifyContent: 'flex-end', gap: sp.sm },
-});

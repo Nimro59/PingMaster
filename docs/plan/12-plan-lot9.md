@@ -34,6 +34,9 @@ Lot réalisé le 12/12/2026. Spécification : section « Lot 9 » de `02-specs-j
 - « Quoi de neuf » : entrée `lot9`.
 - **Banc d'essai** `scripts/traceur-essai.ts` : un échange simulé avec une physique volontairement différente (effet
   latéral, rebond avec frottement), dessiné image par image puis analysé ; compare les mesures à la vérité.
+- **Ajouté au lot 14** (`17-plan-lot14.md`) : `echanges.ts` range les rebonds par échange et propose qui a marqué, d'après
+  les Règles du jeu (2.10) ; pas d'avis quand la fin de la balle ne se voit pas. Le banc simule aussi la fin du point
+  (`coups=`, `fin=gagnant`, `fin=filet`, `fin=dehors`).
 
 ## 3. Bien filmer (à dire aux membres)
 

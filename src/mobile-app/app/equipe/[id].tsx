@@ -1,26 +1,27 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BilanEquipe, egaliteTxt } from '@/components/equipes/Bilan';
 import { divLabel } from '@/components/equipes/EquipeCard';
 import { PouleTable } from '@/components/equipes/PouleTable';
 import { RangSheet } from '@/components/equipes/RangSheet';
 import { RencontreRow } from '@/components/equipes/RencontreRow';
 import { RencontreSheet } from '@/components/equipes/RencontreSheet';
 import { JoueursSheet } from '@/components/groupes/JoueursSheet';
-import { PersonRow } from '@/components/seance/PersonRow';
+import { PersonRow } from '@/components/ui/PersonRow';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
-import { Group, Section } from '@/components/ui/Group';
+import { Group, List, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Screen } from '@/components/ui/Screen';
-import { C, gs, sp, txt } from '@/constants/theme';
+import { gs, sp, txt } from '@/constants/theme';
 import { champApi, phaseLabel, useEquipe } from '@/hooks/useEquipes';
 import { usePlayers } from '@/hooks/usePlayers';
 import { useSession } from '@/hooks/useSession';
 import type { MembreEquipe } from '@/types';
-import { catLabel, placeLabel, plural, ptsLabel, sourceFFTT } from '@/utils/fmt';
+import { catLabel, plural, ptsLabel, sourceFFTT } from '@/utils/fmt';
 
 const membreSub = (m: MembreEquipe) =>
   [
@@ -30,7 +31,7 @@ const membreSub = (m: MembreEquipe) =>
     m.rencontres ? plural(m.rencontres, 'rencontre') : null,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 
 export default function EquipeScreen() {
   const router = useRouter();
@@ -47,76 +48,68 @@ export default function EquipeScreen() {
   if (!e) {
     return (
       <Screen edges={['top', 'bottom']}>
-        <Header back caption="Équipe" title="Équipe" />
+        <Header back title="Équipe" />
         {!isReady ? <Loader /> : <Empty icon="people-circle-outline" title="Équipe introuvable" sub={err ?? undefined} />}
       </Screen>
     );
   }
 
-  const b = e.bilan;
   const off = e.fftt;
-  const rang = off?.rang ?? e.rang;
+  const egalite = egaliteTxt(off);
   const next = Math.max(0, ...e.rencontres.map(r => r.journee)) + 1;
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={`${phaseLabel(e.phase)} · ${e.saison}`} title={e.nom} />
+      <Header back sub={`${divLabel(e)}, ${phaseLabel(e.phase).toLowerCase()}`} title={e.nom} />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
         <Card style={s.head}>
-          <View style={[gs.row, s.top]}>
-            <View style={gs.fill}>
-              <Text style={txt.body}>{divLabel(e)}</Text>
-              <Text style={txt.sub}>
-                {e.championnat === 'feminin' ? 'Championnat féminin' : 'Championnat'} · équipes de {e.nb_joueurs}
-              </Text>
-              <Text style={txt.sub}>Capitaine : {e.capitaine?.nom ?? 'à désigner'}</Text>
-            </View>
-            <View style={s.pts}>
-              <Text style={[s.big, txt.num]}>{b.points}</Text>
-              <Text style={txt.sub}>points</Text>
-            </View>
-          </View>
-          <View style={[gs.row, s.chips]}>
-            <Badge label={rang ? `${placeLabel(rang)} de la poule` : 'Classement non renseigné'} tone={rang ? 'accent' : 'muted'} />
-            <Text style={[txt.sub, txt.num]}>
-              {plural(b.joues, 'joué')} · {b.victoires} V · {b.nuls} N · {b.defaites} D
-            </Text>
-          </View>
+          <BilanEquipe bilan={e.bilan} place={off} rang={e.rang} />
+          {!!egalite && <Text style={[txt.sub, txt.num]}>{egalite}</Text>}
+          <Text style={txt.sub}>
+            {e.capitaine ? `Capitaine : ${e.capitaine.nom}` : 'Capitaine à désigner'}. Équipe de {e.nb_joueurs} joueurs
+            {e.championnat === 'feminin' ? ', championnat féminin' : ''}.
+          </Text>
           {e.gere && !off?.classement && (
-            <Btn label="Classement de la poule" icon="podium-outline" variant="secondary" size="sm" onPress={() => setRang(true)} />
+            <Btn label="Indiquer la place dans la poule" variant="secondary" size="sm" onPress={() => setRang(true)} />
           )}
         </Card>
 
         {!!off && (
-          <Section title="Poule">
-            {!!off.classement?.length && <PouleTable rows={off.classement} />}
-            <Btn
-              label="Rencontres et feuilles de match"
-              icon="document-text-outline"
-              variant="secondary"
-              onPress={() => router.push({ pathname: '/public/equipe/[id]', params: { id: off.cle, nom: e.nom } })}
-            />
-            {!!off.classement && <Text style={[txt.sub, s.src]}>{sourceFFTT()}</Text>}
+          <Section
+            title="Classement de la poule"
+            sub={off.classement ? sourceFFTT() : undefined}
+            more={{
+              label: 'Toute la poule',
+              onPress: () => router.push({ pathname: '/public/equipe/[id]', params: { id: off.cle, nom: e.nom } }),
+            }}
+          >
+            {off.classement?.length ? (
+              <PouleTable rows={off.classement} egalites={off.egalites} />
+            ) : (
+              <Text style={txt.sub}>Classement pas encore publié par la FFTT.</Text>
+            )}
           </Section>
         )}
 
         <Section title="Calendrier">
           {e.rencontres.length ? (
-            e.rencontres.map(r => (
-              <RencontreRow
-                key={r.id}
-                r={r}
-                onPress={() => router.push({ pathname: '/rencontre/[id]', params: { id: String(r.id) } })}
-              />
-            ))
+            <List isFull>
+              {e.rencontres.map(r => (
+                <RencontreRow
+                  key={r.id}
+                  r={r}
+                  onPress={() => router.push({ pathname: '/rencontre/[id]', params: { id: String(r.id) } })}
+                />
+              ))}
+            </List>
           ) : (
             <Text style={txt.sub}>Aucune rencontre saisie pour cette phase.</Text>
           )}
-          {isBureau && <Btn label="Ajouter une rencontre" icon="add" variant="secondary" onPress={() => setNew(true)} />}
+          {isBureau && <Btn label="Ajouter une rencontre" variant="secondary" onPress={() => setNew(true)} />}
         </Section>
 
         {e.joueurs.length ? (
-          <Group title={`Effectif · ${e.joueurs.length}`}>
+          <Group title={plural(e.joueurs.length, 'joueur')}>
             {e.joueurs.map(m => (
               <PersonRow
                 key={m.joueur_id}
@@ -139,7 +132,7 @@ export default function EquipeScreen() {
             <Text style={txt.sub}>Aucun joueur dans l’effectif.</Text>
           </Section>
         )}
-        {isBureau && <Btn label="Choisir l’effectif" icon="people-outline" variant="secondary" onPress={() => setEff(true)} />}
+        {isBureau && <Btn label="Choisir l’effectif" variant="secondary" onPress={() => setEff(true)} />}
       </ScrollView>
 
       <RangSheet
@@ -190,12 +183,7 @@ export default function EquipeScreen() {
 }
 
 const s = StyleSheet.create({
-  body: { padding: sp.lg, gap: sp.xl, paddingBottom: sp.xxl * 2 },
+  body: { padding: sp.lg, paddingTop: sp.xs, gap: sp.xl, paddingBottom: sp.xxl * 2 },
   head: { gap: sp.md },
-  top: { gap: sp.md, alignItems: 'flex-start' },
-  pts: { alignItems: 'flex-end' },
-  big: { color: C.textMain, fontSize: 30, fontWeight: '800' },
-  chips: { gap: sp.sm, flexWrap: 'wrap' },
   flags: { gap: sp.xs },
-  src: { textAlign: 'center' },
 });

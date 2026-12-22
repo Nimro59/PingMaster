@@ -1,14 +1,13 @@
-import { Ionicons } from '@expo/vector-icons';
 import type { ReactElement } from 'react';
 import { FlatList, RefreshControlProps, StyleSheet, Text, View } from 'react-native';
 import { AddBar } from '@/components/tournoi/AddBar';
-import { Avatar } from '@/components/ui/Avatar';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
+import { edge } from '@/components/ui/Group';
 import { C, gs, sp, txt } from '@/constants/theme';
 import { formatLabel, type Entry } from '@/hooks/useTournoi';
-import type { IconName, Participant, Tournoi } from '@/types';
+import type { Participant, Tournoi } from '@/types';
 import { dmy, plural, ptsLabel, whenLabel } from '@/utils/fmt';
 
 type Props = {
@@ -34,7 +33,9 @@ export function Inscrits({ t, parts, isOrga, isAdd, isGen, onAdd, onRemove, onLa
         data={parts}
         keyExtractor={p => String(p.id)}
         renderItem={({ item, index }) => (
-          <Row p={item} rank={index + 1} onRemove={canDel(item) ? () => onRemove(item) : undefined} />
+          <View style={edge(index, parts.length)}>
+            <Row p={item} rank={index + 1} onRemove={canDel(item) ? () => onRemove(item) : undefined} />
+          </View>
         )}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -46,8 +47,8 @@ export function Inscrits({ t, parts, isOrga, isAdd, isGen, onAdd, onRemove, onLa
             {canAdd && <AddBar parts={parts} isOrga={isOrga} isDouble={t.double} isLoad={isAdd} onAdd={onAdd} />}
             {parts.length > 0 && (
               <View style={gs.between}>
-                <Text style={[txt.caption, txt.num]}>{plural(parts.length, t.double ? 'paire' : 'inscrit')}</Text>
-                <Text style={txt.caption}>Points</Text>
+                <Text style={txt.h2}>{plural(parts.length, t.double ? 'paire' : 'inscrit')}</Text>
+                <Text style={txt.sub}>Points de départ</Text>
               </View>
             )}
           </View>
@@ -56,13 +57,13 @@ export function Inscrits({ t, parts, isOrga, isAdd, isGen, onAdd, onRemove, onLa
           <Empty
             icon="people-outline"
             title="Aucun inscrit"
-            sub={isBar ? 'Ajoutez un membre du club ou un invité externe.' : undefined}
+            sub={isBar ? 'Ajoute un membre du club ou un invité.' : undefined}
           />
         }
       />
       {isBar && (
         <View style={s.bar}>
-          <Btn label="Lancer les poules" icon="play" size="lg" onPress={onLaunch} isLoad={isGen} disabled={parts.length < 2} />
+          <Btn label="Lancer les poules" size="lg" onPress={onLaunch} isLoad={isGen} disabled={parts.length < 2} />
         </View>
       )}
     </View>
@@ -71,58 +72,40 @@ export function Inscrits({ t, parts, isOrga, isAdd, isGen, onAdd, onRemove, onLa
 
 function Infos({ t }: { t: Tournoi }) {
   const when = whenLabel(t.jour, t.heure);
-  const clot = t.cloture ? `Inscriptions jusqu’au ${dmy(t.cloture)} à ${t.cloture.slice(11, 16)}` : null;
-  const lines: [IconName, string][] = [
-    ...(when ? [['calendar-outline', when] as [IconName, string]] : []),
-    ['options-outline', formatLabel(t)],
-    ...(t.status === 'inscription'
-      ? [['time-outline', t.ouvert ? clot ?? 'Inscriptions ouvertes' : 'Inscriptions closes'] as [IconName, string]]
-      : []),
-  ];
+  const clot = t.cloture ? `Inscriptions jusqu’au ${dmy(t.cloture)} à ${t.cloture.slice(11, 16)}` : 'Inscriptions ouvertes';
   return (
     <Card style={s.infos}>
-      {lines.map(([icon, label]) => (
-        <View key={label} style={[gs.row, s.line]}>
-          <Ionicons name={icon} size={16} color={C.textSub} />
-          <Text style={[txt.sub, gs.fill]}>{label}</Text>
-        </View>
-      ))}
-      {!!t.description && <Text style={[txt.body, txt.para]}>{t.description}</Text>}
+      {!!when && <Text style={[txt.h3, txt.num]}>{when}</Text>}
+      <Text style={txt.sub}>{formatLabel(t)}</Text>
+      {t.status === 'inscription' && <Text style={[txt.sub, txt.num]}>{t.ouvert ? clot : 'Inscriptions closes'}</Text>}
+      {!!t.description && <Text style={[txt.body, txt.para, s.desc]}>{t.description}</Text>}
     </Card>
   );
 }
 
 function Row({ p, rank, onRemove }: { p: Participant; rank: number; onRemove?: () => void }) {
-  // A member without points is registered with 0 starting points.
-  const pts = p.points || null;
   return (
-    <Card pad={sp.md} style={[gs.row, s.row, p.moi && s.mine]}>
-      <Text style={[s.rank, txt.num]}>#{rank}</Text>
-      <Avatar name={p.nom} size={36} />
+    <View style={[gs.row, s.row, p.moi && s.mine]}>
+      <Text style={[txt.h3, txt.num, s.rank]}>{rank}</Text>
       <Text style={[txt.body, gs.fill]} numberOfLines={2}>
         {p.nom}
       </Text>
-      <Text style={[s.pts, txt.num, pts == null && s.nc]}>
-        {ptsLabel(pts)}
-        {pts != null && <Text style={s.unit}> pts</Text>}
-      </Text>
+      {/* A member without points is registered with 0 starting points. */}
+      <Text style={[txt.body, txt.num]}>{ptsLabel(p.points || null)}</Text>
       {!!onRemove && <IconBtn icon="close" size={32} onPress={onRemove} label={`Retirer ${p.nom}`} />}
-    </Card>
+    </View>
   );
 }
 
 const s = StyleSheet.create({
-  list: { padding: sp.lg, gap: sp.sm, paddingBottom: sp.xxl },
+  list: { padding: sp.lg, paddingTop: 0, paddingBottom: sp.xxl },
   room: { paddingBottom: 112 },
-  head: { gap: sp.lg, marginBottom: sp.xs },
-  infos: { gap: sp.sm },
-  line: { gap: sp.sm },
-  row: { gap: sp.md },
-  mine: { borderColor: C.primary },
-  rank: { width: 36, color: C.textMuted, fontSize: 13, fontWeight: '700' },
-  pts: { color: C.accent, fontSize: 15, fontWeight: '800' },
-  unit: { color: C.textMuted, fontSize: 12, fontWeight: '600' },
-  nc: { color: C.textMuted },
+  head: { gap: sp.xl, marginBottom: 10 },
+  infos: { gap: sp.xxs },
+  desc: { marginTop: sp.sm },
+  row: { gap: sp.md, minHeight: 52, paddingHorizontal: sp.lg, paddingVertical: sp.sm },
+  mine: { backgroundColor: C.primaryMuted },
+  rank: { width: 26, color: C.textSub },
   bar: {
     position: 'absolute',
     left: 0,

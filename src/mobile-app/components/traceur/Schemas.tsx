@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle, Line, Polyline, Rect } from 'react-native-svg';
+import Svg, { Circle, G, Line, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 import { Dot } from '@/components/ui/Badge';
-import { C, gs, sp, txt } from '@/constants/theme';
+import { C, font, gs, sp, txt } from '@/constants/theme';
 import type { Analyse } from '@/hooks/useTraceur';
-import { TABLE } from '@/utils/traceur/camera';
+import { TABLE, type Pt } from '@/utils/traceur/camera';
+import type { Cote } from '@/utils/traceur/echanges';
 
 const { L, W } = TABLE;
 export const COUL = { g: C.accent, d: C.live } as const;
@@ -18,6 +19,12 @@ export const COTES = {
   cote: { g: 'depuis la gauche', d: 'depuis la droite' },
   bout: { g: 'côté caméra', d: 'côté opposé' },
 } as const;
+export const CAMPS = {
+  cote: { g: 'à gauche', d: 'à droite' },
+  bout: COTES.bout,
+} as const;
+
+export type Marque = Pt & { key: number; de: Cote; label?: string; isOn?: boolean };
 
 function Legende({ a }: { a: Analyse }) {
   return (
@@ -32,35 +39,38 @@ function Legende({ a }: { a: Analyse }) {
   );
 }
 
-// Seen from above, the camera side at the bottom: where each stroke lands on the other side.
-export function VueDessus({ a, sel }: { a: Analyse; sel: number | null }) {
+// Seen from above, the camera side at the bottom: where the balls land.
+export function VueDessus({ a, marques }: { a: Analyse; marques: Marque[] }) {
   const [w, onLayout] = useLarg();
-  const m = 16;
+  const m = 12;
   const k = (w - 2 * m) / L;
   const X = (x: number) => m + x * k;
   const Y = (y: number) => m + (W - y) * k;
+  const isPick = marques.some(q => q.isOn);
   return (
     <View style={s.box} onLayout={onLayout}>
       {w > 0 && (
         <Svg width={w} height={W * k + 2 * m}>
-          <Rect x={X(0)} y={Y(W)} width={L * k} height={W * k} fill={C.bgElevated} stroke={C.textSub} strokeWidth={1.5} />
-          <Line x1={X(0)} y1={Y(W / 2)} x2={X(L)} y2={Y(W / 2)} stroke={C.border} strokeDasharray="4 4" />
-          <Line x1={X(L / 2)} y1={Y(W + 0.15)} x2={X(L / 2)} y2={Y(-0.15)} stroke={C.textMain} strokeWidth={2.5} />
-          {a.coups.map(
-            c =>
-              c.rebond && (
-                <Circle
-                  key={c.n}
-                  cx={X(c.rebond.x)}
-                  cy={Y(c.rebond.y)}
-                  r={c.n === sel ? 7 : 5}
-                  fill={COUL[c.cote]}
-                  stroke={c.n === sel ? C.white : C.bgMain}
-                  strokeWidth={c.n === sel ? 2 : 1}
-                  opacity={sel && c.n !== sel ? 0.4 : 1}
-                />
-              )
-          )}
+          <Rect x={X(0)} y={Y(W)} width={L * k} height={W * k} fill={C.table} stroke={C.white} strokeWidth={2.5} />
+          <Line x1={X(0)} y1={Y(W / 2)} x2={X(L)} y2={Y(W / 2)} stroke={C.tableSub} strokeWidth={1} opacity={0.7} />
+          <Line x1={X(L / 2)} y1={2} x2={X(L / 2)} y2={W * k + 2 * m - 2} stroke={C.white} strokeWidth={3} />
+          {marques.map(q => (
+            <G key={q.key} opacity={isPick && !q.isOn ? 0.45 : 1}>
+              <Circle
+                cx={X(q.x)}
+                cy={Y(q.y)}
+                r={q.label ? 10 : q.isOn ? 8 : 6}
+                fill={COUL[q.de]}
+                stroke={q.isOn ? C.white : C.bgMain}
+                strokeWidth={q.isOn ? 2 : 1}
+              />
+              {!!q.label && (
+                <SvgText x={X(q.x)} y={Y(q.y) + 5} fill={C.bgMain} fontSize={15} fontFamily={font.bold} textAnchor="middle">
+                  {q.label}
+                </SvgText>
+              )}
+            </G>
+          ))}
         </Svg>
       )}
       <Legende a={a} />

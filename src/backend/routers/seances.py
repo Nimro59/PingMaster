@@ -452,9 +452,8 @@ def _bilan(u: dict, periode: str, groupe_id: Optional[int], export: bool = False
                       "pourcentage_30j": (ent.taux(recents, export) or {}).get("pourcentage")})
     liste.sort(key=lambda x: (-(x["pourcentage"] if x["pourcentage"] is not None else -1), x["nom"].lower(),
                               x["prenom"].lower(), x["joueur_id"]))
-    par_mois, par_groupe = defaultdict(list), defaultdict(list)
+    par_groupe = defaultdict(list)
     for p in dans:
-        par_mois[p.date[:7]].append(p)
         if p.groupe_id:
             par_groupe[p.groupe_id].append(p)
     return {
@@ -464,9 +463,8 @@ def _bilan(u: dict, periode: str, groupe_id: Optional[int], export: bool = False
         "groupes": [{"groupe_id": g, "nom": noms[g], "seances": len({p.seance_id for p in par_groupe[g]}),
                      "pourcentage": (ent.taux(par_groupe[g]) or {}).get("pourcentage")}
                     for g in noms if par_groupe[g]],
-        "mois": [{"mois": m, "seances": len({p.seance_id for p in ps}), "pourcentage": (ent.taux(ps) or {}).get("pourcentage")}
-                 for m, ps in sorted(par_mois.items())],
-        "motifs": dict(Counter(p.motif for p in dans if p.motif and p.statut in ("absent_prevenu", "blesse"))),
+        "mois": ent.par_mois(dans),
+        "motifs": ent.motifs(dans),
     }
 
 

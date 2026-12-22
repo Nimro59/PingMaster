@@ -9,7 +9,7 @@ import { ReglagesSheet } from '@/components/tournoi/ReglagesSheet';
 import { ScoreModal } from '@/components/tournoi/ScoreModal';
 import { TableauView } from '@/components/tournoi/TableauView';
 import { TablesView } from '@/components/tournoi/TablesView';
-import { StatusBadge } from '@/components/tournoi/TournoiCard';
+import { StatusBadge } from '@/components/tournoi/TournoiRow';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Header } from '@/components/ui/Header';
@@ -37,7 +37,7 @@ export default function TournoiScreen() {
   if (!d) {
     return (
       <Screen edges={['top', 'bottom']}>
-        <Header back caption="Tournois" title="Tournoi" />
+        <Header back title="Tournoi" />
         {!isReady || isLoad ? (
           <Loader />
         ) : (
@@ -45,7 +45,7 @@ export default function TournoiScreen() {
             icon="cloud-offline-outline"
             title="Chargement impossible"
             sub={err ?? undefined}
-            action={<Btn label="Réessayer" icon="refresh" variant="secondary" onPress={retry} />}
+            action={<Btn label="Réessayer" variant="secondary" onPress={retry} />}
           />
         )}
       </Screen>
@@ -96,13 +96,12 @@ export default function TournoiScreen() {
   const closeBar =
     t.status === 'poules' ? (
       <View style={s.foot}>
-        <Text style={[txt.caption, txt.num, s.mid]}>
-          {played(pools)}/{pools.length} matchs de poule joués
+        <Text style={[txt.sub, txt.num, s.mid]}>
+          {plural(played(pools), 'match de poule joué', 'matchs de poule joués')} sur {pools.length}
         </Text>
         {isOrga && (
           <Btn
             label="Générer le tableau final"
-            icon="git-network-outline"
             size="lg"
             onPress={() => step(T.closePools)}
             isLoad={busy === 'close'}
@@ -168,10 +167,10 @@ export default function TournoiScreen() {
       <Header
         back
         title={t.nom}
-        caption={
+        sub={
           <View style={[gs.row, s.meta]}>
             <StatusBadge status={t.status} />
-            <Text style={[txt.caption, txt.num]} numberOfLines={1}>
+            <Text style={[txt.sub, txt.num]} numberOfLines={1}>
               {plural(t.nb_tables, 'table')}
             </Text>
           </View>
@@ -208,8 +207,8 @@ export default function TournoiScreen() {
 
 const s = StyleSheet.create({
   meta: { gap: sp.sm, marginBottom: sp.xs },
-  body: { padding: sp.lg, gap: sp.lg, paddingBottom: sp.xxl },
-  bracket: { paddingTop: sp.lg, paddingBottom: sp.xxl },
+  body: { padding: sp.lg, paddingTop: 0, gap: sp.xl, paddingBottom: sp.xxl },
+  bracket: { paddingBottom: sp.xxl },
   foot: { gap: sp.md, paddingTop: sp.sm },
   mid: { textAlign: 'center' },
 });

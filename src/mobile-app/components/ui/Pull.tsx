@@ -7,6 +7,6 @@ export const pull = (refreshing: boolean, onRefresh: () => void) => (
     onRefresh={onRefresh}
     tintColor={C.primary}
     colors={[C.primary]}
-    progressBackgroundColor={C.bgCard}
+    progressBackgroundColor={C.bgElevated}
   />
 );

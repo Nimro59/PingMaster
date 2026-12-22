@@ -3,26 +3,32 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FichePoints } from '@/components/fftt/FichePoints';
 import { FicheSaison } from '@/components/fftt/FicheSaison';
-import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
+import { Source } from '@/components/fftt/Source';
 import { Empty } from '@/components/ui/Empty';
-import { Group, Row, Section } from '@/components/ui/Group';
+import { Group } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented } from '@/components/ui/Segmented';
-import { gs, sp, txt } from '@/constants/theme';
+import { gs, sp, tone, txt } from '@/constants/theme';
 import { useFicheFFTT } from '@/hooks/useFiche';
-import { progTone } from '@/hooks/useStats';
 import type { CritTour, FicheFFTT, PartieFFTT } from '@/types';
-import { catLabel, deltaDec, dmy, plural, SEXE_LABEL, sourceFFTT, TYPE_LABEL } from '@/utils/fmt';
+import { catLabel, deltaDec, dmy, SEXE_LABEL, TYPE_LABEL, vdLabel } from '@/utils/fmt';
 
 type Vue = 'points' | 'saison' | 'parties';
 
-const PERF = { perf: 'performance', contre: 'contre-performance' } as const;
+const PERF = { perf: 'Performance', contre: 'Contre-perf.' } as const;
+
+const identite = (f: FicheFFTT) =>
+  [
+    catLabel(f.categorie),
+    f.sexe ? SEXE_LABEL[f.sexe].toLowerCase() : null,
+    f.classe ? (f.type_licence ? `licence ${TYPE_LABEL[f.type_licence].toLowerCase()}` : null) : 'non classé',
+  ]
+    .filter(Boolean)
+    .join(', ');
 
 export default function FicheFFTTScreen() {
   const router = useRouter();
@@ -34,7 +40,7 @@ export default function FicheFFTTScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back={router.canGoBack()} caption="Fiche FFTT" title={title}>
+      <Header back sub={fiche ? identite(fiche) : undefined} title={title}>
         {!!fiche && (
           <Segmented
             opts={[
@@ -57,15 +63,10 @@ export default function FicheFFTTScreen() {
           {fiche.incomplet && (
             <Notice tone="live" icon="cloud-offline-outline" text="Une partie de la fiche FFTT est momentanément indisponible." />
           )}
-          {vue === 'points' && (
-            <>
-              <Hero f={fiche} />
-              <FichePoints f={fiche} />
-            </>
-          )}
+          {vue === 'points' && <FichePoints f={fiche} />}
           {vue === 'saison' && <FicheSaison f={fiche} onTour={onTour} />}
           {vue === 'parties' && <Parties f={fiche} />}
-          <Text style={[txt.sub, txt.num, s.foot]}>{sourceFFTT(fiche.maj)}</Text>
+          <Source maj={fiche.maj} />
         </ScrollView>
       ) : (
         <LoadState isReady={isReady} err={isGone ? null : err} isLoad={isLoad} onRetry={retry} empty={GONE} />
@@ -74,38 +75,12 @@ export default function FicheFFTTScreen() {
   );
 }
 
-function Hero({ f }: { f: FicheFFTT }) {
-  return (
-    <Card style={[gs.row, s.hero]}>
-      <Avatar name={`${f.prenom} ${f.nom}`} size={56} />
-      <View style={[gs.fill, s.who]}>
-        <Text style={txt.h2} numberOfLines={1}>
-          {catLabel(f.categorie) ?? 'Catégorie inconnue'}
-        </Text>
-        <Text style={txt.sub} numberOfLines={1}>
-          {[f.sexe ? SEXE_LABEL[f.sexe] : null, f.club].filter(Boolean).join(' · ')}
-        </Text>
-        <View style={[gs.row, s.tags]}>
-          {!!f.type_licence && <Badge label={TYPE_LABEL[f.type_licence]} tone="accent" />}
-          {!f.classe && <Badge label="Non classé" tone="muted" />}
-        </View>
-      </View>
-    </Card>
-  );
-}
-
 function Parties({ f }: { f: FicheFFTT }) {
   if (!f.parties.length) {
-    return (
-      <Section title="Parties de la saison">
-        <Card>
-          <Text style={[txt.sub, s.none]}>Aucune partie enregistrée à la FFTT cette saison.</Text>
-        </Card>
-      </Section>
-    );
+    return <Empty icon="tennisball-outline" title="Aucune partie" sub="Aucune partie enregistrée à la FFTT cette saison." />;
   }
   return (
-    <Group title={`${plural(f.bilan.victoires, 'victoire')}, ${plural(f.bilan.defaites, 'défaite')}`}>
+    <Group title={vdLabel(f.bilan)} isFull>
       {f.parties.map((p, i) => (
         <PartieRow key={`${p.date}-${i}`} p={p} />
       ))}
@@ -114,21 +89,25 @@ function Parties({ f }: { f: FicheFFTT }) {
 }
 
 function PartieRow({ p }: { p: PartieFFTT }) {
-  const sub = [p.date ? dmy(p.date) : null, p.epreuve || null, p.forfait ? 'forfait' : null, p.perf ? PERF[p.perf] : null];
+  const sub = [p.date ? dmy(p.date) : null, p.epreuve || null, p.forfait ? 'forfait' : null];
   return (
-    <Row
-      icon={p.perf === 'perf' ? 'flash-outline' : p.victoire ? 'checkmark-circle-outline' : 'close-circle-outline'}
-      t={p.perf === 'perf' ? 'live' : p.victoire ? 'success' : 'danger'}
-      label={`${p.adversaire}${p.classement ? ` (${p.classement})` : ''}`}
-      sub={sub.filter(Boolean).join(' · ')}
-      right={
-        p.points != null ? (
-          <Badge label={deltaDec(p.points)} tone={progTone(p.points)} />
-        ) : p.validee ? undefined : (
-          <Text style={txt.sub}>en attente</Text>
-        )
-      }
-    />
+    <View style={[gs.row, s.partie]}>
+      <View style={gs.fill}>
+        <Text style={txt.body} numberOfLines={1}>
+          {p.adversaire}
+          {p.classement ? ` (${p.classement})` : ''}
+        </Text>
+        <Text style={[txt.sub, txt.num]} numberOfLines={2}>
+          {sub.filter(Boolean).join(', ')}
+        </Text>
+      </View>
+      <View style={s.end}>
+        <Text style={[txt.body, { color: tone[p.victoire ? 'success' : 'danger'].fg }]}>
+          {p.perf ? PERF[p.perf] : p.victoire ? 'Victoire' : 'Défaite'}
+        </Text>
+        <Text style={[txt.sub, txt.num]}>{p.points != null ? `${deltaDec(p.points)} pts` : p.validee ? '' : 'En attente'}</Text>
+      </View>
+    </View>
   );
 }
 
@@ -141,10 +120,7 @@ const GONE = (
 );
 
 const s = StyleSheet.create({
-  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.lg },
-  hero: { gap: sp.md },
-  who: { gap: sp.xs },
-  tags: { gap: sp.sm, flexWrap: 'wrap', marginTop: sp.xs },
-  none: { textAlign: 'center', paddingVertical: sp.md },
-  foot: { textAlign: 'center' },
+  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.xl },
+  partie: { gap: sp.md, minHeight: 58, paddingHorizontal: sp.lg, paddingVertical: 10 },
+  end: { alignItems: 'flex-end' },
 });

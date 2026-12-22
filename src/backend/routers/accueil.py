@@ -1,5 +1,6 @@
-"""Accueil « Aujourd'hui » (lot 7) : ce qu'il reste à faire, prochaine convocation, prochaine rencontre et non-lus, en une
-seule requête (le serveur gratuit met une cinquantaine de secondes à se réveiller : une requête de moins compte)."""
+"""Accueil « Aujourd'hui » (lot 7) : ce qu'il reste à faire, prochaine convocation, prochaine rencontre, équipes du club
+(lot 14) et non-lus, en une seule requête (le serveur gratuit met une cinquantaine de secondes à se réveiller : une requête
+de moins compte)."""
 from fastapi import APIRouter, Depends
 
 import canaux
@@ -47,6 +48,7 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
                     "sondages": a_voter, "signalements": signales},
         "convocation": champ["convocation"],
         "rencontre": champ["rencontre"],
+        "equipes": champ["equipes"],
         "non_lus": {"annonces": annonces, "messages": messages},
         "salle": {"etat": etat_salle, "annoncer": salle.annonceur(u)},
         "criterium": crit,

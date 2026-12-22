@@ -1,10 +1,7 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
-import { Section } from '@/components/ui/Group';
+import { List, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { pull } from '@/components/ui/Pull';
@@ -14,10 +11,10 @@ import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { phaseLabel, useBrulage } from '@/hooks/useEquipes';
 import { useRefresh } from '@/hooks/useStats';
 import type { Brulage, BrulageJoueur, Championnat, PhaseRef } from '@/types';
-import { ptsLabel } from '@/utils/fmt';
+import { plural } from '@/utils/fmt';
 
 const CHAMPS: { key: Championnat; title: string }[] = [
-  { key: 'masculin', title: 'Championnat' },
+  { key: 'masculin', title: 'Championnat masculin' },
   { key: 'feminin', title: 'Championnat féminin' },
 ];
 
@@ -29,7 +26,7 @@ export default function BrulageScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={b ? `Saison ${b.saison}` : 'Championnat'} title="Brûlage">
+      <Header back sub={b ? `Saison ${b.saison}` : undefined} title="Brûlage">
         {!!b && (
           <Segmented
             opts={[1, 2].map(p => ({ key: String(p), label: phaseLabel(p) }))}
@@ -57,64 +54,74 @@ function Body({ b }: { b: Brulage }) {
     <>
       <Text style={[txt.sub, txt.para]}>
         {b.seuil
-          ? `À partir de ${b.seuil} rencontres dans la phase, un joueur est brûlé : il ne joue plus dans une équipe de numéro supérieur à celui affiché.`
-          : 'Règle du brûlage désactivée : le tableau montre seulement qui a joué où.'}{' '}
-        Feuilles officielles de la FFTT d’abord, compositions de l’app sinon ; en pointillés, les compositions publiées à venir.
+          ? `Après ${plural(b.seuil, 'rencontre')} dans la phase, un joueur est brûlé : il ne peut plus jouer dans une équipe de numéro plus grand.`
+          : 'La règle du brûlage est désactivée : le tableau montre seulement qui a joué où.'}
       </Text>
       {CHAMPS.map(({ key, title }) => {
         const list = b.joueurs.filter(j => j.championnat === key);
-        return (
-          !!list.length && (
-            <Section key={key} title={`${title} · ${list.length}`}>
-              {list.map(j => (
-                <Joueur key={j.joueur_id} j={j} />
-              ))}
-            </Section>
-          )
-        );
+        return !!list.length && <Grille key={key} title={title} list={list} />;
       })}
+      <Text style={[txt.sub, txt.para]}>
+        Chaque case donne le numéro de l’équipe où le joueur a joué, d’après la feuille officielle de la FFTT, ou la
+        composition de l’application tant qu’elle n’est pas publiée. En pointillés : composition publiée, match à venir.
+      </Text>
     </>
   );
 }
 
-function Joueur({ j }: { j: BrulageJoueur }) {
-  const name = `${j.prenom} ${j.nom}`;
+// One line per player, one column per journée, the team number in each cell.
+function Grille({ title, list }: { title: string; list: BrulageJoueur[] }) {
+  const jours = [...new Set(list.flatMap(j => j.matchs.map(m => m.journee)))].sort((x, y) => x - y);
   return (
-    <Card pad={sp.md} style={s.card}>
-      <View style={[gs.row, s.top]}>
-        <Avatar name={name} size={36} />
-        <View style={gs.fill}>
-          <Text style={txt.body} numberOfLines={1}>
-            {name}
-          </Text>
-          <Text style={[txt.sub, txt.num]}>
-            {[ptsLabel(j.points, true), j.equipe ? `effectif de l’équipe ${j.equipe}` : null].filter(Boolean).join(' · ')}
-          </Text>
-        </View>
-        {j.brule_en ? (
-          <Badge label={`Brûlé en ${j.brule_en}`} tone="live" icon="flame-outline" />
-        ) : (
-          <Badge label="Libre" tone="muted" />
-        )}
-      </View>
-      <View style={[gs.row, s.matchs]}>
-        {j.matchs.map(m => (
-          <View key={`${m.journee}-${m.numero}`} style={[s.match, m.prevu && s.prevu]}>
-            <Text style={[txt.sub, txt.num]}>
-              J{m.journee} · équipe {m.numero}
+    <Section title={title}>
+      <List isFull>
+        <View style={[gs.row, s.line, s.head]}>
+          <View style={gs.fill} />
+          {jours.map(n => (
+            <Text key={n} style={[txt.sub, txt.num, s.cell]}>
+              J{n}
             </Text>
+          ))}
+        </View>
+        {list.map(j => (
+          <View key={j.joueur_id} style={[gs.row, s.line]}>
+            <View style={gs.fill}>
+              <Text style={txt.body} numberOfLines={1}>
+                {j.prenom} {j.nom}
+              </Text>
+              <Text style={txt.sub} numberOfLines={1}>
+                {j.brule_en ? `Brûlé en équipe ${j.brule_en}` : 'Pas brûlé'}
+              </Text>
+            </View>
+            {jours.map(n => {
+              const ici = j.matchs.filter(m => m.journee === n);
+              return (
+                <View
+                  key={n}
+                  style={[gs.center, s.cell]}
+                  accessible={ici.length > 0}
+                  accessibilityLabel={ici.map(m => `Journée ${n}, équipe ${m.numero}${m.prevu ? ', prévu' : ''}`).join('. ')}
+                >
+                  {ici.map(m => (
+                    <View key={m.numero} style={[gs.center, s.match, m.prevu && s.prevu]}>
+                      <Text style={[txt.body, txt.num]}>{m.numero}</Text>
+                    </View>
+                  ))}
+                </View>
+              );
+            })}
           </View>
         ))}
-      </View>
-    </Card>
+      </List>
+    </Section>
   );
 }
 
 const s = StyleSheet.create({
-  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.lg },
-  card: { gap: sp.md },
-  top: { gap: sp.md },
-  matchs: { gap: sp.xs, flexWrap: 'wrap' },
-  match: { paddingHorizontal: sp.sm, paddingVertical: sp.xs, borderRadius: rad.sm, borderWidth: 1, borderColor: C.bgElevated, backgroundColor: C.bgElevated },
+  body: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl, gap: sp.xl },
+  line: { gap: sp.xxs, minHeight: 52, paddingLeft: sp.lg, paddingRight: sp.sm, paddingVertical: sp.sm },
+  head: { minHeight: 0 },
+  cell: { width: 28, textAlign: 'center', gap: sp.xxs },
+  match: { width: 24, height: 26, borderRadius: rad.xs, borderWidth: 1, borderColor: C.bgElevated, backgroundColor: C.bgElevated },
   prevu: { borderStyle: 'dashed', borderColor: C.textMuted, backgroundColor: 'transparent' },
 });

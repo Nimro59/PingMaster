@@ -1,4 +1,5 @@
-"""Tâches quotidiennes du lot 7 : rappel la veille des événements où l'on vient, anonymisation des joueurs inactifs.
+"""Tâches quotidiennes du lot 7 : rappel la veille des événements où l'on vient, anonymisation des joueurs inactifs ;
+messages privés effacés après un an (lot 14).
 
 Anonymisation (RGPD, décision de Gabriel du 09/11/2026) : une fiche sans licence depuis 3 saisons est anonymisée, jamais
 supprimée (présences, compositions et résultats de tournoi y font référence). La saison de la désactivation compte :
@@ -14,6 +15,7 @@ from database import get_db_connection, rows
 from fftt import saison_de
 
 SAISONS = 3
+GARDE_PRIVES = timedelta(days=365)
 ANONYME = ("Ancien", "Licencié")
 # Ce qui ne sert qu'à la personne : effacé ; présences, compositions, tournois et passagers restent, anonymes
 EFFACES = ("points_historique", "utilisateur_joueurs", "joueur_groupes", "officiels", "droit_image", "dossiers",
@@ -37,13 +39,28 @@ def rappels_agenda(jour: Optional[date] = None) -> int:
                 continue
             conn.commit()
             q = push.quand(date.fromisoformat(demain), e["heure"], e["lieu"])
-            push.diffuser(e["club_id"] or 1, "agenda", f"Demain · {e['titre']}", q[0].upper() + q[1:],
+            push.diffuser(e["club_id"] or 1, "agenda", f"Demain : {e['titre']}", q[0].upper() + q[1:],
                           f"/?tab=agenda&evt={e['id']}", comptes, (), f"evt-{e['id']}")
             envoyes += 1
         conn.commit()
     finally:
         conn.close()
     return envoyes
+
+
+def purger_prives(jour: Optional[date] = None) -> int:
+    """Efface les messages privés de plus d'un an."""
+    limite = f"{(jour or ent.aujourdhui()) - GARDE_PRIVES} 00:00:00"
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM messages WHERE date < ? AND canal_id IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL)",
+                       (limite,))
+        n = cursor.rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    return n
 
 
 def _jour(valeur) -> Optional[date]:

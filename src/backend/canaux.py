@@ -1,7 +1,11 @@
-"""Canaux de discussion (lot 7) : canaux fixes, un canal par équipe de la phase, membres, droits, non-lus.
+"""Canaux de discussion (lot 7) : canaux fixes, un canal par équipe de la phase, membres, droits, non-lus ; messages privés
+(lot 14).
 
 Décisions de Gabriel (12/11/2026) : chacun écrit dans les canaux qu'il voit ; épingler : encadrement, et le capitaine
 dans le canal de son équipe ; notification par défaut pour les canaux suivis, c'est-à-dire tous sauf Général.
+
+Un message privé ne s'échange qu'entre deux adultes : un jeune écrit dans les canaux, et on joint ses parents. Personne
+d'autre ne lit la conversation, pas même un admin ; elle disparaît avec l'un des deux comptes.
 """
 from collections import defaultdict
 from typing import Dict, List, Optional, Sequence, Set
@@ -54,7 +58,8 @@ def assurer(cursor, club_id: int) -> List[dict]:
     lecture et renommé avec l'équipe. Écrit seulement s'il manque un canal ou si une équipe a changé de nom."""
     equipes = {code_equipe(e): e for e in equipes_courantes(cursor, club_id)}
     noms = {**dict(FIXES), **{code: e["nom"] for code, e in equipes.items()}}
-    cursor.execute("SELECT id, code, nom FROM canaux WHERE club_id = ?", (club_id,))
+    lecture = "SELECT id, code, nom FROM canaux WHERE club_id = ? AND membre1_id IS NULL"
+    cursor.execute(lecture, (club_id,))
     existants = {r["code"]: r for r in rows(cursor)}
     changes = False
     for code, nom in noms.items():
@@ -66,7 +71,7 @@ def assurer(cursor, club_id: int) -> List[dict]:
             cursor.execute("UPDATE canaux SET nom = ? WHERE id = ?", (nom, existants[code]["id"]))
             changes = True
     if changes:
-        cursor.execute("SELECT id, code, nom FROM canaux WHERE club_id = ?", (club_id,))
+        cursor.execute(lecture, (club_id,))
         existants = {r["code"]: r for r in rows(cursor)}
     ouverts = [{**existants[code], "type": type_de(code), "equipe": equipes.get(code)} for code in noms if code in existants]
     return sorted(ouverts, key=_rang)
@@ -133,6 +138,8 @@ def membres(cursor, club_id: int, c: dict) -> List[dict]:
     elif t == "equipe":
         garde = set(champ.comptes_de(cursor, _effectifs(cursor, [c["equipe"]["id"]])[c["equipe"]["id"]]))
         garde.add(c["equipe"]["capitaine_id"])
+    elif t == "prive":
+        garde = set(c["membres"])
     seuil = {"entraineurs": "entraineur", "bureau": "bureau", "parents": "entraineur", "equipe": "bureau"}.get(t)
     return [{"id": x["id"], "prenom": x["prenom"], "nom": x["nom"]} for x in comptes
             if t == "general" or (seuil and RANG.get(x["role"], 0) >= RANG[seuil]) or (garde is not None and x["id"] in garde)]
@@ -168,7 +175,79 @@ def marquer_lu(cursor, utilisateur_id: int, canal_id: int, dernier: int):
 
 
 def visibles(cursor, u: dict) -> List[dict]:
-    """Canaux ouverts que voit le compte (à valider par l'appelant : assurer() peut avoir écrit)."""
+    """Canaux ouverts que voit le compte, puis ses conversations privées (à valider par l'appelant : assurer() peut avoir
+    écrit)."""
     ouverts = assurer(cursor, u["club_id"])
     acces = Acces(cursor, u, ouverts)
-    return [{**c, "epingler": acces.epingle(c)} for c in ouverts if acces.voit(c)]
+    return [{**c, "epingler": acces.epingle(c)} for c in ouverts if acces.voit(c)] + _conversations(cursor, u)
+
+
+# ---------------------------------------------------------------------------
+# Messages privés
+# ---------------------------------------------------------------------------
+def _conversations(cursor, u: dict) -> List[dict]:
+    cursor.execute("""SELECT c.id, c.code, a.id AS autre, a.prenom, a.nom FROM canaux c JOIN utilisateurs a
+        ON a.id = CASE WHEN c.membre1_id = ? THEN c.membre2_id ELSE c.membre1_id END
+        WHERE c.membre1_id = ? OR c.membre2_id = ? ORDER BY c.id""", (u["id"],) * 3)
+    return [{"id": r["id"], "code": r["code"], "type": "prive", "nom": f"{r['prenom']} {r['nom']}", "equipe": None,
+             "epingler": False, "autre": r["autre"], "membres": (u["id"], r["autre"])} for r in rows(cursor)]
+
+
+def _adultes(cursor, club_id: int) -> Set[int]:
+    """Comptes actifs dont la personne est majeure à coup sûr. Sa propre licence le dit ; à défaut, elle est le parent
+    d'un licencié ou encadre le club."""
+    cursor.execute("""SELECT u.id, u.role, uj.lien, j.categorie FROM utilisateurs u
+        LEFT JOIN utilisateur_joueurs uj ON uj.utilisateur_id = u.id AND uj.statut = 'valide'
+        LEFT JOIN joueurs j ON j.id = uj.joueur_id WHERE u.club_id = ? AND u.actif = 1""", (club_id,))
+    par_licence: Dict[int, bool] = {}
+    autrement = set()
+    for uid, role, lien, categorie in cursor.fetchall():
+        if lien == "moi":
+            par_licence[uid] = not est_mineur(categorie)
+        elif lien == "enfant" or RANG.get(role, 0) >= RANG["entraineur"]:
+            autrement.add(uid)
+    return {uid for uid in {*par_licence, *autrement} if par_licence.get(uid, True)}
+
+
+class Prives:
+    """À qui le compte peut écrire en privé."""
+
+    def __init__(self, cursor, u: dict):
+        self.moi = u["id"]
+        adultes = _adultes(cursor, u["club_id"])
+        cursor.execute("SELECT id, prenom, nom, role FROM utilisateurs WHERE club_id = ? AND actif = 1 AND prive = 1 "
+                       "ORDER BY LOWER(prenom), LOWER(nom), id", (u["club_id"],))
+        self.joignables = {x["id"]: x for x in rows(cursor) if x["id"] in adultes}
+        cursor.execute("SELECT utilisateur_id, bloque_id FROM blocages WHERE utilisateur_id = ? OR bloque_id = ?", (self.moi,) * 2)
+        paires = cursor.fetchall()
+        self.bloques = {b for qui, b in paires if qui == self.moi}
+        self.fermes = {self.moi, *self.bloques, *(qui for qui, b in paires if b == self.moi)}
+        self.disponible = self.moi in adultes  # réservé aux adultes
+        self.actif = bool(u["prive"])
+
+    def ouvert(self, autre: int) -> bool:
+        return self.disponible and self.actif and autre in self.joignables and autre not in self.fermes
+
+    def contacts(self) -> List[dict]:
+        return [x for uid, x in self.joignables.items() if self.ouvert(uid)]
+
+
+def conversation(cursor, club_id: int, a: int, b: int) -> int:
+    """Identifiant de la conversation de deux comptes, créée au premier appel."""
+    m1, m2 = sorted((a, b))
+    code = f"prive:{m1}-{m2}"
+    cursor.execute("INSERT INTO canaux (club_id, code, nom, membre1_id, membre2_id) VALUES (?, ?, '', ?, ?) "
+                   "ON CONFLICT (club_id, code) DO NOTHING", (club_id, code, m1, m2))
+    cursor.execute("SELECT id FROM canaux WHERE club_id = ? AND code = ?", (club_id, code))
+    return cursor.fetchone()[0]
+
+
+def effacer_prives(cursor, utilisateur_id: int):
+    """Conversations privées du compte (chez les deux membres) et blocages, avant sa suppression."""
+    cursor.execute("SELECT id FROM canaux WHERE membre1_id = ? OR membre2_id = ?", (utilisateur_id,) * 2)
+    ids = tuple(r[0] for r in cursor.fetchall())
+    if ids:
+        marques = ", ".join("?" * len(ids))
+        for table, colonne in (("messages", "canal_id"), ("canal_etats", "canal_id"), ("canaux", "id")):
+            cursor.execute(f"DELETE FROM {table} WHERE {colonne} IN ({marques})", ids)
+    cursor.execute("DELETE FROM blocages WHERE utilisateur_id = ? OR bloque_id = ?", (utilisateur_id,) * 2)

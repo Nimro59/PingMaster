@@ -1,7 +1,7 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
-import { Section } from '@/components/ui/Group';
+import { List, Section } from '@/components/ui/Group';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, sp, txt } from '@/constants/theme';
 import type { Palmares } from '@/types';
@@ -29,10 +29,10 @@ export function PalmaresSheet({ visible, pal, err, onPlayer, onClose }: Props) {
               <Section title="Joueurs du club">
                 <Card pad={0}>
                   <View style={[gs.row, s.row]}>
-                    <Text style={[s.th, gs.fill]}>Joueur</Text>
-                    <Text style={[s.th, s.n]}>Titres</Text>
-                    <Text style={[s.th, s.n]}>Finales</Text>
-                    <Text style={[s.th, s.n]}>Podiums</Text>
+                    <Text style={[txt.sub, gs.fill]}>Joueur</Text>
+                    <Text style={[txt.sub, s.n]}>Titres</Text>
+                    <Text style={[txt.sub, s.n]}>Finales</Text>
+                    <Text style={[txt.sub, s.n]}>Podiums</Text>
                   </View>
                   {pal.joueurs.map(j => (
                     <Pressable
@@ -44,30 +44,24 @@ export function PalmaresSheet({ visible, pal, err, onPlayer, onClose }: Props) {
                       <Text style={[txt.body, gs.fill]} numberOfLines={1}>
                         {j.nom}
                       </Text>
-                      <Text style={[s.td, s.n, txt.num, j.titres > 0 && s.gold]}>{j.titres}</Text>
-                      <Text style={[s.td, s.n, txt.num]}>{j.finales}</Text>
-                      <Text style={[s.td, s.n, txt.num]}>{j.podiums}</Text>
+                      <Text style={[txt.h3, txt.num, s.n, j.titres > 0 && s.gold]}>{j.titres}</Text>
+                      <Text style={[txt.body, txt.num, s.n]}>{j.finales}</Text>
+                      <Text style={[txt.body, txt.num, s.n]}>{j.podiums}</Text>
                     </Pressable>
                   ))}
                 </Card>
               </Section>
             )}
             <Section title="Historique">
-              {pal.tournois.map(t => (
-                <Card key={t.id} style={s.tournoi}>
-                  <View style={gs.between}>
-                    <Text style={[txt.body, gs.fill]} numberOfLines={1}>
-                      {t.nom}
-                    </Text>
+              <List isFull>
+                {pal.tournois.map(t => (
+                  <View key={t.id} style={s.tournoi}>
+                    <Text style={txt.h3}>{t.nom}</Text>
                     <Text style={[txt.sub, txt.num]}>{whenLabel(t.jour) ?? dateLabel(t.date)}</Text>
+                    <Text style={[txt.body, txt.num]}>{t.podium.map(p => `${placeLabel(p.place)} ${p.nom}`).join(', ')}</Text>
                   </View>
-                  {t.podium.map(p => (
-                    <Text key={`${p.place}-${p.nom}`} style={[txt.sub, txt.num]} numberOfLines={1}>
-                      {placeLabel(p.place)} · {p.nom}
-                    </Text>
-                  ))}
-                </Card>
-              ))}
+                ))}
+              </List>
             </Section>
           </>
         )}
@@ -81,9 +75,7 @@ const s = StyleSheet.create({
   row: { gap: sp.sm, minHeight: 44, paddingHorizontal: sp.lg },
   sep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
   pressed: { backgroundColor: C.bgElevated },
-  th: { color: C.textMuted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
-  td: { color: C.textSub, fontSize: 14, fontWeight: '700' },
   n: { width: 56, textAlign: 'center' },
   gold: { color: C.live },
-  tournoi: { gap: sp.xs },
+  tournoi: { gap: sp.xxs, paddingHorizontal: sp.lg, paddingVertical: sp.md },
 });

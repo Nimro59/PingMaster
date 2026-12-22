@@ -1,6 +1,7 @@
 import { polyfit } from './algebre';
 import { pxParM, surPlan, TABLE, type Cam, type Pt } from './camera';
 import type { Img, Obs } from './detect';
+import { auFilet, lireEchanges, type Echange } from './echanges';
 import { ajuster, type Ancre, type Fiab, type Vol } from './physique';
 import { choisir, decouper, pister, type Seg } from './track';
 
@@ -21,7 +22,7 @@ export type Coup = {
   fiab: Fiab;
   vols: number[];
 };
-export type Resultat = { obs: Obs[]; vols: Vol[]; coups: Coup[]; alerte: string | null };
+export type Resultat = { obs: Obs[]; vols: Vol[]; coups: Coup[]; echanges: Echange[]; alerte: string | null };
 
 const RANG: Record<Fiab, number> = { bonne: 2, moyenne: 1, faible: 0 };
 const PIRE: Fiab[] = ['faible', 'moyenne', 'bonne'];
@@ -49,7 +50,8 @@ function assembler(vols: Vol[]): Coup[] {
     if (v.t0 - fin > 1.2) echange++;
     const cur = coups[coups.length - 1];
     const lent = Math.abs(v.v0[0]) < 1;
-    const suite = cur && cur.echange === echange && v.deb !== 'frappe' && (cur.cote === 'g' ? 1 : -1) === dir;
+    const suite =
+      cur && cur.echange === echange && (auFilet(v) || (v.deb !== 'frappe' && (cur.cote === 'g' ? 1 : -1) === dir));
     fin = v.t1;
     if (suite) {
       cur.vols.push(k);
@@ -74,20 +76,21 @@ function assembler(vols: Vol[]): Coup[] {
   });
   // The ball is fastest just off the racket (drag, then the bounce, slow it down): the speed of the stroke is the
   // highest start among its reliable flights, so a scrap of track right after the racket does not set it.
-  for (const c of coups) {
+  coups.forEach((c, i) => {
     const fl = c.vols.map(k => vols[k]);
     const sures = fl.filter(v => v.fiab !== 'faible');
     const src = sures.length ? sures : fl;
     const rapide = src.reduce((a, b) => (b.vDep > a.vDep ? b : a));
     const main = src.find(v => v.filet !== null) ?? fl.find(v => v.filet !== null) ?? rapide;
     const chez = (x: number) => (c.cote === 'g' ? x < TABLE.L / 2 : x > TABLE.L / 2);
-    c.service = fl[0].fin === 'rebond' && !!fl[0].rebond && chez(fl[0].rebond.x);
+    const ouvre = coups[i - 1]?.echange !== c.echange;
+    c.service = ouvre && fl[0].fin === 'rebond' && !!fl[0].rebond && chez(fl[0].rebond.x);
     c.vitesse = rapide.vDep * 3.6;
     Object.assign(c, effet(main));
     c.filet = main.filet;
     c.rebond = main.rebond && !chez(main.rebond.x) ? main.rebond : null;
     c.fiab = PIRE[Math.min(RANG[rapide.fiab], RANG[main.fiab])];
-  }
+  });
   return coups;
 }
 
@@ -142,5 +145,7 @@ export function analyser(imgs: Img[], cam: Cam, fps: number): Resultat {
     if (fps < 100) v.fiab = v.fiab === 'bonne' ? 'moyenne' : 'faible';
     vols.push(v);
   }
-  return { obs, vols, coups: assembler(vols), alerte: cadence(segs, cam, fps) };
+  const coups = assembler(vols);
+  const duree = imgs.length ? imgs[imgs.length - 1].i / fps : 0;
+  return { obs, vols, coups, echanges: lireEchanges(coups, vols, duree), alerte: cadence(segs, cam, fps) };
 }

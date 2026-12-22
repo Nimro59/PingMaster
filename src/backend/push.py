@@ -71,7 +71,7 @@ CATEGORIES = (
     Categorie("sondages", "Sondages", True, "normal", 3 * JOUR),
     Categorie("evenements", "Événements", False, "high", 3 * JOUR),
     Categorie("mentions", "Mentions", False, "high", JOUR),
-    Categorie("messages", "Messages des canaux suivis", True, "normal", JOUR),
+    Categorie("messages", "Canaux suivis et messages privés", True, "normal", JOUR),
     Categorie("securite", "Alertes de sécurité", True, "high", JOUR, "admin"),  # alertes de journal.py
 )
 GENERAL = Categorie("general", "Notification d'essai", True, "high", 3600)  # sans interrupteur
@@ -618,12 +618,12 @@ def a_venir(d: Optional[date]) -> bool:
 
 
 def quand(d: date, heure: Optional[str] = "", lieu: Optional[str] = "") -> str:
-    """« sam. 14/11 à 14:00 · Salle du club » ; sans heure : « sam. 14/11 · … » ; sans lieu, pas de « · »."""
+    """« sam. 14/11 à 14:00, Salle du club » ; sans heure : « sam. 14/11, … »."""
     texte = f"{JOURS[d.weekday()]} {d:%d/%m}"
     heure, lieu = " ".join((heure or "").split()), " ".join((lieu or "").split())
     if heure:
         texte += f" à {heure}"
-    return f"{texte} · {lieu}" if lieu else texte
+    return f"{texte}, {lieu}" if lieu else texte
 
 
 def _en_fond(tache: Callable[..., None], *args: Any):
@@ -661,7 +661,7 @@ def diffuser(club_id: int, categorie: str, titre: str, corps: str, lien: str,
 
 def discussion(taches: BackgroundTasks, club_id: int, canal_id: int, canal: str, auteur_id: int, auteur: str,
                mentions: Iterable[int] = (), abonnes: Iterable[int] = ()):
-    """Après un message d'un canal : mentions d'abord, puis les abonnés du canal (« Messages des canaux suivis »), sauf
+    """Après un message d'un canal : mentions d'abord, puis les abonnés du canal (« Canaux suivis et messages privés »), sauf
     l'auteur et les mentionnés effectivement notifiés. Titre : le nom du canal ; jamais le texte ; auteur = nom_court()."""
     taches.add_task(_en_fond, _discussion, club_id, canal_id, canal, auteur_id, auteur, tuple(mentions), tuple(abonnes))
 

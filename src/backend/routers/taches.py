@@ -29,10 +29,11 @@ MIN_SECRET = 32
 @router.post("/taches/quotidiennes")
 def taches_quotidiennes(request: Request, x_tasks_token: Optional[str] = Header(default=None)):
     """Séances des 8 prochaines semaines, rappels du championnat (dispos à J-7 et J-3, veille des rencontres) et de
-    l'agenda (veille), anonymisation des joueurs inactifs depuis 3 saisons, reçus en attente, tickets de plus de 24 h,
-    appareils inutiles, réponses FFTT de plus de 24 h, registre des licenciés tenu par la FFTT (FFTT_REGISTRE=1),
-    équipes et calendrier du championnat d'après la FFTT, avec le cache du jour (classements, feuilles) ; critérium
-    fédéral (repères, tours dans l'agenda, rappel de la veille, résultats) ; points FFTT du mois à chaque joueur.
+    l'agenda (veille), anonymisation des joueurs inactifs depuis 3 saisons, messages privés de plus d'un an, reçus en
+    attente, tickets de plus de 24 h, appareils inutiles, réponses FFTT de plus de 24 h, registre des licenciés tenu par
+    la FFTT (FFTT_REGISTRE=1), équipes et calendrier du championnat d'après la FFTT, avec le cache du jour (classements,
+    feuilles) ; critérium fédéral (repères, tours dans l'agenda, rappel de la veille, résultats) ; points FFTT du mois à
+    chaque joueur.
     La réponse s'affiche dans le journal GitHub : elle ne contient que des compteurs. Idempotente."""
     secret = (os.getenv("TASKS_TOKEN") or "").strip()
     # Indispensable : compare_digest(b"", b"") vaut vrai, un en-tête vide ouvrirait la route
@@ -48,7 +49,8 @@ def taches_quotidiennes(request: Request, x_tasks_token: Optional[str] = Header(
         journal.purger()
         with smartping.renouveler():
             return {"seances_creees": entrainements.generer_clubs(), **championnat.rappels(),
-                    "rappels_agenda": vie.rappels_agenda(), "anonymises": vie.anonymiser(), **push.quotidien(),
+                    "rappels_agenda": vie.rappels_agenda(), "anonymises": vie.anonymiser(),
+                    "prives_effaces": vie.purger_prives(), **push.quotidien(),
                     "fftt_purges": smartping.purger(), **_registre(), **equipes_fftt.quotidien(),
                     **criterium.quotidien(), **suivi_fftt.quotidien()}
     except Exception as e:

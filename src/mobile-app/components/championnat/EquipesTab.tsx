@@ -1,4 +1,3 @@
-import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { CalendrierSheet } from '@/components/championnat/CalendrierSheet';
@@ -6,10 +5,10 @@ import { EquipeSheet } from '@/components/championnat/EquipeSheet';
 import { SyncSheet } from '@/components/championnat/SyncSheet';
 import { divLabel } from '@/components/equipes/EquipeCard';
 import { Btn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
+import { Group, Row } from '@/components/ui/Group';
 import { Segmented } from '@/components/ui/Segmented';
-import { gs, sp, txt } from '@/constants/theme';
+import { sp, txt } from '@/constants/theme';
 import { champApi, phaseLabel, useChampionnat, useComptes } from '@/hooks/useEquipes';
 import type { EquipeVue, PhaseRef } from '@/types';
 import { ask } from '@/utils/ask';
@@ -18,7 +17,6 @@ import { plural } from '@/utils/fmt';
 type Edit = { e: EquipeVue | null } | null;
 
 export function EquipesTab() {
-  const router = useRouter();
   const [sel, setSel] = useState<PhaseRef | null>(null);
   const { vue, isReady, err, reload } = useChampionnat(sel?.saison, sel?.phase);
   const { comptes } = useComptes(true);
@@ -48,49 +46,47 @@ export function EquipesTab() {
   return (
     <View style={s.wrap}>
       <Segmented
-        opts={[1, 2].map(p => ({ key: String(p), label: `${phaseLabel(p)} · ${vue.saison}` }))}
+        opts={[1, 2].map(p => ({ key: String(p), label: phaseLabel(p) }))}
         value={String(vue.phase)}
         onChange={k => setSel({ saison: vue.saison, phase: Number(k) })}
       />
-      {vue.equipes.map(e => (
-        <Card key={e.id} style={s.card}>
-          <View style={[gs.row, s.top]}>
-            <View style={gs.fill}>
-              <Text style={txt.h2}>{e.nom}</Text>
-              <Text style={txt.sub}>
-                {divLabel(e)} · {e.nb_joueurs} joueurs{e.championnat === 'feminin' ? ' · féminin' : ''}
-              </Text>
-              <Text style={txt.sub}>Capitaine : {e.capitaine?.nom ?? 'aucun'}</Text>
-            </View>
-          </View>
-          <View style={[gs.row, s.acts]}>
-            <Btn label="Modifier" size="sm" variant="secondary" onPress={() => setEdit({ e })} style={gs.fill} />
-            <Btn
-              label="Effectif et calendrier"
-              size="sm"
-              variant="secondary"
-              onPress={() => router.push({ pathname: '/equipe/[id]', params: { id: String(e.id) } })}
-              style={gs.fill}
+      {vue.equipes.length > 0 && (
+        <Group title={`Équipes de la saison ${vue.saison}`} sub="Touche une équipe pour la modifier" isFull>
+          {vue.equipes.map(e => (
+            <Row
+              key={e.id}
+              label={e.nom}
+              sub={[
+                divLabel(e),
+                `${e.nb_joueurs} joueurs`,
+                e.championnat === 'feminin' && 'féminin',
+                e.capitaine ? `capitaine ${e.capitaine.nom}` : 'sans capitaine',
+              ]
+                .filter(Boolean)
+                .join(', ')}
+              onPress={() => setEdit({ e })}
             />
-          </View>
-        </Card>
-      ))}
+          ))}
+        </Group>
+      )}
       {!vue.equipes.length && (
         <Empty
           icon="people-circle-outline"
           title="Aucune équipe pour cette phase"
           sub="Crée-les une à une, ou recopie celles de la phase précédente."
-          action={<Btn label="Recopier la phase précédente" icon="copy-outline" variant="secondary" onPress={onCopy} />}
+          action={<Btn label="Recopier la phase précédente" variant="secondary" onPress={onCopy} />}
         />
       )}
-      <Btn label="Mettre à jour depuis la FFTT" icon="sync-outline" onPress={() => setSync(true)} />
-      <Btn label="Nouvelle équipe" icon="add" variant="secondary" onPress={() => setEdit({ e: null })} />
-      {!!vue.equipes.length && (
-        <Btn label="Importer le calendrier" icon="cloud-upload-outline" variant="secondary" onPress={() => setCal(true)} />
-      )}
-      <Text style={txt.sub}>
-        {plural(vue.journees.length, 'journée')} au calendrier. Les numéros suivent la hiérarchie du club (1 = la plus haute
-        division) : le brûlage en dépend. Équipes et calendrier se mettent aussi à jour chaque soir depuis la FFTT.
+      <Group title="Mettre à jour" sub="Fait aussi chaque soir, depuis la FFTT">
+        <Row icon="sync-outline" label="Relire les équipes et le calendrier" sub="Depuis la FFTT, avec un aperçu" onPress={() => setSync(true)} />
+        <Row icon="add" label="Ajouter une équipe à la main" onPress={() => setEdit({ e: null })} />
+        {vue.equipes.length > 0 && (
+          <Row icon="document-outline" label="Importer un calendrier" sub="Fichier du comité ou de SPID" onPress={() => setCal(true)} />
+        )}
+      </Group>
+      <Text style={[txt.sub, txt.para]}>
+        {plural(vue.journees.length, 'journée')} au calendrier. L’équipe 1 est celle de la plus haute division, et ainsi de
+        suite : le brûlage dépend de ces numéros.
       </Text>
 
       <EquipeSheet
@@ -114,8 +110,5 @@ export function EquipesTab() {
 }
 
 const s = StyleSheet.create({
-  wrap: { gap: sp.lg },
-  card: { gap: sp.md },
-  top: { gap: sp.md },
-  acts: { gap: sp.sm },
+  wrap: { gap: sp.xl },
 });

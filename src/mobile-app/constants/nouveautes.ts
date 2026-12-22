@@ -1,7 +1,21 @@
 export type Nouveaute = { cle: string; date: string; titre: string; items: string[] };
 
-// Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Réglages.
+// Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Menu > Nouveautés.
 export const NOUVEAUTES: Nouveaute[] = [
+  {
+    cle: 'lot14',
+    date: '22/12/2026',
+    titre: 'PingMaster fait peau neuve',
+    items: [
+      'Nouvel accueil : ce qui attend ta réponse, ton prochain match lu comme sur une table, l’entraînement, les annonces et les équipes du club.',
+      'Goal-average affiché partout pour les équipes : à égalité de points, tu vois qui passe devant et pourquoi.',
+      'Fiche joueur : forme du moment, bête noire, bilan selon le niveau de l’adversaire. « Prévoir un match » donne les chances de chacun.',
+      'Messages privés entre adultes du club, dans la Discussion.',
+      'Menu regroupe tous les outils ; Réglages, plus court, rassemble compte, notifications et appareil.',
+      'Capitaines : la feuille de rencontre à remplir, déjà complétée avec ta composition.',
+      'Tenues : fais tourner le maillot et garde tes propres créations. Analyse vidéo : l’échange rebond par rebond, avec la fin probable du point.',
+    ],
+  },
   {
     cle: 'lot13',
     date: '21/12/2026',
@@ -52,7 +66,7 @@ export const NOUVEAUTES: Nouveaute[] = [
     date: '12/12/2026',
     titre: 'Analyse vidéo de la balle',
     items: [
-      'Analyse vidéo (Réglages, Outils) : filme un échange au ralenti, téléphone posé sur le côté de la table, et retrouve la vitesse de chaque coup.',
+      'Analyse vidéo (dans le Menu) : filme un échange au ralenti, téléphone posé sur le côté de la table, et retrouve la vitesse de chaque coup.',
       'L’effet estimé (lifté ou coupé, avec sa force), la hauteur au-dessus du filet et la carte des rebonds sur la table.',
       'Rejeu au ralenti avec la trace de la balle. Tout se calcule sur ton appareil : la vidéo n’est ni envoyée ni enregistrée.',
     ],
@@ -64,7 +78,7 @@ export const NOUVEAUTES: Nouveaute[] = [
     items: [
       'Version web : les membres sur iPhone l’ajoutent à l’écran d’accueil depuis Safari, et l’app fonctionne aussi dans le navigateur d’un ordinateur.',
       'Notifications sur iPhone (iOS 16.4 ou plus récent) et dans les navigateurs, avec les mêmes réglages que sur Android.',
-      'Installer sur un autre appareil (Réglages) : les étapes pour Android, iPhone et ordinateur, et le lien à partager aux membres.',
+      'Installer sur un autre appareil (dans le Menu) : les étapes pour Android, iPhone et ordinateur, et le lien à partager aux membres.',
     ],
   },
   {
@@ -85,7 +99,7 @@ export const NOUVEAUTES: Nouveaute[] = [
       'Tenues du club : la tenue actuelle et les anciennes, de face et de dos, avec ton nom et ton numéro.',
       'Sondages : réponds en un geste (date d’un repas, choix d’un créneau) ; l’encadrement les lance.',
       'Matériel et salle : signale une table abîmée, un filet cassé ou des balles qui manquent.',
-      'Cet écran : les nouveautés de chaque mise à jour, à retrouver dans Réglages.',
+      'Cet écran : les nouveautés de chaque mise à jour, à retrouver dans le Menu.',
     ],
   },
   {
@@ -98,7 +112,7 @@ export const NOUVEAUTES: Nouveaute[] = [
       'Agenda : « Je viens » (avec accompagnants), rappel la veille, « Ajouter à mon agenda ».',
       'Annonces par catégorie, épinglées et marquées « Nouveau ».',
       'Mon compte : téléphone et annuaire, droit à l’image, dossier d’inscription.',
-      'Réglages : annuaire et documents du club.',
+      'Annuaire et documents du club, dans le Menu.',
     ],
   },
 ];

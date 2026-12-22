@@ -68,7 +68,7 @@ export function EquipeSheet({ visible, e, phase, numero, comptes, onSave, onDele
   };
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={e ? 'Modifier l’équipe' : 'Nouvelle équipe'} sub={`Phase ${phase.phase} · ${phase.saison}`}>
+    <Sheet visible={visible} onClose={onClose} title={e ? 'Modifier l’équipe' : 'Nouvelle équipe'} sub={`Phase ${phase.phase}, saison ${phase.saison}`}>
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" bounces={false}>
         <View style={[gs.row, s.pair]}>
           <Input label="Numéro" value={num} onChangeText={setNum} keyboardType="number-pad" maxLength={2} wrapStyle={s.small} />
@@ -121,8 +121,8 @@ export function EquipeSheet({ visible, e, phase, numero, comptes, onSave, onDele
           ))}
         </View>
         {!!err && <Notice text={err} tone="live" />}
-        <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
-        {!!onDelete && <Btn label="Supprimer l’équipe" icon="trash-outline" variant="ghost" onPress={onDelete} />}
+        <Btn label="Enregistrer" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
+        {!!onDelete && <Btn label="Supprimer l’équipe" variant="ghost" onPress={onDelete} />}
       </ScrollView>
     </Sheet>
   );

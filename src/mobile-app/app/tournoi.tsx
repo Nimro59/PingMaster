@@ -1,12 +1,13 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { SectionList, StyleSheet, Text } from 'react-native';
+import { SectionList, StyleSheet, Text, View } from 'react-native';
 import { PalmaresSheet } from '@/components/tournoi/PalmaresSheet';
 import { ReglagesSheet } from '@/components/tournoi/ReglagesSheet';
-import { TournoiCard } from '@/components/tournoi/TournoiCard';
+import { TournoiRow } from '@/components/tournoi/TournoiRow';
 import { IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
+import { edge } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
@@ -17,7 +18,7 @@ import { useTournois, type Reglages } from '@/hooks/useTournoi';
 const OFFLINE = {
   icon: 'cloud-offline-outline',
   title: 'Serveur injoignable',
-  sub: 'Tirez vers le bas pour réessayer.',
+  sub: 'Tire vers le bas pour réessayer.',
 } as const;
 
 const NONE = {
@@ -26,7 +27,7 @@ const NONE = {
   sub: 'Les tournois du club apparaîtront ici.',
 } as const;
 
-const ORGA_SUB = 'Créez le premier tournoi du club avec le bouton +.';
+const ORGA_SUB = 'Crée le premier tournoi du club avec le bouton +.';
 
 export default function TournoisScreen() {
   const router = useRouter();
@@ -63,17 +64,20 @@ export default function TournoisScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header
-        back
-        caption="Compétitions"
-        title="Tournois"
-        right={<IconBtn icon="ribbon-outline" label="Palmarès" onPress={openPal} />}
-      />
+      <Header back title="Tournois" right={<IconBtn icon="ribbon-outline" label="Palmarès" onPress={openPal} />} />
       <SectionList
         sections={sections}
         keyExtractor={t => String(t.id)}
-        renderItem={({ item }) => <TournoiCard t={item} onPress={() => router.push(`/tournoi/${item.id}`)} />}
-        renderSectionHeader={({ section }) => <Text style={[txt.caption, s.sec]}>{section.title}</Text>}
+        renderItem={({ item, index, section }) => (
+          <View style={edge(index, section.data.length)}>
+            <TournoiRow t={item} onPress={() => router.push(`/tournoi/${item.id}`)} />
+          </View>
+        )}
+        renderSectionHeader={({ section }) => (
+          <Text style={[txt.h2, s.sec, section === sections[0] && s.first]} accessibilityRole="header">
+            {section.title}
+          </Text>
+        )}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={s.list}
         refreshControl={pull(isLoad, () => refresh())}
@@ -93,6 +97,7 @@ export default function TournoisScreen() {
 }
 
 const s = StyleSheet.create({
-  list: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: 96, gap: sp.md },
-  sec: { marginTop: sp.sm },
+  list: { paddingHorizontal: sp.lg, paddingBottom: 96 },
+  sec: { marginTop: sp.xl, marginBottom: 10 },
+  first: { marginTop: 0 },
 });

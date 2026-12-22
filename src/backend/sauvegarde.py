@@ -26,13 +26,18 @@ TABLES = ("club", "utilisateurs", "joueurs", "utilisateur_joueurs", "preferences
           "officiels", "regles", "matchs", "tournois", "participants_tournoi", "matchs_tournoi",
           "posts", "evenements", "reponses_evenement", "canaux", "canal_etats", "messages", "documents", "photos",
           "droit_image", "dossiers", "tenues", "sondages", "sondage_options", "sondage_votes", "signalements")
-# Jetons d'envoi, journal, données de la FFTT (24 h au plus), états d'un jour ou d'un envoi : rien à remettre en place
+# Jetons d'envoi, journal, données de la FFTT (24 h au plus), états d'un jour ou d'un envoi : rien à remettre en place ;
+# blocages : ils ne regardent que ceux qui s'écrivent en privé
 ABSENTES = ("appareils", "tickets_push", "journal_securite", "fftt_cache", "points_historique", "reglages", "rappels",
-            "lives", "salle_etats", "schema_version")
+            "lives", "salle_etats", "schema_version", "blocages")
 # Secrets des comptes et du club ; motif d'une absence (« malade », « blessure »), qui ne sort jamais de l'application
 OMISES = {"club": {"code_invitation_hash"},
           "utilisateurs": {"mdp_hash", "mdp_temp_expire", "doit_changer_mdp"},
           "presences": {"motif", "motif_texte"}}
+# Un vote anonyme ne sort pas avec son auteur, ni un message privé
+_PRIVES = " WHERE canal_id IS NULL OR canal_id NOT IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL)"
+FILTRES = {"sondage_votes": " WHERE sondage_id IN (SELECT id FROM sondages WHERE anonyme = 0)",
+           "canaux": " WHERE membre1_id IS NULL", "canal_etats": _PRIVES, "messages": _PRIVES}
 SANS_MDP = "!"  # empreinte qu'aucun mot de passe ne donne
 NEUVE = "La base contient déjà des comptes ou des licenciés : la remise en place demande une base neuve."
 
@@ -52,13 +57,13 @@ def _valeur(table: str, colonne: str, v):
 
 def _lire(cursor, table: str) -> dict:
     noms = sorted(colonnes(cursor, table) - OMISES.get(table, set()))
-    filtre = " WHERE sondage_id IN (SELECT id FROM sondages WHERE anonyme = 0)" if table == "sondage_votes" else ""
-    cursor.execute(f"SELECT {', '.join(noms)} FROM {table}{filtre}")
+    cursor.execute(f"SELECT {', '.join(noms)} FROM {table}{FILTRES.get(table, '')}")
     return {"colonnes": noms, "lignes": [[_valeur(table, c, v) for c, v in zip(noms, r)] for r in cursor.fetchall()]}
 
 
 def exporter(club_id: int) -> dict:
-    """Contenu du fichier. Un vote anonyme n'y est qu'un total : pas même l'admin ne sait qui a choisi quoi."""
+    """Contenu du fichier. Un vote anonyme n'y est qu'un total : pas même l'admin ne sait qui a choisi quoi. Aucun message
+    privé."""
     conn = get_db_connection()
     try:
         cursor = conn.cursor()

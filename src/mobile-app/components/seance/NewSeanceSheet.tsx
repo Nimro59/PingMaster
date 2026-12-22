@@ -94,7 +94,7 @@ export function NewSeanceSheet({ visible, onClose, onDone }: Props) {
           </Chips>
         </View>
         {!!err && date.length >= 8 && <Notice text={err} tone="live" />}
-        <Btn label="Créer la séance" icon="add" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
+        <Btn label="Créer la séance" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
       </ScrollView>
     </Sheet>
   );

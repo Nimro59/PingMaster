@@ -45,7 +45,7 @@ function Row({ m, isFirst, isBusy, onPress }: RowProps) {
       {m.statut === 'present' || m.par_encadrement ? (
         st && <Badge label={st.label} tone={st.tone} icon={st.icon} />
       ) : (
-        <Btn label="Je suis là" icon="finger-print" size="sm" isLoad={isBusy} onPress={onPress} />
+        <Btn label="Je suis là" size="sm" isLoad={isBusy} onPress={onPress} />
       )}
     </View>
   );

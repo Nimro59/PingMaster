@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { MembreSheet } from '@/components/admin/MembreSheet';
 import { RoleBadge } from '@/components/club/RoleBadge';
-import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
+import { edge } from '@/components/ui/Group';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
+import { PersonRow } from '@/components/ui/PersonRow';
 import { pull } from '@/components/ui/Pull';
 import { SearchInput } from '@/components/ui/SearchInput';
-import { gs, sp, txt } from '@/constants/theme';
+import { sp, txt } from '@/constants/theme';
 import type { useComptes } from '@/hooks/useAdmin';
 import type { Compte } from '@/types';
 import { plural } from '@/utils/fmt';
@@ -33,8 +33,11 @@ export function MembresTab({ m, q, onQ }: Props) {
       <FlatList
         data={m.rows}
         keyExtractor={c => c.id.toString()}
-        renderItem={({ item }) => <CompteRow c={item} isMe={item.id === m.meId} onPress={() => setSel(item.id)} />}
-        ItemSeparatorComponent={Gap}
+        renderItem={({ item, index }) => (
+          <View style={edge(index, m.rows.length)}>
+            <CompteRow c={item} isMe={item.id === m.meId} onPress={() => setSel(item.id)} />
+          </View>
+        )}
         ListHeaderComponent={
           <View style={s.head}>
             {!!m.err && m.list.length > 0 && <Notice text={m.err} />}
@@ -45,7 +48,7 @@ export function MembresTab({ m, q, onQ }: Props) {
               autoCapitalize="none"
             />
             {m.list.length > 0 && (
-              <Text style={[txt.caption, txt.num]}>
+              <Text style={[txt.sub, txt.num]}>
                 {isSearch ? plural(m.rows.length, 'résultat') : plural(m.list.length, 'compte')}
               </Text>
             )}
@@ -76,37 +79,11 @@ export function MembresTab({ m, q, onQ }: Props) {
 
 function CompteRow({ c, isMe, onPress }: { c: Compte; isMe: boolean; onPress: () => void }) {
   const name = `${c.prenom} ${c.nom}`;
-  return (
-    <Card pad={sp.md} onPress={onPress} style={[gs.row, s.row]}>
-      <View style={!c.actif && s.off}>
-        <Avatar name={name} size={40} />
-      </View>
-      <View style={[gs.fill, s.mid, !c.actif && s.off]}>
-        <Text style={txt.body} numberOfLines={1}>
-          {name}
-          {isMe ? ' (toi)' : ''}
-        </Text>
-        <Text style={txt.sub} numberOfLines={1}>
-          {c.email}
-        </Text>
-      </View>
-      <View style={s.side}>
-        <RoleBadge role={c.role} style={s.end} />
-        {!c.actif && <Badge label="Désactivé" tone="muted" icon="ban-outline" style={s.end} />}
-      </View>
-    </Card>
-  );
+  const right = c.actif ? c.role !== 'membre' && <RoleBadge role={c.role} /> : <Badge label="Désactivé" tone="danger" />;
+  return <PersonRow name={isMe ? `${name} (toi)` : name} sub={c.email} right={right} onPress={onPress} />;
 }
-
-const Gap = () => <View style={s.gap} />;
 
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl },
   head: { gap: sp.md, marginBottom: sp.md },
-  gap: { height: sp.sm },
-  row: { gap: sp.md },
-  mid: { gap: sp.xxs },
-  side: { gap: sp.xs },
-  end: { alignSelf: 'flex-end' },
-  off: { opacity: 0.5 },
 });

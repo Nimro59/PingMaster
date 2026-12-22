@@ -26,5 +26,5 @@ export function Notice({ text, tone: t = 'danger', icon = 'alert-circle', style 
 
 const s = StyleSheet.create({
   box: { gap: sp.sm, padding: sp.md, borderRadius: rad.md, alignItems: 'flex-start' },
-  txt: { flex: 1, fontWeight: '600' },
+  txt: { flex: 1, fontWeight: '500' },
 });

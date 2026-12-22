@@ -8,7 +8,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
-import { Group, Row, Section } from '@/components/ui/Group';
+import { Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
 import { MdpInput } from '@/components/ui/MdpInput';
@@ -27,8 +27,8 @@ const GONE =
 
 export default function CompteScreen() {
   const router = useRouter();
-  const { moi, club, logout } = useSession();
-  const { ident, saveName, contact, saveContact, busy, unlink, del, remove, others, isRefresh, reload } = useCompte();
+  const { moi } = useSession();
+  const { ident, saveName, contact, saveContact, busy, unlink, del, remove, isRefresh, reload } = useCompte();
   const { suivi, busy: imgBusy, setImage, reload: reloadSuivi } = useSuivi();
   const [prenom, setPrenom] = useState(moi?.prenom ?? '');
   const [nom, setNom] = useState(moi?.nom ?? '');
@@ -54,7 +54,7 @@ export default function CompteScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={club?.nom ?? 'Réglages'} title="Mon compte" />
+      <Header back title="Mon compte" />
       <KeyboardAvoidingView style={gs.fill} behavior="padding">
         <ScrollView
           contentContainerStyle={s.body}
@@ -113,7 +113,6 @@ export default function CompteScreen() {
               {isDirty && (
                 <Btn
                   label="Enregistrer"
-                  icon="checkmark"
                   isLoad={ident.isLoad}
                   disabled={!prenom.trim() || !nom.trim()}
                   onPress={() => saveName(prenom, nom)}
@@ -145,14 +144,14 @@ export default function CompteScreen() {
               </View>
               {!!contact.err && <Notice text={contact.err} />}
               {isContactDirty && (
-                <Btn label="Enregistrer" icon="checkmark" isLoad={contact.isLoad} onPress={() => saveContact(tel, annu)} />
+                <Btn label="Enregistrer" isLoad={contact.isLoad} onPress={() => saveContact(tel, annu)} />
               )}
             </Card>
           </Section>
 
           {licencies.length > 0 && (
             <Section title="Droit à l’image">
-              <Text style={[txt.sub, txt.para, s.note]}>
+              <Text style={[txt.sub, txt.para]}>
                 Photos du club : application, site, réseaux sociaux et presse. Sans réponse, aucune photo n’est publiée.
                 Pour un mineur, c’est un parent rattaché qui répond.
               </Text>
@@ -184,7 +183,7 @@ export default function CompteScreen() {
                   </View>
                 ))}
               </Card>
-              <Text style={[txt.sub, s.note]}>Statuts tenus par le bureau : aucun document n’est enregistré dans l’application.</Text>
+              <Text style={txt.sub}>Statuts tenus par le bureau : aucun document n’est enregistré dans l’application.</Text>
             </Section>
           )}
 
@@ -223,41 +222,14 @@ export default function CompteScreen() {
               )}
             </Card>
             {isPending && (
-              <Text style={[txt.sub, s.note]}>Le bureau du club doit valider les demandes en attente.</Text>
+              <Text style={txt.sub}>Le bureau du club doit valider les demandes en attente.</Text>
             )}
             <Btn
               label="Ajouter un licencié"
-              icon="person-add-outline"
               variant="secondary"
               onPress={() => router.push({ pathname: '/qui', params: { from: 'compte' } })}
             />
           </Section>
-
-          <Group title="Sécurité et données">
-            <Row
-              icon="key-outline"
-              t="primary"
-              label="Changer de mot de passe"
-              sub="Tes autres appareils seront déconnectés"
-              onPress={() => router.push('/mdp')}
-            />
-            <Row
-              icon="phone-portrait-outline"
-              t="live"
-              label="Déconnecter mes autres appareils"
-              sub="Téléphone perdu, ordinateur partagé"
-              onPress={others}
-            />
-            <Row
-              icon="shield-checkmark-outline"
-              t="success"
-              label="Confidentialité"
-              sub="Tes données et tes droits"
-              onPress={() => router.push('/confidentialite')}
-            />
-          </Group>
-
-          <Btn label="Se déconnecter" icon="log-out-outline" variant="secondary" onPress={logout} />
 
           <Section title="Zone sensible">
             <Card style={[s.form, s.danger]}>
@@ -281,7 +253,6 @@ export default function CompteScreen() {
                     <Btn label="Annuler" variant="ghost" onPress={cancelDel} style={gs.fill} />
                     <Btn
                       label="Supprimer"
-                      icon="trash-outline"
                       variant="danger"
                       isLoad={del.isLoad}
                       disabled={!mdp}
@@ -291,7 +262,7 @@ export default function CompteScreen() {
                   </View>
                 </>
               ) : (
-                <Btn label="Supprimer mon compte" icon="trash-outline" variant="danger" onPress={() => setDel(true)} />
+                <Btn label="Supprimer mon compte" variant="danger" onPress={() => setDel(true)} />
               )}
             </Card>
           </Section>
@@ -354,7 +325,6 @@ const s = StyleSheet.create({
   box: { overflow: 'hidden' },
   sep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
   none: { gap: sp.md, padding: sp.lg },
-  note: { marginLeft: sp.xs },
   toggle: { gap: sp.md },
   line: { gap: sp.sm, padding: sp.lg },
   danger: { borderColor: C.dangerMuted },

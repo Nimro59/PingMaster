@@ -22,6 +22,7 @@ export const CANAL: Record<CanalType, { icon: IconName; tone: Tone; sub: string 
   parents: { icon: 'happy-outline', tone: 'success', sub: 'Parents des jeunes et encadrement' },
   entraineurs: { icon: 'fitness-outline', tone: 'live', sub: 'Entraîneurs et bureau' },
   bureau: { icon: 'briefcase-outline', tone: 'muted', sub: 'Membres du bureau' },
+  prive: { icon: 'lock-closed-outline', tone: 'muted', sub: 'Vous deux seulement' },
 };
 
 export function useCanaux() {
@@ -125,7 +126,8 @@ export function useCanal(id: number) {
   };
 
   const remove = async (m: Message) => {
-    if (!(await ask('Supprimer le message ?', 'Il disparaît pour tous les membres du canal.', 'Supprimer', true))) return;
+    const msg = vue?.canal.type === 'prive' ? 'Il disparaît pour vous deux.' : 'Il disparaît pour tous les membres du canal.';
+    if (!(await ask('Supprimer le message ?', msg, 'Supprimer', true))) return;
     if ((await act(() => api.del(`/messages/${m.id}`), 'Suppression impossible')) === null) return;
     setOlder(o => o.filter(x => x.id !== m.id));
     fetchVue();
@@ -152,6 +154,7 @@ export function useCanal(id: number) {
     pin,
     remove,
     follow,
+    reload: fetchVue,
     membres,
     meId: moi?.id ?? null,
   };

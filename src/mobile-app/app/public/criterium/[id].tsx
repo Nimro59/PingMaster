@@ -1,17 +1,17 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView, StyleSheet, Text } from 'react-native';
 import { CritTable } from '@/components/criterium/CritTable';
-import { Badge } from '@/components/ui/Badge';
+import { Source } from '@/components/fftt/Source';
 import { Empty } from '@/components/ui/Empty';
 import { Group, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
-import { sp, txt } from '@/constants/theme';
+import { C, sp, txt } from '@/constants/theme';
 import { useTourCritFFTT } from '@/hooks/useFiche';
 import type { LigneCrit, TourCritFFTT } from '@/types';
-import { dayLabel, parseDay, sourceFFTT } from '@/utils/fmt';
+import { dayLong, parseDay } from '@/utils/fmt';
 
 export default function TourCritScreen() {
   const router = useRouter();
@@ -24,9 +24,9 @@ export default function TourCritScreen() {
   return (
     <Screen edges={['top', 'bottom']}>
       <Header
-        back={router.canGoBack()}
-        caption={fiche ? `Critérium fédéral · ${fiche.niveau}` : 'Critérium fédéral'}
-        title={fiche ? `Tour ${fiche.tour} · ${fiche.division}` : 'Tour'}
+        back
+        title={fiche ? fiche.division : 'Critérium fédéral'}
+        sub={fiche ? `Critérium fédéral, tour ${fiche.tour}, ${fiche.niveau.toLowerCase()}` : undefined}
       />
       {fiche ? (
         <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false} refreshControl={pull(isRefresh, refresh)}>
@@ -43,10 +43,7 @@ function Body({ t, onOpen }: { t: TourCritFFTT; onOpen: (x: LigneCrit) => void }
   const d = parseDay(t.date);
   return (
     <>
-      <Text style={[txt.sub, txt.num]}>
-        {[d ? dayLabel(d) : null, t.groupe ? `groupe ${t.groupe}` : null].filter(Boolean).join(' · ')}
-      </Text>
-      <Section title="Classement du groupe">
+      <Section title={t.groupe ? `Classement du groupe ${t.groupe}` : 'Classement du groupe'} sub={d ? dayLong(d, false) : undefined}>
         {t.classement.length ? (
           <CritTable rows={t.classement} onOpen={onOpen} />
         ) : (
@@ -54,23 +51,21 @@ function Body({ t, onOpen }: { t: TourCritFFTT; onOpen: (x: LigneCrit) => void }
         )}
       </Section>
       {!!t.parties.length && (
-        <Group title="Parties des joueurs du club">
+        <Group title="Parties des joueurs du club" isFull>
           {t.parties.map((p, i) => {
             const won = p.club === 'vainqueur';
             return (
               <Row
                 key={`${p.vainqueur}-${p.perdant}-${i}`}
-                icon={won ? 'checkmark-circle-outline' : 'close-circle-outline'}
-                t={won ? 'success' : 'danger'}
                 label={`${p.vainqueur} bat ${p.perdant}`}
-                sub={p.phase}
-                right={p.forfait ? <Badge label="Forfait" tone="muted" /> : undefined}
+                sub={p.forfait ? `${p.phase}, par forfait` : p.phase}
+                right={<Text style={[txt.body, { color: won ? C.success : C.danger }]}>{won ? 'Victoire' : 'Défaite'}</Text>}
               />
             );
           })}
         </Group>
       )}
-      <Text style={[txt.sub, txt.num, s.foot]}>{sourceFFTT(t.maj)}</Text>
+      <Source maj={t.maj} />
     </>
   );
 }
@@ -80,6 +75,5 @@ const GONE = (
 );
 
 const s = StyleSheet.create({
-  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.lg },
-  foot: { textAlign: 'center' },
+  body: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl, gap: sp.xl },
 });

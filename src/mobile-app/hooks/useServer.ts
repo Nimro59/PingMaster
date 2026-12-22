@@ -6,8 +6,9 @@ export type Srv = 'wake' | 'on' | 'off';
 
 const WAKE_MS = 1200;
 
+// « on » until proven otherwise: only a slow answer (the free server waking up) or a failure is worth telling.
 export function useServer() {
-  const [srv, setSrv] = useState<Srv>('wake');
+  const [srv, setSrv] = useState<Srv>('on');
 
   const ping = useCallback(async () => {
     const slow = setTimeout(() => setSrv('wake'), WAKE_MS);

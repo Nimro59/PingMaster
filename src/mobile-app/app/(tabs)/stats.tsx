@@ -1,20 +1,20 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { FlatList, Keyboard, ListRenderItemInfo, StyleSheet, Text, View } from 'react-native';
 import { PlayerRow } from '@/components/club/PlayerRow';
 import { Podium } from '@/components/club/Podium';
 import { Btn, IconBtn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
+import { Chip, ChipBar } from '@/components/ui/Chip';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Header } from '@/components/ui/Header';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
-import { C, gs, sp, tone, txt, type Tone } from '@/constants/theme';
-import { assidTone, ECARTS, useStats, type Cat, type Ecart, type Ranked, type Sexe, type Tri } from '@/hooks/useStats';
+import { sp, txt } from '@/constants/theme';
+import { ECARTS, useStats, type Cat, type Ecart, type Ranked, type Sexe, type Tri } from '@/hooks/useStats';
 import type { IconName } from '@/types';
+import { hap } from '@/utils/hap';
 import { plural, sourceFFTT } from '@/utils/fmt';
 
 const TRIS: SegOpt<Tri>[] = [
@@ -23,14 +23,12 @@ const TRIS: SegOpt<Tri>[] = [
   { key: 'assid', label: 'Assiduité' },
 ];
 
-const SEXES: SegOpt<Sexe>[] = [
-  { key: 'tous', label: 'Tous' },
+const SEXES: { key: Exclude<Sexe, 'tous'>; label: string }[] = [
   { key: 'F', label: 'Femmes' },
   { key: 'M', label: 'Hommes' },
 ];
 
-const CATS: SegOpt<Cat>[] = [
-  { key: 'toutes', label: 'Toutes' },
+const CATS: { key: Exclude<Cat, 'toutes'>; label: string }[] = [
   { key: 'jeunes', label: 'Jeunes' },
   { key: 'seniors', label: 'Seniors' },
   { key: 'veterans', label: 'Vétérans' },
@@ -40,7 +38,7 @@ const NONE: Record<Tri, { icon: IconName; title: string; sub: string }> = {
   pts: {
     icon: 'people-outline',
     title: 'Aucun joueur classé',
-    sub: 'Aucun joueur classé ne correspond à ces filtres. Les licences Loisir et les non-licenciés figurent dans le tri Assiduité.',
+    sub: 'Aucun joueur classé ne correspond à ces filtres. Les licences Loisir et les non-licenciés figurent dans Assiduité.',
   },
   prog: {
     icon: 'trending-up',
@@ -49,8 +47,8 @@ const NONE: Record<Tri, { icon: IconName; title: string; sub: string }> = {
   },
   assid: {
     icon: 'pulse-outline',
-    title: 'Aucune assiduité à afficher',
-    sub: 'Les présences pointées aux entraînements apparaîtront ici.',
+    title: 'Aucune présence pointée',
+    sub: 'Les présences aux entraînements apparaîtront ici.',
   },
 };
 
@@ -61,14 +59,10 @@ export default function StatsScreen() {
   const [ecart, setEcart] = useState<Ecart>('progression');
   const [sexe, setSexe] = useState<Sexe>('tous');
   const [cat, setCat] = useState<Cat>('toutes');
-  const { phase, maj, joueurs, list, top, total, avg, isReady, err, isRefresh, refresh } = useStats({
-    tri,
-    ecart,
-    sexe,
-    cat,
-    q,
-  });
+  const { maj, joueurs, list, top, avg, isReady, err, isRefresh, refresh } = useStats({ tri, ecart, sexe, cat, q });
   const isSearch = !!q.trim();
+  const isPodium = !isSearch && top.length === 3;
+  const rows = isPodium ? list.slice(3) : list;
 
   const open = useCallback(
     (p: Ranked) => {
@@ -79,61 +73,38 @@ export default function StatsScreen() {
   );
 
   const renderRow = useCallback(
-    ({ item }: ListRenderItemInfo<Ranked>) => <PlayerRow p={item} tri={tri} onPress={open} />,
-    [open, tri],
+    ({ item, index }: ListRenderItemInfo<Ranked>) => <PlayerRow p={item} tri={tri} i={index} n={rows.length} onPress={open} />,
+    [open, tri, rows.length],
   );
 
-  const depuis = { mois: 'mois', progression: phase ? `phase ${phase.numero}` : 'phase', saison: 'saison' }[ecart];
-  const caption =
-    tri === 'pts' ? 'Classement points' : tri === 'prog' ? `Progression · ${depuis}` : 'Classement assiduité';
+  const sub = !isReady
+    ? undefined
+    : tri === 'assid'
+      ? avg === null
+        ? undefined
+        : `Présence moyenne : ${avg} %`
+      : maj
+        ? sourceFFTT(maj)
+        : 'Points FFTT momentanément indisponibles';
 
-  const head = (
-    <View style={s.head}>
-      <View style={[gs.row, s.kpis]}>
-        <Kpi icon="people-outline" label="Joueurs" value={isReady ? `${total}` : '—'} />
-        <Kpi
-          icon="pulse-outline"
-          label="Assiduité moy."
-          value={avg === null ? '—' : `${avg}%`}
-          t={avg === null ? undefined : assidTone(avg)}
-        />
-      </View>
-      <SearchInput placeholder="Rechercher un joueur" value={q} onChangeText={setQ} />
-      <Segmented opts={TRIS} value={tri} onChange={setTri} />
-      {tri === 'prog' && <Segmented opts={ECARTS} value={ecart} onChange={setEcart} />}
-      <View style={s.filters}>
-        <Segmented opts={SEXES} value={sexe} onChange={setSexe} />
-        <Segmented opts={CATS} value={cat} onChange={setCat} />
-        {tri !== 'assid' && (
-          <View style={[gs.row, s.maj]}>
-            <Ionicons name="cloud-download-outline" size={14} color={C.textMuted} />
-            <Text style={[txt.sub, txt.num]}>{maj ? sourceFFTT(maj) : 'Points FFTT momentanément indisponibles'}</Text>
-          </View>
-        )}
-      </View>
-      {!isSearch && top.length > 0 && <Podium top={top} tri={tri} onPress={open} />}
-      {isSearch
-        ? list.length > 0 && <Text style={[txt.caption, txt.num]}>{plural(list.length, 'résultat')}</Text>
-        : top.length > 0 && <Text style={txt.caption}>{caption}</Text>}
-    </View>
-  );
+  // A chip pressed again takes its filter away.
+  const flip = <K extends string>(cur: K, key: K, all: K, set: (k: K) => void) => {
+    hap.tap();
+    set(cur === key ? all : key);
+  };
 
   const none = NONE[tri];
   const empty = !isReady ? (
     <Loader />
-  ) : err && !joueurs.length ? (
+  ) : isPodium ? null : err && !joueurs.length ? (
     <Empty
       icon="cloud-offline-outline"
       title="Connexion impossible"
       sub={err}
-      action={<Btn label="Réessayer" icon="refresh" variant="secondary" isLoad={isRefresh} onPress={refresh} />}
+      action={<Btn label="Réessayer" variant="secondary" isLoad={isRefresh} onPress={refresh} />}
     />
   ) : isSearch ? (
-    <Empty
-      icon="search-outline"
-      title="Aucun joueur trouvé"
-      sub={`Aucun résultat pour « ${q.trim()} » dans ce classement.`}
-    />
+    <Empty icon="search-outline" title="Aucun joueur trouvé" sub={`Aucun résultat pour « ${q.trim()} » dans ce classement.`} />
   ) : !joueurs.length ? (
     <Empty icon="people-outline" title="Aucun joueur" sub="L’effectif du club est vide." />
   ) : (
@@ -143,47 +114,43 @@ export default function StatsScreen() {
   return (
     <Screen>
       <Header
-        caption="Club"
         title="Classement"
-        right={<IconBtn icon="bar-chart-outline" label="Le club en chiffres" onPress={() => router.push('/public/club')} />}
+        sub={sub}
+        right={<IconBtn icon="pie-chart-outline" label="Le club en chiffres" onPress={() => router.push('/public/club')} />}
       />
       <FlatList
-        data={list}
+        data={rows}
         keyExtractor={p => String(p.id)}
         renderItem={renderRow}
-        ListHeaderComponent={head}
+        ListHeaderComponent={
+          <View style={s.head}>
+            <Segmented opts={TRIS} value={tri} onChange={setTri} />
+            {tri === 'prog' && <Segmented opts={ECARTS} value={ecart} onChange={setEcart} />}
+            <SearchInput placeholder="Rechercher un joueur" value={q} onChangeText={setQ} />
+            <ChipBar>
+              {SEXES.map(x => (
+                <Chip key={x.key} label={x.label} isDot={false} isOn={sexe === x.key} onPress={() => flip<Sexe>(sexe, x.key, 'tous', setSexe)} />
+              ))}
+              {CATS.map(x => (
+                <Chip key={x.key} label={x.label} isDot={false} isOn={cat === x.key} onPress={() => flip<Cat>(cat, x.key, 'toutes', setCat)} />
+              ))}
+            </ChipBar>
+            {isPodium && <Podium top={top} tri={tri} onPress={open} />}
+            {isSearch && list.length > 0 && <Text style={[txt.sub, txt.num]}>{plural(list.length, 'résultat')}</Text>}
+          </View>
+        }
         ListEmptyComponent={empty}
         contentContainerStyle={s.list}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
         refreshControl={pull(isRefresh, refresh)}
       />
     </Screen>
   );
 }
 
-type KpiProps = { icon: IconName; label: string; value: string; t?: Tone };
-
-function Kpi({ icon, label, value, t }: KpiProps) {
-  return (
-    <Card pad={sp.md} style={gs.fill}>
-      <View style={[gs.row, s.kpiHead]}>
-        <Ionicons name={icon} size={14} color={C.textMuted} />
-        <Text style={txt.caption} numberOfLines={1}>
-          {label}
-        </Text>
-      </View>
-      <Text style={[txt.h1, s.kpi, txt.num, !!t && { color: tone[t].fg }]}>{value}</Text>
-    </Card>
-  );
-}
-
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl },
-  head: { gap: sp.lg, paddingBottom: sp.md },
-  kpis: { gap: sp.md },
-  kpiHead: { gap: sp.xs },
-  kpi: { marginTop: sp.xs },
-  filters: { gap: sp.sm },
-  maj: { gap: sp.xs, paddingHorizontal: sp.xs },
+  head: { gap: sp.md, paddingBottom: sp.sm },
 });

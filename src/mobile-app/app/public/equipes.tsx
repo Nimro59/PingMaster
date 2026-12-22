@@ -1,22 +1,23 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
+import { ClubTable, type LigneClub } from '@/components/equipes/ClubTable';
 import { divLabel } from '@/components/equipes/EquipeCard';
 import { LiensFFTT, PartageBtn } from '@/components/fftt/Liens';
-import { isExempt, matchLabel, MatchLigne } from '@/components/fftt/MatchLigne';
-import { Card } from '@/components/ui/Card';
+import { isExempt, MatchLigne, matchTone } from '@/components/fftt/MatchLigne';
+import { Source } from '@/components/fftt/Source';
 import { Empty } from '@/components/ui/Empty';
-import { Group, Row, Section } from '@/components/ui/Group';
+import { Group, List, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
-import { C, gs, sp, txt } from '@/constants/theme';
+import { sp } from '@/constants/theme';
 import { scoreOf } from '@/hooks/useEquipes';
 import { useEquipesFFTT } from '@/hooks/useFiche';
 import type { EquipeFFTT, MatchFFTT } from '@/types';
-import { dayLabel, isoDay, parseDay, placeLabel, sourceFFTT } from '@/utils/fmt';
+import { dayLong, isoDay, parseDay } from '@/utils/fmt';
 
 type Vue = 'equipes' | 'avenir' | 'resultats';
 type Go = { equipe: (e: EquipeFFTT) => void; match: (e: EquipeFFTT, m: MatchFFTT) => void };
@@ -33,6 +34,18 @@ const VUES: SegOpt<Vue>[] = [
 const isPlayed = (m: MatchFFTT) => scoreOf(m) != null;
 const isNext = (m: MatchFFTT) => !isPlayed(m) && !!m.date && m.date >= isoDay(new Date());
 
+function toLigne(e: EquipeFFTT, onPress: () => void): LigneClub {
+  const last = e.rencontres.filter(isPlayed).pop();
+  return {
+    key: e.cle,
+    nom: e.libelle,
+    sub: [divLabel(e), e.phase ? `phase ${e.phase}` : null, e.championnat ? null : e.epreuve].filter(Boolean).join(', '),
+    place: e,
+    last: last ? { t: matchTone(last), text: `${scoreOf(last)}, ${last.adversaire}` } : null,
+    onPress,
+  };
+}
+
 export default function EquipesPubliques() {
   const router = useRouter();
   const [vue, setVue] = useState<Vue>('equipes');
@@ -48,12 +61,7 @@ export default function EquipesPubliques() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header
-        back={router.canGoBack()}
-        caption={liste?.club ?? 'Club'}
-        title={TITRE}
-        right={<PartageBtn path="/public/equipes" title={TITRE} />}
-      >
+      <Header back sub={liste?.club} title={TITRE} right={<PartageBtn path="/public/equipes" title={TITRE} />}>
         {!!liste?.equipes.length && <Segmented opts={VUES} value={vue} onChange={setVue} />}
       </Header>
       {liste ? (
@@ -70,7 +78,7 @@ export default function EquipesPubliques() {
           ) : (
             <Calendrier list={liste.equipes} isPast={vue === 'resultats'} go={go} />
           )}
-          <Text style={[txt.sub, txt.num, s.foot]}>{sourceFFTT(liste.maj)}</Text>
+          <Source maj={liste.maj} />
         </ScrollView>
       ) : (
         <LoadState isReady={isReady} err={err} isLoad={isLoad} onRetry={retry} empty={null} />
@@ -84,74 +92,26 @@ function Equipes({ list, go, onBilan }: { list: EquipeFFTT[]; go: Go; onBilan: (
   const autres = list.filter(e => !e.championnat);
   return (
     <>
-      <LiensFFTT sauf="equipes" />
       {!!champ.length && (
-        <Section title="Championnat par équipes">
-          {champ.map(e => (
-            <EquipeRow key={e.cle} e={e} onPress={() => go.equipe(e)} />
-          ))}
+        <Section title="Championnat par équipes" sub="GA : goal-average, parties gagnées moins parties perdues">
+          <ClubTable rows={champ.map(e => toLigne(e, () => go.equipe(e)))} />
+          <List>
+            <Row
+              icon="podium-outline"
+              label="Bilan individuel"
+              sub="Victoires, défaites, doubles et performances de chacun"
+              onPress={onBilan}
+            />
+          </List>
         </Section>
-      )}
-      {!!champ.length && (
-        <Group title="Joueurs">
-          <Row
-            icon="podium-outline"
-            t="success"
-            label="Bilan individuel"
-            sub="Victoires, défaites, doubles et performances de chacun"
-            onPress={onBilan}
-          />
-        </Group>
       )}
       {!!autres.length && (
         <Section title="Autres épreuves">
-          {autres.map(e => (
-            <EquipeRow key={e.cle} e={e} onPress={() => go.equipe(e)} />
-          ))}
+          <ClubTable rows={autres.map(e => toLigne(e, () => go.equipe(e)))} />
         </Section>
       )}
+      <LiensFFTT sauf="equipes" />
     </>
-  );
-}
-
-function EquipeRow({ e, onPress }: { e: EquipeFFTT; onPress: () => void }) {
-  const sub = [divLabel(e), e.phase ? `phase ${e.phase}` : null, e.championnat ? null : e.epreuve].filter(Boolean);
-  const last = e.rencontres.filter(isPlayed).pop();
-  const next = e.rencontres.find(isNext);
-  const day = parseDay(next?.date);
-  return (
-    <Card pad={sp.md} onPress={onPress} style={s.card}>
-      <View style={[gs.row, s.row]}>
-        <View style={gs.fill}>
-          <Text style={txt.body} numberOfLines={1}>
-            {e.libelle}
-          </Text>
-          <Text style={txt.sub} numberOfLines={2}>
-            {sub.join(' · ')}
-          </Text>
-        </View>
-        {e.rang != null && (
-          <View style={s.end}>
-            <Text style={[txt.body, txt.num, s.rang]}>{placeLabel(e.rang)}</Text>
-            {e.pts != null && <Text style={[txt.sub, txt.num]}>{e.pts} pts</Text>}
-          </View>
-        )}
-      </View>
-      {(!!last || !!next) && (
-        <View style={s.next}>
-          {!!last && (
-            <Text style={[txt.sub, txt.num]} numberOfLines={1}>
-              Dernier résultat : {scoreOf(last)} {matchLabel(last)}
-            </Text>
-          )}
-          {!!next && day && (
-            <Text style={[txt.sub, txt.num]} numberOfLines={1}>
-              Prochain match : {dayLabel(day)} {matchLabel(next)}
-            </Text>
-          )}
-        </View>
-      )}
-    </Card>
   );
 }
 
@@ -174,30 +134,20 @@ function Calendrier({ list, isPast, go }: { list: EquipeFFTT[]; isPast: boolean;
     const d = parseDay(j);
     const matchs = items.filter(x => (x.m.date ?? '') === j).sort((a, b) => (a.m.heure ?? '').localeCompare(b.m.heure ?? ''));
     return (
-      <Section key={j} title={d ? dayLabel(d) : 'Date inconnue'}>
-        <Card pad={0} style={s.box}>
-          {matchs.map(({ e, m }, i) => (
-            <MatchLigne
-              key={`${e.cle}-${m.journee}`}
-              m={m}
-              equipe={e.libelle}
-              isFirst={i === 0}
-              onPress={(isPast ? m.id : !isExempt(m)) ? () => go.match(e, m) : undefined}
-            />
-          ))}
-        </Card>
-      </Section>
+      <Group key={j} title={d ? dayLong(d) : 'Date inconnue'} isFull>
+        {matchs.map(({ e, m }) => (
+          <MatchLigne
+            key={`${e.cle}-${m.journee}`}
+            m={m}
+            equipe={e.libelle}
+            onPress={(isPast ? m.id : !isExempt(m)) ? () => go.match(e, m) : undefined}
+          />
+        ))}
+      </Group>
     );
   });
 }
 
 const s = StyleSheet.create({
-  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.lg },
-  card: { gap: sp.sm },
-  row: { gap: sp.md },
-  end: { alignItems: 'flex-end' },
-  rang: { fontWeight: '700', color: C.primary },
-  next: { gap: sp.xxs, paddingTop: sp.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
-  box: { overflow: 'hidden' },
-  foot: { textAlign: 'center' },
+  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.xl },
 });

@@ -59,6 +59,7 @@ def profil(cursor, u: dict) -> dict:
         "role": u["role"],
         "telephone": u.get("telephone"),
         "annuaire": bool(u.get("annuaire")),
+        "prive": bool(u.get("prive")),
         "doit_changer_mdp": bool(u["doit_changer_mdp"]),
         "club": club_public(cursor, u["club_id"]),
         "joueurs": liens(cursor, [u["id"]])[u["id"]],
@@ -94,6 +95,7 @@ class Regard(NamedTuple):
 
     - n° et type de licence : bureau et admin, soi et ses enfants rattachés ;
     - assiduité d'un mineur ou d'une catégorie inconnue : encadrement, soi et ses enfants ;
+    - détail des présences (motifs, mois par mois) : encadrement, soi et ses enfants ;
     - fiche d'un joueur inactif : bureau et admin, soi et ses enfants.
     Un champ caché est retiré de la réponse (clé absente), jamais mis à vide.
     """
@@ -113,6 +115,8 @@ class Regard(NamedTuple):
             caches |= {"licence", "type_licence"}
         if not self.voit_assiduite(j):
             caches.add("assiduite")
+        if not (self.encadrant or j["id"] in self.proches):
+            caches.add("presences")
         return {k: v for k, v in j.items() if k not in caches}
 
 

@@ -1,20 +1,17 @@
-import { Ionicons } from '@expo/vector-icons';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
-import { Chip, Chips } from '@/components/ui/Chip';
+import { Chip, ChipBar } from '@/components/ui/Chip';
 import { Empty, Loader } from '@/components/ui/Empty';
+import { edge } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
-import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
+import { gs, sp, txt } from '@/constants/theme';
 import { useJournal } from '@/hooks/useAdmin';
 import { useRefresh } from '@/hooks/useStats';
 import type { JournalEvt } from '@/types';
-import { ago } from '@/utils/fmt';
-
-const Gap = () => <View style={s.gap} />;
+import { ago, cap } from '@/utils/fmt';
 
 export default function SecuriteScreen() {
   const { j, err, isReady, type, pick, run, more, isMore } = useJournal();
@@ -23,30 +20,35 @@ export default function SecuriteScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption="Administration" title="Sécurité" />
+      <Header back title="Sécurité" />
       <FlatList
         data={j?.evenements ?? []}
         keyExtractor={e => String(e.id)}
-        renderItem={({ item }) => <EvtRow e={item} />}
-        ItemSeparatorComponent={Gap}
+        renderItem={({ item, index }) => (
+          <View style={edge(index, j?.evenements.length ?? 0)}>
+            <EvtRow e={item} />
+          </View>
+        )}
         contentContainerStyle={s.list}
         refreshControl={pull(isRefresh, refresh)}
         ListHeaderComponent={
           <View style={s.head}>
-            <Text style={[txt.sub, txt.para, s.intro]}>
+            <Text style={[txt.sub, txt.para]}>
               Connexions refusées, rôles et mots de passe modifiés, requêtes trop nombreuses : chaque événement sensible est
               gardé 90 jours, avec l’adresse IP. Au-delà d’un plafond par heure, une ligne compte les événements non
               inscrits. Les alertes arrivent aussi en notification, au plus une par heure pour chaque type (une par jour
-              quand l’auteur n’est pas connecté) ; elles se coupent dans Réglages › Notifications.
+              quand l’auteur n’est pas connecté). Tu peux les couper dans les réglages des notifications.
             </Text>
-            <Text style={[txt.caption, s.intro]}>Dernières 24 heures</Text>
-            <Chips>
-              <Chip label="Tout" isOn={!type} onPress={() => pick(null)} />
+            <Text style={txt.h2}>Dernières 24 heures</Text>
+            <ChipBar>
+              <Chip label="Tout" isDot={false} isOn={!type} onPress={() => pick(null)} />
               {vus.map(([k, n]) => (
-                <Chip key={k} label={`${j?.types[k] ?? k} · ${n}`} isOn={type === k} onPress={() => pick(k)} />
+                <Chip key={k} label={`${j?.types[k] ?? k} (${n})`} isDot={false} isOn={type === k} onPress={() => pick(k)} />
               ))}
-              {!!type && !vus.some(([k]) => k === type) && <Chip label={j?.types[type] ?? type} isOn onPress={() => pick(null)} />}
-            </Chips>
+              {!!type && !vus.some(([k]) => k === type) && (
+                <Chip label={j?.types[type] ?? type} isDot={false} isOn onPress={() => pick(null)} />
+              )}
+            </ChipBar>
           </View>
         }
         ListEmptyComponent={
@@ -55,13 +57,13 @@ export default function SecuriteScreen() {
           ) : (
             <Empty
               icon={err ? 'cloud-offline-outline' : 'shield-checkmark-outline'}
-              title={err ? 'Chargement impossible' : 'Aucun événement.'}
+              title={err ? 'Chargement impossible' : 'Aucun événement'}
               sub={err ?? 'Rien de sensible ces 90 derniers jours.'}
             />
           )
         }
         ListFooterComponent={
-          j?.suite ? <Btn label="Plus anciens" icon="time-outline" variant="ghost" isLoad={isMore} onPress={more} /> : null
+          j?.suite ? <Btn label="Plus anciens" variant="ghost" isLoad={isMore} onPress={more} /> : null
         }
       />
     </Screen>
@@ -69,37 +71,23 @@ export default function SecuriteScreen() {
 }
 
 function EvtRow({ e }: { e: JournalEvt }) {
-  const t = e.alerte ? 'danger' : 'muted';
-  const qui = [e.compte, e.cible].filter(Boolean).join(' → ');
+  const qui = [e.compte && `Par ${e.compte}`, e.cible && `pour ${e.cible}`].filter(Boolean).join(', ');
   return (
-    <Card style={[gs.row, s.row]}>
-      <View style={[gs.center, s.tile, { backgroundColor: tone[t].bg }]}>
-        <Ionicons name={e.alerte ? 'warning-outline' : 'shield-outline'} size={18} color={tone[t].fg} />
+    <View style={s.row}>
+      <View style={[gs.row, s.top]}>
+        <Text style={[txt.body, gs.fill]}>{e.libelle}</Text>
+        {e.alerte && <Badge label="Alerte" tone="danger" />}
       </View>
-      <View style={[gs.fill, s.info]}>
-        <View style={[gs.row, s.top]}>
-          <Text style={[txt.body, gs.fill]}>{e.libelle}</Text>
-          {e.alerte && <Badge label="Alerte" tone="danger" />}
-        </View>
-        {!!qui && <Text style={txt.sub}>{qui}</Text>}
-        {!!e.detail && <Text style={[txt.sub, txt.para]}>{e.detail}</Text>}
-        <Text style={[txt.sub, s.meta]}>
-          {ago(e.le)}
-          {e.ip ? ` · ${e.ip}` : ''}
-        </Text>
-      </View>
-    </Card>
+      {!!qui && <Text style={txt.sub}>{cap(qui)}</Text>}
+      {!!e.detail && <Text style={[txt.sub, txt.para]}>{e.detail}</Text>}
+      <Text style={[txt.sub, txt.num]}>{[ago(e.le), e.ip].filter(Boolean).join(', ')}</Text>
+    </View>
   );
 }
 
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl },
   head: { gap: sp.md, marginBottom: sp.lg },
-  intro: { marginHorizontal: sp.xs },
-  gap: { height: sp.sm },
-  row: { gap: sp.md, alignItems: 'flex-start' },
-  tile: { width: 36, height: 36, borderRadius: rad.sm },
-  info: { gap: sp.xs },
+  row: { gap: sp.xxs, paddingHorizontal: sp.lg, paddingVertical: sp.md },
   top: { gap: sp.sm },
-  meta: { color: C.textMuted },
 });

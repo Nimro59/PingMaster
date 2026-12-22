@@ -1,154 +1,147 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
-import { ConvocCard } from '@/components/equipes/ConvocCard';
+import { ScrollView, StyleSheet } from 'react-native';
 import { EquipeCard } from '@/components/equipes/EquipeCard';
+import { ConvocMatch } from '@/components/equipes/MatchHero';
+import { Ball } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
-import { Empty, Loader } from '@/components/ui/Empty';
-import { Group, Row, Section } from '@/components/ui/Group';
+import { Empty } from '@/components/ui/Empty';
+import { Group, List, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
+import { LoadState } from '@/components/ui/LoadState';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented } from '@/components/ui/Segmented';
 import { sp } from '@/constants/theme';
 import { phaseLabel, useAnswer, useChampionnat } from '@/hooks/useEquipes';
 import { useSession } from '@/hooks/useSession';
-import type { PhaseRef } from '@/types';
+import type { ChampVue, PhaseRef } from '@/types';
 import { plural } from '@/utils/fmt';
 
 export default function EquipesScreen() {
   const router = useRouter();
-  const { club, liens, can } = useSession();
+  const { can } = useSession();
   const [sel, setSel] = useState<PhaseRef | null>(null);
   const { vue, isReady, err, isRefresh, refresh, reload } = useChampionnat(sel?.saison, sel?.phase);
-  const { busy, answer } = useAnswer(() => reload(true));
   const isBureau = can('bureau');
-
-  const body = () => {
-    if (!vue) {
-      return !isReady ? (
-        <Loader />
-      ) : (
-        <Empty
-          icon="cloud-offline-outline"
-          title="Chargement impossible"
-          sub={err ?? undefined}
-          action={<Btn label="Réessayer" icon="refresh" variant="secondary" onPress={() => reload()} />}
-        />
-      );
-    }
-    const isCur = vue.saison === vue.courante.saison && vue.phase === vue.courante.phase;
-    return (
-      <>
-        <Segmented
-          opts={[1, 2].map(p => ({ key: String(p), label: phaseLabel(p) + (vue.courante.phase === p ? ' · en cours' : '') }))}
-          value={String(vue.phase)}
-          onChange={k => setSel({ saison: vue.saison, phase: Number(k) })}
-        />
-        {vue.convocations.map(c => (
-          <ConvocCard
-            key={c.id}
-            c={c}
-            busy={busy}
-            onAnswer={(jid, st) => answer(c.id, jid, st)}
-            onOpen={() => router.push({ pathname: '/rencontre/[id]', params: { id: String(c.id) } })}
-          />
-        ))}
-        {!!liens.length && isCur && (
-          <Group title="Mes disponibilités">
-            <Row
-              icon="calendar-outline"
-              t={vue.dispos_a_donner ? 'live' : 'success'}
-              label={vue.dispos_a_donner ? `${plural(vue.dispos_a_donner, 'dispo')} à donner` : 'Dispos à jour'}
-              sub="Pour toutes les journées de la phase, en un écran"
-              onPress={() => router.push('/dispos')}
-            />
-          </Group>
-        )}
-        {vue.equipes.length ? (
-          <Section title={`${plural(vue.equipes.length, 'équipe')} · ${vue.saison}`}>
-            {vue.equipes.map(e => (
-              <EquipeCard
-                key={e.id}
-                e={e}
-                onPress={() => router.push({ pathname: '/equipe/[id]', params: { id: String(e.id) } })}
-              />
-            ))}
-          </Section>
-        ) : (
-          <Empty
-            icon="people-circle-outline"
-            title="Aucune équipe pour cette phase"
-            sub={isBureau ? 'Crée les équipes et leur calendrier dans « Gérer le championnat ».' : 'Le bureau du club les saisit.'}
-            action={
-              isBureau ? (
-                <Btn label="Gérer le championnat" icon="settings-outline" variant="secondary" onPress={() => router.push('/championnat')} />
-              ) : undefined
-            }
-          />
-        )}
-        <Group title="Suivi">
-          <Row
-            icon="podium-outline"
-            t="success"
-            label="Bilan individuel"
-            sub="Victoires, défaites et performances de chacun (FFTT)"
-            onPress={() => router.push('/public/bilan')}
-          />
-          {(isBureau || vue.capitaine) && (
-            <Row
-              icon="flame-outline"
-              t="live"
-              label="Brûlage"
-              sub="Qui a joué dans quelle équipe ; capitaines et bureau"
-              onPress={() => router.push('/brulage')}
-            />
-          )}
-          <Row
-            icon="calendar-outline"
-            t="primary"
-            label="Toutes les rencontres"
-            sub="À venir et résultats de toutes les équipes (FFTT)"
-            onPress={() => router.push('/public/equipes')}
-          />
-        </Group>
-        <Group title="Compétitions individuelles">
-          <Row
-            icon="trophy-outline"
-            t="live"
-            label="Critérium fédéral"
-            sub="Parcours des joueurs du club, tour par tour (FFTT)"
-            onPress={() => router.push('/public/criterium')}
-          />
-        </Group>
-      </>
-    );
-  };
 
   return (
     <Screen>
       <Header
-        caption={club?.nom ?? 'Mon club'}
         title="Équipes"
+        sub={vue ? `Saison ${vue.saison}` : undefined}
         right={
-          <>
-            <IconBtn icon="trophy-outline" label="Tournois internes" onPress={() => router.push('/tournoi')} />
-            {isBureau && <IconBtn icon="settings-outline" label="Gérer le championnat" onPress={() => router.push('/championnat')} />}
-          </>
+          isBureau && <IconBtn icon="settings-outline" label="Gérer le championnat" onPress={() => router.push('/championnat')} />
         }
-      />
-      <ScrollView
-        contentContainerStyle={s.body}
-        showsVerticalScrollIndicator={false}
-        refreshControl={pull(isRefresh, refresh)}
       >
-        <View style={s.stack}>{body()}</View>
+        {!!vue && (
+          <Segmented
+            opts={[1, 2].map(p => ({ key: String(p), label: phaseLabel(p) + (vue.courante.phase === p ? ', en cours' : '') }))}
+            value={String(vue.phase)}
+            onChange={k => setSel({ saison: vue.saison, phase: Number(k) })}
+          />
+        )}
+      </Header>
+      <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false} refreshControl={pull(isRefresh, refresh)}>
+        {vue ? (
+          <Body vue={vue} reload={() => reload(true)} />
+        ) : (
+          <LoadState isReady={isReady} err={err} onRetry={() => reload()} empty={null} />
+        )}
       </ScrollView>
     </Screen>
   );
 }
 
+function Body({ vue, reload }: { vue: ChampVue; reload: () => void }) {
+  const router = useRouter();
+  const { liens, can } = useSession();
+  const { busy, answer } = useAnswer(reload);
+  const isBureau = can('bureau');
+  const isCur = vue.saison === vue.courante.saison && vue.phase === vue.courante.phase;
+
+  return (
+    <>
+      {!!vue.convocations.length && (
+        <Section title={vue.convocations.length > 1 ? 'Convocations' : 'Convocation'}>
+          {vue.convocations.map(c => (
+            <ConvocMatch key={c.id} c={c} equipes={vue.equipes} busy={busy} onAnswer={answer} />
+          ))}
+        </Section>
+      )}
+
+      {!!liens.length && isCur && (
+        <List>
+          <Row
+            icon="calendar-outline"
+            label={vue.dispos_a_donner ? `${plural(vue.dispos_a_donner, 'disponibilité')} à donner` : 'Mes disponibilités'}
+            sub={vue.dispos_a_donner ? 'Pour les prochaines journées' : 'À jour pour toute la phase'}
+            right={vue.dispos_a_donner ? <Ball /> : undefined}
+            onPress={() => router.push('/dispos')}
+          />
+        </List>
+      )}
+
+      {vue.equipes.length ? (
+        <Section title="Nos équipes" sub="Places, points et goal-average, source : FFTT">
+          {vue.equipes.map(e => (
+            <EquipeCard key={e.id} e={e} onPress={() => router.push({ pathname: '/equipe/[id]', params: { id: String(e.id) } })} />
+          ))}
+        </Section>
+      ) : (
+        <Empty
+          icon="people-circle-outline"
+          title="Aucune équipe pour cette phase"
+          sub={isBureau ? 'Crée les équipes et leur calendrier dans « Championnat ».' : 'Le bureau du club les ajoute avant la reprise.'}
+          action={
+            isBureau ? (
+              <Btn label="Gérer le championnat" variant="secondary" onPress={() => router.push('/championnat')} />
+            ) : undefined
+          }
+        />
+      )}
+
+      <Group title="Suivre la phase">
+        <Row
+          icon="calendar-outline"
+          label="Toutes les rencontres"
+          sub="À venir et résultats, équipe par équipe"
+          onPress={() => router.push('/public/equipes')}
+        />
+        <Row
+          icon="podium-outline"
+          label="Bilan individuel"
+          sub="Victoires, défaites et performances de chacun"
+          onPress={() => router.push('/public/bilan')}
+        />
+        {(isBureau || vue.capitaine) && (
+          <Row
+            icon="flame-outline"
+            label="Brûlage"
+            sub="Qui a joué dans quelle équipe (capitaines et bureau)"
+            onPress={() => router.push('/brulage')}
+          />
+        )}
+      </Group>
+
+      <Group title="Autres compétitions">
+        <Row
+          icon="medal-outline"
+          label="Critérium fédéral"
+          sub="Le parcours de chaque joueur, tour par tour"
+          onPress={() => router.push('/public/criterium')}
+        />
+        <Row
+          icon="trophy-outline"
+          label="Tournois du club"
+          sub="Poules, tableaux et palmarès"
+          onPress={() => router.push('/tournoi')}
+        />
+      </Group>
+    </>
+  );
+}
+
 const s = StyleSheet.create({
-  body: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl * 2 },
-  stack: { gap: sp.lg },
+  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl * 2, gap: sp.xl },
 });

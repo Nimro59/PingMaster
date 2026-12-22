@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 import mdp as politique
 import protections
+from canaux import effacer_prives
 from comptes import admins_actifs, compte, profil
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one
 from securite import (TEMP_EXPIRE, a_le_role, appareil_connu, calcul, confirmer_mdp, creer_jeton, est_admin_email,
@@ -43,6 +44,7 @@ class ProfilModel(BaseModel):
     nom: Optional[Nom] = None
     telephone: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=25)]] = None
     annuaire: Optional[bool] = None
+    prive: Optional[bool] = None
 
 
 class MdpModel(BaseModel):
@@ -167,7 +169,8 @@ def lire_moi(u: dict = Depends(utilisateur_courant)):
 
 @router.patch("/moi")
 def modifier_moi(data: ProfilModel, u: dict = Depends(utilisateur_courant)):
-    """Téléphone et annuaire (lot 7) : le numéro n'est visible des autres membres que si annuaire est vrai."""
+    """Téléphone et annuaire (lot 7) : le numéro n'est visible des autres membres que si annuaire est vrai. prive : accepte
+    les messages privés (lot 14)."""
     champs = {k: getattr(data, k) for k in ("prenom", "nom") if getattr(data, k) is not None}
     if data.telephone is not None:
         tel = " ".join(data.telephone.split())
@@ -181,6 +184,8 @@ def modifier_moi(data: ProfilModel, u: dict = Depends(utilisateur_courant)):
         champs["annuaire"] = int(data.annuaire)
     if not telephone:
         champs["annuaire"] = 0
+    if data.prive is not None:
+        champs["prive"] = int(data.prive)
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -310,8 +315,9 @@ def retirer_rattachement(lien_id: int, u: dict = Depends(utilisateur_courant)):
 
 @router.delete("/moi")
 def supprimer_compte(data: SuppressionModel, request: Request, u: dict = Depends(utilisateur_courant)):
-    """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réponses aux événements, votes et
-    directs effacés ; messages, annonces et événements anonymisés. Les fiches licenciés restent (données du club)."""
+    """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réponses aux événements, votes,
+    directs et conversations privées effacés ; messages des canaux, annonces et événements anonymisés. Les fiches licenciés
+    restent (données du club)."""
     confirmer_mdp(request, u, data.mdp, "suppression du compte")
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -326,6 +332,7 @@ def supprimer_compte(data: SuppressionModel, request: Request, u: dict = Depends
                        "(SELECT id FROM appareils WHERE utilisateur_id = ?)", (u["id"],))
         cursor.execute("DELETE FROM appareils WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM preferences_notif WHERE utilisateur_id = ?", (u["id"],))
+        effacer_prives(cursor, u["id"])
         for table in ("canal_etats", "reponses_evenement", "sondage_votes"):
             cursor.execute(f"DELETE FROM {table} WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM lives WHERE compte_id = ?", (u["id"],))

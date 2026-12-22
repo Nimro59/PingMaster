@@ -21,12 +21,12 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 export default function ChampionnatScreen() {
-  const { club, can } = useSession();
+  const { can } = useSession();
   const [tab, setTab] = useState<Tab>('equipes');
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={club?.nom ?? 'Mon club'} title="Championnat">
+      <Header back title="Championnat">
         <Segmented opts={TABS} value={tab} onChange={setTab} />
       </Header>
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>

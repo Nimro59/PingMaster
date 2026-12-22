@@ -1,35 +1,31 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
 import { Chip, Chips } from '@/components/ui/Chip';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
-import { Group, Row } from '@/components/ui/Group';
-import { SearchInput } from '@/components/ui/SearchInput';
+import { edge, Group, Row } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
+import { SearchInput } from '@/components/ui/SearchInput';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
 import { useApi } from '@/hooks/useApi';
 import { useSalle } from '@/hooks/usePhotos';
-import { useSession } from '@/hooks/useSession';
 import { useRefresh } from '@/hooks/useStats';
 import { SIGNAL, STATUT_SIGNAL, useSignalements, type SignalForm } from '@/hooks/useVie';
 import type { Membre, SignalCategorie, SignalStatut, Signalement } from '@/types';
-import { ago, search } from '@/utils/fmt';
+import { ago, fold, search } from '@/utils/fmt';
 
-const Gap = () => <View style={s.gap} />;
 const CATS = Object.keys(SIGNAL) as SignalCategorie[];
 const STATUTS = Object.keys(STATUT_SIGNAL) as SignalStatut[];
 const NEW: SignalForm = { categorie: 'table', objet: '', detail: '' };
 
 export default function SignalementsScreen() {
-  const { club } = useSession();
   const { signalements, isReady, err, reload, send, follow, remove } = useSignalements();
   const { isRefresh, refresh } = useRefresh(() => reload(true));
   const [isNew, setNew] = useState(false);
@@ -37,20 +33,22 @@ export default function SignalementsScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={club?.nom ?? 'Club'} title="Matériel et salle" />
+      <Header back title="Matériel et salle" />
       <FlatList
         data={signalements}
         keyExtractor={x => String(x.id)}
-        renderItem={({ item }) => <SignalRow x={item} onPress={item.gerer || item.moi ? () => setCur(item) : undefined} />}
-        ItemSeparatorComponent={Gap}
+        renderItem={({ item, index }) => (
+          <View style={edge(index, signalements.length)}>
+            <SignalRow x={item} onPress={item.gerer || item.moi ? () => setCur(item) : undefined} />
+          </View>
+        )}
         contentContainerStyle={s.list}
         refreshControl={pull(isRefresh, refresh)}
         ListHeaderComponent={
           <View style={s.head}>
             <Porteurs />
-            <Text style={[txt.sub, txt.para, s.intro]}>
-              Une table abîmée, un filet cassé, plus de balles, un néon qui clignote ? Signale-le : l’encadrement le voit et
-              indique quand c’est réglé.
+            <Text style={[txt.sub, txt.para]}>
+              Une table abîmée, un filet cassé, plus de balles ? Signale-le : l’encadrement le voit et indique quand c’est réglé.
             </Text>
           </View>
         }
@@ -60,7 +58,7 @@ export default function SignalementsScreen() {
           ) : (
             <Empty
               icon={err ? 'cloud-offline-outline' : 'checkmark-done-outline'}
-              title={err ? 'Chargement impossible' : 'Rien à signaler.'}
+              title={err ? 'Chargement impossible' : 'Rien à signaler'}
               sub={err ?? 'Le matériel est en ordre.'}
             />
           )
@@ -78,29 +76,39 @@ export default function SignalementsScreen() {
   );
 }
 
+// « Table 4 » already says it is a table.
+const nomDe = ({ categorie, objet }: Signalement) => {
+  const { label } = SIGNAL[categorie];
+  return !objet ? label : fold(objet).startsWith(fold(label)) ? objet : `${label}, ${objet}`;
+};
+
 function SignalRow({ x, onPress }: { x: Signalement; onPress?: () => void }) {
   const c = SIGNAL[x.categorie];
   const st = STATUT_SIGNAL[x.statut];
   return (
-    <Card onPress={onPress} style={[gs.row, s.row, x.statut === 'resolu' && s.done]}>
-      <View style={[gs.center, s.tile, { backgroundColor: tone[st.tone].bg }]}>
-        <Ionicons name={c.icon} size={18} color={tone[st.tone].fg} />
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      style={({ pressed }) => [gs.row, s.row, pressed && s.pressed]}
+    >
+      <View style={[gs.center, s.tile]}>
+        <Ionicons name={c.icon} size={18} color={C.textSub} />
       </View>
       <View style={[gs.fill, s.info]}>
         <View style={[gs.row, s.top]}>
           <Text style={[txt.body, gs.fill]} numberOfLines={1}>
-            {c.label}
-            {x.objet ? ` · ${x.objet}` : ''}
+            {nomDe(x)}
           </Text>
           <Badge label={st.label} tone={st.tone} />
         </View>
         <Text style={[txt.sub, txt.para]}>{x.detail}</Text>
-        {!!x.reponse && <Text style={[txt.sub, s.reponse]}>↳ {x.reponse}</Text>}
-        <Text style={[txt.sub, s.meta]}>
-          {x.auteur} · {ago(x.cree_le)}
+        {!!x.reponse && <Text style={[txt.sub, txt.para, s.reponse]}>Réponse : {x.reponse}</Text>}
+        <Text style={txt.sub}>
+          {x.auteur}, {ago(x.cree_le).toLowerCase()}
         </Text>
       </View>
-    </Card>
+    </Pressable>
   );
 }
 
@@ -120,18 +128,16 @@ function Porteurs() {
 
   return (
     <>
-      <Group title="Porteurs de clé (bureau)">
+      <Group title="Porteurs de clé" sub="Ils disent sur l’accueil si la salle est ouverte">
         {(salle.porteurs ?? []).map(p => (
           <Row
             key={p.id}
             icon="key-outline"
-            t="live"
             label={`${p.prenom} ${p.nom}`}
-            sub="Annonce l’état de la salle sur l’accueil"
             right={<Btn label="Retirer" size="sm" variant="ghost" onPress={() => porteur(p.id, false)} />}
           />
         ))}
-        <Row icon="add" t="primary" label="Ajouter un porteur de clé" onPress={() => setAdd(true)} />
+        <Row icon="add" label="Ajouter un porteur de clé" onPress={() => setAdd(true)} />
       </Group>
       <Sheet visible={isAdd} onClose={() => setAdd(false)} title="Porteur de clé" sub="Il pourra dire si la salle est ouverte" full>
         <View style={s.form}>
@@ -140,7 +146,6 @@ function Porteurs() {
             <Row
               key={m.id}
               icon="person-outline"
-              t="muted"
               label={`${m.prenom} ${m.nom}`}
               onPress={async () => {
                 if (await porteur(m.id, true)) setAdd(false);
@@ -170,7 +175,7 @@ function NewSheet({ visible, onClose, onSend }: NewProps) {
         </Chips>
         <Input label="Où, quoi (facultatif)" placeholder="Table 4, filet de la table 2…" value={f.objet} onChangeText={objet => setF({ ...f, objet })} maxLength={60} />
         <Input label="Le problème" placeholder="La pince du filet est cassée." value={f.detail} onChangeText={detail => setF({ ...f, detail })} multiline maxLength={500} />
-        <Btn label="Signaler" icon="paper-plane" disabled={!f.detail.trim()} onPress={() => onSend(f)} />
+        <Btn label="Signaler" disabled={!f.detail.trim()} onPress={() => onSend(f)} />
       </View>
     </Sheet>
   );
@@ -194,7 +199,7 @@ function FollowSheet({ x, onClose, onSave, onDelete }: FollowProps) {
   if (!x) return null;
   const canDelete = x.moi ? x.statut === 'ouvert' : x.gerer;
   return (
-    <Sheet visible onClose={onClose} title={`${SIGNAL[x.categorie].label}${x.objet ? ` · ${x.objet}` : ''}`} sub={x.detail}>
+    <Sheet visible onClose={onClose} title={nomDe(x)} sub={x.detail}>
       <View style={s.form}>
         {x.gerer && (
           <>
@@ -204,10 +209,10 @@ function FollowSheet({ x, onClose, onSave, onDelete }: FollowProps) {
               ))}
             </Chips>
             <Input label="Réponse (facultatif)" placeholder="Filet changé, pince commandée…" value={rep} onChangeText={setRep} maxLength={300} />
-            <Btn label="Enregistrer" icon="checkmark" onPress={() => onSave(st, rep)} />
+            <Btn label="Enregistrer" onPress={() => onSave(st, rep)} />
           </>
         )}
-        {canDelete && <Btn label="Retirer le signalement" icon="trash-outline" variant="ghost" onPress={onDelete} />}
+        {canDelete && <Btn label="Retirer le signalement" variant="ghost" onPress={onDelete} />}
         {!x.gerer && !canDelete && <Text style={txt.sub}>Pris en charge par l’encadrement.</Text>}
       </View>
     </Sheet>
@@ -217,14 +222,11 @@ function FollowSheet({ x, onClose, onSave, onDelete }: FollowProps) {
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl * 3 },
   head: { gap: sp.lg, marginBottom: sp.lg },
-  intro: { marginHorizontal: sp.xs },
-  gap: { height: sp.sm },
-  row: { gap: sp.md, alignItems: 'flex-start' },
-  done: { opacity: 0.6 },
-  tile: { width: 36, height: 36, borderRadius: rad.sm },
-  info: { gap: sp.xs },
+  row: { gap: sp.md, alignItems: 'flex-start', paddingHorizontal: sp.lg, paddingVertical: sp.md },
+  pressed: { backgroundColor: C.bgElevated },
+  tile: { width: 36, height: 36, borderRadius: rad.sm, backgroundColor: C.bgElevated },
+  info: { gap: sp.xxs },
   top: { gap: sp.sm },
-  reponse: { color: C.success },
-  meta: { color: C.textMuted },
+  reponse: { color: C.textMain },
   form: { gap: sp.md },
 });

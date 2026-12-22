@@ -25,7 +25,7 @@ function useMoiFocus() {
 }
 
 export function useCompte() {
-  const { setMoi, setJeton, refresh, logoutWith } = useSession();
+  const { setMoi, refresh, logoutWith } = useSession();
   const ident = useSubmit();
   const contact = useSubmit();
   const del = useSubmit();
@@ -74,6 +74,12 @@ export function useCompte() {
     if (isOk) await logoutWith('Ton compte a été supprimé.');
   };
 
+  return { ident, saveName, contact, saveContact, busy, unlink, del, remove, isRefresh, reload };
+}
+
+export function useSecurite() {
+  const { setJeton } = useSession();
+
   // Lost phone, shared computer: every other session ends, this one gets a fresh token.
   const others = async () => {
     const msg = 'Tes autres appareils (téléphone, ordinateur, navigateur) devront se reconnecter. Celui-ci reste connecté.';
@@ -89,7 +95,7 @@ export function useCompte() {
     }
   };
 
-  return { ident, saveName, contact, saveContact, busy, unlink, del, remove, others, isRefresh, reload };
+  return { others };
 }
 
 export function useQui(q: string) {

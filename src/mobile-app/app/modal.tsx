@@ -126,7 +126,6 @@ export default function Composer() {
   return (
     <Screen edges={['top', 'bottom']}>
       <Header
-        caption="Publier"
         title={isPost ? 'Nouvelle annonce' : evtId ? 'Modifier l’événement' : 'Nouvel événement'}
         right={<IconBtn icon="close" label="Fermer" onPress={close} />}
       >
@@ -136,7 +135,7 @@ export default function Composer() {
         <ScrollView contentContainerStyle={s.form} keyboardShouldPersistTaps="handled">
           <Input
             label="Titre"
-            placeholder={isPost ? 'Titre (ex: Match ce weekend)' : 'Titre (ex: Entraînement particulier)'}
+            placeholder={isPost ? 'Match ce week-end' : 'Stage de printemps'}
             value={titre}
             onChangeText={setTitre}
             maxLength={120}
@@ -145,7 +144,7 @@ export default function Composer() {
             <>
               <Input
                 label="Message"
-                placeholder="Message..."
+                placeholder="Ce que le club doit savoir"
                 value={contenu}
                 onChangeText={setContenu}
                 multiline
@@ -186,7 +185,6 @@ export default function Composer() {
                 <Group title="Diffusion">
                   <Row
                     icon="megaphone-outline"
-                    t="live"
                     label="Importante"
                     sub="Prévient les membres. Le titre et le début du texte apparaîtront sur les téléphones, même verrouillés."
                     right={<Toggle value={isImportant} label="Importante" onChange={setImportant} />}
@@ -243,9 +241,8 @@ export default function Composer() {
               <Group title="Diffusion">
                 <Row
                   icon="hand-right-outline"
-                  t="accent"
                   label="Réponse demandée"
-                  sub="Chacun indique s’il vient, avec ses accompagnants ; rappel la veille à ceux qui viennent."
+                  sub="Chacun dit s’il vient, avec ses accompagnants. Rappel la veille à ceux qui viennent."
                   right={
                     <Toggle
                       value={reponse}
@@ -259,7 +256,6 @@ export default function Composer() {
                 />
                 <Row
                   icon="notifications-outline"
-                  t="primary"
                   label="Prévenir les membres"
                   sub="Seuls les membres qui ont activé les notifications d’événements sont prévenus."
                   right={
@@ -282,8 +278,8 @@ export default function Composer() {
                     onChangeText={setMotif}
                     maxLength={200}
                   />
-                  <Btn label="Annuler l’événement" icon="close-circle-outline" variant="danger" onPress={onCancel} />
-                  <Btn label="Supprimer" icon="trash-outline" variant="ghost" onPress={onDelete} />
+                  <Btn label="Annuler l’événement" variant="danger" onPress={onCancel} />
+                  <Btn label="Supprimer" variant="ghost" onPress={onDelete} />
                 </View>
               )}
             </>
@@ -291,8 +287,7 @@ export default function Composer() {
         </ScrollView>
         <View style={s.foot}>
           <Btn
-            label={isPost ? (envoi ? `Envoi de la photo ${envoi}/${photos.length}…` : 'Publier') : evtId ? 'Enregistrer' : 'Ajouter au calendrier'}
-            icon={isPost ? 'paper-plane' : 'calendar'}
+            label={isPost ? (envoi ? `Envoi de la photo ${envoi} sur ${photos.length}` : 'Publier') : evtId ? 'Enregistrer' : 'Ajouter à l’agenda'}
             size="lg"
             isLoad={pub.isLoad || envoi > 0}
             disabled={!isValid}

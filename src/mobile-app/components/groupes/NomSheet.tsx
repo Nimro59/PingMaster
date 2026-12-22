@@ -39,8 +39,8 @@ export function NomSheet({ visible, nom, onSave, onDelete, onClose }: Props) {
           maxLength={60}
           autoFocus
         />
-        <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} disabled={!val.trim()} onPress={save} />
-        {!!onDelete && <Btn label="Supprimer le groupe" icon="trash-outline" variant="ghost" onPress={onDelete} />}
+        <Btn label="Enregistrer" size="lg" isLoad={isLoad} disabled={!val.trim()} onPress={save} />
+        {!!onDelete && <Btn label="Supprimer le groupe" variant="ghost" onPress={onDelete} />}
       </View>
     </Sheet>
   );

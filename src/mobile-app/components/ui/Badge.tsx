@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect } from 'react';
 import { StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
-import { motion, rad, sp, tone, type Tone } from '@/constants/theme';
+import { C, motion, rad, sp, tone, type Tone } from '@/constants/theme';
 import type { IconName } from '@/types';
 
 type Props = {
@@ -18,7 +18,7 @@ export function Badge({ label, tone: t = 'primary', icon, pulse, style }: Props)
   return (
     <View style={[s.badge, { backgroundColor: bg }, style]}>
       {pulse && <Dot color={fg} pulse />}
-      {!!icon && <Ionicons name={icon} size={12} color={fg} />}
+      {!!icon && <Ionicons name={icon} size={13} color={fg} />}
       <Text style={[s.label, { color: fg }]} numberOfLines={1}>
         {label}
       </Text>
@@ -38,6 +38,9 @@ export function Dot({ color, pulse, size = 8 }: { color: string; pulse?: boolean
   return <Animated.View style={[{ width: size, height: size, borderRadius: size / 2, backgroundColor: color }, style]} />;
 }
 
+// The ball: one meaning everywhere, « it is your turn » (an answer, an unread message, a new post).
+export const Ball = ({ size = 10 }: { size?: number }) => <Dot color={C.live} size={size} />;
+
 const s = StyleSheet.create({
   badge: {
     flexDirection: 'row',
@@ -46,13 +49,7 @@ const s = StyleSheet.create({
     gap: sp.xs,
     paddingHorizontal: sp.sm,
     paddingVertical: 3,
-    borderRadius: rad.full,
+    borderRadius: rad.sm,
   },
-  label: {
-    fontSize: 12,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    fontVariant: ['tabular-nums'],
-  },
+  label: { fontSize: 13, lineHeight: 18, fontWeight: '600', fontVariant: ['tabular-nums'] },
 });

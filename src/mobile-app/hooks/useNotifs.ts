@@ -27,8 +27,8 @@ export const PERM_LABEL: Record<Perm, string> = isWeb
 
 // A web page cannot open the system settings: the steps are given instead.
 const BLOQUE = isIos
-  ? 'Réglages de l’iPhone → Notifications → PingMaster → Autoriser les notifications.'
-  : 'Touche le cadenas à gauche de l’adresse → Notifications → Autoriser, puis recharge la page.';
+  ? 'Dans les réglages de l’iPhone, ouvre Notifications, puis PingMaster, et autorise les notifications.'
+  : 'Touche le cadenas à gauche de l’adresse, autorise les notifications, puis recharge la page.';
 
 const openSettings = () => (isWeb ? tell('Notifications bloquées', BLOQUE) : Linking.openSettings());
 
@@ -61,7 +61,7 @@ const essaiMsg = (r: Essai) => {
   const errs = Object.keys(r.erreurs);
   if (errs.includes('InvalidCredentials')) return 'Clé Firebase absente ou mal déposée chez Expo (InvalidCredentials).';
   if (errs.includes('VAPID absente')) return 'Notifications web pas encore activées sur le serveur (clé VAPID).';
-  if (errs.length) return `Erreur d'envoi : ${errs.join(', ')}.`;
+  if (errs.length) return `Erreur d’envoi : ${errs.join(', ')}.`;
   if (r.ecartes && !r.acceptes) return 'Envois suspendus sur le serveur (mode d’essai).';
   if (!r.appareils) return 'Aucun appareil enregistré : active les notifications sur cet appareil.';
   return `Envoyée à ${r.acceptes} appareil${r.acceptes > 1 ? 's' : ''}.`;

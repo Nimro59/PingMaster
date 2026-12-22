@@ -1,7 +1,6 @@
-import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import type { Tone } from '@/constants/theme';
-import { api, errMsg, useApi } from '@/hooks/useApi';
+import { api, errMsg, useFocused } from '@/hooks/useApi';
 import type { Evenement, Post, PostType, Rsvp } from '@/types';
 import { tell } from '@/utils/ask';
 import { fold, parseDay, plural } from '@/utils/fmt';
@@ -43,9 +42,9 @@ export const evtOf = (type?: string | null) =>
   EVT.find(e => e.key === fold(type ?? '')) ?? { label: type || 'Autre', tone: 'muted' as const };
 
 export const rsvpLabel = (e: Evenement) => {
-  const n = e.attendus ?? 0;
   const st = e.ma_reponse?.statut;
-  return `${n ? plural(n, 'attendu') : 'Aucune réponse'} · ${st === 'oui' ? 'tu viens' : st === 'non' ? 'tu ne viens pas' : 'réponds'}`;
+  const moi = st === 'oui' ? 'Tu viens' : st === 'non' ? 'Tu ne viens pas' : 'Dis si tu viens';
+  return e.attendus ? `${moi}, ${plural(e.attendus, 'personne attendue', 'personnes attendues')}` : moi;
 };
 
 const time = (e: Agenda) => e.at?.getTime() ?? 0;
@@ -62,42 +61,21 @@ const toAgenda = (list: Evenement[]): Agenda[] => {
   ];
 };
 
-export function useFeed() {
-  const feed = useApi<Post[]>('/vestiaire', []);
-  const cal = useApi<Evenement[]>('/evenements', []);
-  const { run: getFeed } = feed;
-  const { run: getCal } = cal;
+export function usePosts() {
+  const { data: posts, isLoad, isReady, err, run } = useFocused<Post[]>('/vestiaire', []);
 
-  const reload = useCallback(
-    (silent = false) => Promise.all([getFeed(silent), getCal(silent)]),
-    [getFeed, getCal],
-  );
-
-  useFocusEffect(
-    useCallback(() => {
-      reload(true);
-    }, [reload]),
-  );
-
-  const agenda = useMemo(() => toAgenda(cal.data), [cal.data]);
-
-  // Shown once, the posts are read; their « Nouveau » marks stay until the next reload.
+  // Shown once, the posts are read; their marks stay until the next reload.
   const markRead = useCallback(() => {
-    if (feed.data.some(p => p.nouveau)) api.post('/vestiaire/lu', { id: Math.max(...feed.data.map(p => p.id)) }).catch(() => {});
-  }, [feed.data]);
+    if (posts.some(p => p.nouveau)) api.post('/vestiaire/lu', { id: Math.max(...posts.map(p => p.id)) }).catch(() => {});
+  }, [posts]);
 
-  return {
-    posts: feed.data,
-    agenda,
-    next: agenda.find(e => !e.isPast && e.statut !== 'annule'),
-    isRefresh: feed.isLoad || cal.isLoad,
-    status: {
-      feed: { isReady: feed.isReady, err: feed.err },
-      agenda: { isReady: cal.isReady, err: cal.err },
-    },
-    reload,
-    markRead,
-  };
+  return { posts, isLoad, isReady, err, reload: run, markRead };
+}
+
+export function useAgenda() {
+  const { data, isLoad, isReady, err, run } = useFocused<Evenement[]>('/evenements', []);
+  const agenda = useMemo(() => toAgenda(data), [data]);
+  return { agenda, isLoad, isReady, err, reload: run };
 }
 
 export function usePublish() {
@@ -135,13 +113,13 @@ export function usePublish() {
   const answer = (id: number, statut: Rsvp, accompagnants = 0) =>
     send(() => api.put(`/evenements/${id}/reponse`, { statut, accompagnants }), 'Réponse impossible');
 
-  const addEvent = (evt: NewEvt) => send(() => api.post('/evenements', evt), "Impossible de créer l'événement");
+  const addEvent = (evt: NewEvt) => send(() => api.post('/evenements', evt), 'Impossible de créer l’événement');
 
   const editEvent = (id: number, evt: NewEvt) =>
-    send(() => api.patch(`/evenements/${id}`, evt), "Impossible de modifier l'événement");
+    send(() => api.patch(`/evenements/${id}`, evt), 'Impossible de modifier l’événement');
 
   const cancelEvent = (id: number, motif: string, prevenir: boolean) =>
-    send(() => api.post(`/evenements/${id}/annulation`, { motif: motif || null, prevenir }), "Impossible d'annuler");
+    send(() => api.post(`/evenements/${id}/annulation`, { motif: motif || null, prevenir }), 'Impossible d’annuler');
 
   const delEvent = (id: number) => send(() => api.del(`/evenements/${id}`), 'Suppression impossible');
 

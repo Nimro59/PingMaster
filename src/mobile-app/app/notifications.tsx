@@ -6,22 +6,22 @@ import { Header } from '@/components/ui/Header';
 import { Notice } from '@/components/ui/Notice';
 import { Screen } from '@/components/ui/Screen';
 import { Toggle } from '@/components/ui/Toggle';
-import { C, sp, type Tone } from '@/constants/theme';
+import { sp, txt } from '@/constants/theme';
 import { PERM_LABEL, useNotifs } from '@/hooks/useNotifs';
 import type { IconName } from '@/types';
 import { isWeb } from '@/utils/web';
 
-const ICON: Record<string, [IconName, Tone]> = {
-  annonces: ['megaphone-outline', 'live'],
-  entrainements: ['fitness-outline', 'success'],
-  championnat: ['people-circle-outline', 'primary'],
-  tournois: ['trophy-outline', 'accent'],
-  agenda: ['hand-right-outline', 'success'],
-  sondages: ['stats-chart-outline', 'primary'],
-  evenements: ['calendar-outline', 'primary'],
-  mentions: ['at-outline', 'accent'],
-  messages: ['chatbubbles-outline', 'muted'],
-  securite: ['shield-outline', 'danger'],
+const ICON: Record<string, IconName> = {
+  annonces: 'megaphone-outline',
+  entrainements: 'fitness-outline',
+  championnat: 'people-circle-outline',
+  tournois: 'trophy-outline',
+  agenda: 'hand-right-outline',
+  sondages: 'checkbox-outline',
+  evenements: 'calendar-outline',
+  mentions: 'at-outline',
+  messages: 'chatbubbles-outline',
+  securite: 'shield-outline',
 };
 
 export default function NotificationsScreen() {
@@ -30,12 +30,11 @@ export default function NotificationsScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption="Réglages" title="Notifications" />
+      <Header back title="Notifications" />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
         <Group title={isWeb ? 'Cet appareil' : 'Ce téléphone'}>
           <Row
             icon={perm === 'ok' ? 'notifications' : 'notifications-off-outline'}
-            t={perm === 'ok' ? 'success' : 'muted'}
             label={PERM_LABEL[perm]}
             right={
               perm === 'ask' ? (
@@ -50,32 +49,22 @@ export default function NotificationsScreen() {
         </Group>
 
         <Group title="Me prévenir pour">
-          {prefs.data.map(p => {
-            const [icon, t] = ICON[p.categorie] ?? ['notifications-outline', 'muted'];
-            return (
-              <Row
-                key={p.categorie}
-                icon={icon}
-                t={t}
-                label={p.libelle}
-                right={<Toggle value={p.active} label={p.libelle} onChange={v => toggle(p.categorie, v)} />}
-              />
-            );
-          })}
+          {prefs.data.map(p => (
+            <Row
+              key={p.categorie}
+              icon={ICON[p.categorie] ?? 'notifications-outline'}
+              label={p.libelle}
+              right={<Toggle value={p.active} label={p.libelle} onChange={v => toggle(p.categorie, v)} />}
+            />
+          ))}
         </Group>
         {!!prefs.err && <Notice text={prefs.err} />}
-        <Text style={s.hint}>
-          Tes choix suivent ton compte, sur tous tes appareils. Chaque canal de la discussion se suit ou se coupe avec sa
-          cloche (Général est coupé au départ). Le texte des messages n’apparaît jamais dans une notification.
+        <Text style={[txt.sub, txt.para]}>
+          Tes choix suivent ton compte, sur tous tes appareils. Chaque canal se suit ou se coupe avec sa cloche (Général est
+          coupé au départ). Le texte des messages n’apparaît jamais dans une notification.
         </Text>
 
-        <Btn
-          label="M’envoyer une notification d’essai"
-          icon="paper-plane-outline"
-          variant="secondary"
-          isLoad={isTest}
-          onPress={essai}
-        />
+        <Btn label="M’envoyer une notification d’essai" variant="secondary" isLoad={isTest} onPress={essai} />
       </ScrollView>
     </Screen>
   );
@@ -83,5 +72,4 @@ export default function NotificationsScreen() {
 
 const s = StyleSheet.create({
   body: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl, gap: sp.xl },
-  hint: { color: C.textMuted, fontSize: 13, lineHeight: 19 },
 });

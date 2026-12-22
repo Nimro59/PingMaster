@@ -346,7 +346,7 @@ def creer_fermeture(data: FermetureModel, taches: BackgroundTasks, u: dict = Dep
         periode = (f"Le {push.quand(data.du)}" if data.du == data.au
                    else f"Du {push.quand(data.du)} au {push.quand(data.au)}")
         push.notifier(taches, u["club_id"], "entrainements", f"Pas d'entraînement : {data.motif}",
-                      periode + (f" · {g['nom']}" if g else ""), "/seances", comptes=comptes, sauf=(u["id"],),
+                      periode + (f", {g['nom']}" if g else ""), "/seances", comptes=comptes, sauf=(u["id"],),
                       tag=f"fermeture-{fid}")
     return {"id": fid, "groupe_id": data.groupe_id, "groupe": g["nom"] if g else None, "du": data.du.isoformat(),
             "au": data.au.isoformat(), "motif": data.motif, "seances_annulees": n}

@@ -31,7 +31,7 @@ export function Sheet({ visible, onClose, title, sub, full, children }: Props) {
                 <Text style={txt.h2}>{title}</Text>
                 {!!sub && <Text style={[txt.sub, txt.num, s.sub]}>{sub}</Text>}
               </View>
-              <IconBtn icon="close" size={36} onPress={onClose} label="Fermer" />
+              <IconBtn icon="close" size={38} bg={C.bgElevated} onPress={onClose} label="Fermer" />
             </View>
           )}
           {children}
@@ -45,12 +45,9 @@ const s = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end', backgroundColor: C.overlay },
   sheet: {
     maxHeight: '92%',
-    backgroundColor: C.bgElevated,
+    backgroundColor: C.bgCard,
     borderTopLeftRadius: rad.lg + sp.sm,
     borderTopRightRadius: rad.lg + sp.sm,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: C.border,
     paddingHorizontal: sp.lg,
     paddingTop: sp.sm,
   },

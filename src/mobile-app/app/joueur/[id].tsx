@@ -1,65 +1,34 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MonthBars } from '@/components/club/MonthBars';
 import { StatGrid, type Stat } from '@/components/club/StatTile';
-import { StatusBadge } from '@/components/tournoi/TournoiCard';
-import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
+import { CountBars } from '@/components/fftt/CountBars';
+import { StatusBadge } from '@/components/tournoi/TournoiRow';
 import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
-import { Group, Row, Section } from '@/components/ui/Group';
+import { Group, List, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
-import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
+import { gs, sp, tone, txt } from '@/constants/theme';
 import { useFiche } from '@/hooks/useFiche';
+import { MOTIF_LABEL } from '@/hooks/useSeances';
 import { assidTone, progTone } from '@/hooks/useStats';
-import type { Assid, Fiche } from '@/types';
-import {
-  catLabel,
-  cltLabel,
-  dateLabel,
-  deltaLabel,
-  placeLabel,
-  plural,
-  ptsLabel,
-  SEXE_LABEL,
-  sourceFFTT,
-  TYPE_LABEL,
-} from '@/utils/fmt';
-
-const rangLabel = (r: number | null) => (r == null ? '—' : r === 1 ? '1er' : `${r}e`);
+import type { Assid, Fiche, Motif, PresencesJoueur } from '@/types';
+import { catLabel, cltLabel, dateLabel, deltaLabel, placeLabel, plural, ptsLabel, SEXE_LABEL, sourceFFTT, TYPE_LABEL } from '@/utils/fmt';
 
 // Points: the FFTT monthly situation; classement: the official points of the phase; progression: the difference.
 function toStats(f: Fiche): Stat[] {
   return [
-    {
-      label: 'Points',
-      value: ptsLabel(f.points),
-      icon: 'stats-chart-outline',
-      t: 'primary',
-      sub: f.points == null ? 'Pas de points FFTT' : 'Situation du mois',
-    },
-    {
-      label: 'Classement',
-      value: cltLabel(f.clt),
-      icon: 'ribbon-outline',
-      t: 'accent',
-      sub: f.classe ? 'Points officiels de la phase' : 'Non classé',
-    },
-    {
-      label: 'Rang au club',
-      value: rangLabel(f.rang),
-      icon: 'trophy-outline',
-      t: 'live',
-      sub: f.classe ? 'Parmi les classés' : 'Non classé',
-    },
+    { label: 'Points', value: ptsLabel(f.points), sub: f.points == null ? 'Pas de points FFTT' : 'Situation du mois' },
+    { label: 'Classement', value: cltLabel(f.clt), sub: f.classe ? 'Points officiels de la phase' : 'Non classé' },
+    { label: 'Rang au club', value: f.rang == null ? '–' : placeLabel(f.rang), sub: f.classe ? 'Parmi les classés' : 'Non classé' },
     {
       label: 'Progression',
       value: deltaLabel(f.progression),
-      icon: 'trending-up',
-      t: progTone(f.progression),
+      t: f.progression ? progTone(f.progression) : undefined,
       sub: !f.classe
         ? 'Non classé'
         : f.progression == null
@@ -69,6 +38,16 @@ function toStats(f: Fiche): Stat[] {
   ];
 }
 
+const identite = (f: Fiche) =>
+  [
+    catLabel(f.categorie),
+    f.sexe ? (SEXE_LABEL[f.sexe] ?? f.sexe).toLowerCase() : null,
+    f.type_licence ? (f.type_licence === 'non_licencie' ? 'non licencié' : `licence ${TYPE_LABEL[f.type_licence].toLowerCase()}`) : null,
+    f.licence ? `n° ${f.licence}` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
 export default function JoueurScreen() {
   const { id, nom } = useLocalSearchParams<{ id: string; nom?: string }>();
   const { fiche, isLoad, isReady, isGone, err, retry, isRefresh, refresh } = useFiche(id);
@@ -76,7 +55,7 @@ export default function JoueurScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption="Fiche joueur" title={title} />
+      <Header back sub={fiche ? identite(fiche) : undefined} title={title} />
       {fiche ? (
         <ScrollView
           contentContainerStyle={s.body}
@@ -94,27 +73,9 @@ export default function JoueurScreen() {
 
 function Body({ f }: { f: Fiche }) {
   const router = useRouter();
-  const hasTags = !!f.licence || !!f.type_licence || !f.classe;
 
   return (
     <>
-      <Card style={[gs.row, s.hero]}>
-        <Avatar name={`${f.prenom} ${f.nom}`} size={56} />
-        <View style={[gs.fill, s.who]}>
-          <Text style={txt.h2} numberOfLines={1}>
-            {catLabel(f.categorie) ?? 'Catégorie non renseignée'}
-          </Text>
-          {!!f.sexe && <Text style={txt.sub}>{SEXE_LABEL[f.sexe] ?? f.sexe}</Text>}
-          {hasTags && (
-            <View style={[gs.row, s.tags]}>
-              {!!f.licence && <Badge label={`Licence ${f.licence}`} tone="muted" icon="card-outline" />}
-              {!!f.type_licence && <Badge label={TYPE_LABEL[f.type_licence]} tone="accent" />}
-              {!f.classe && <Badge label="Non classé" tone="muted" />}
-            </View>
-          )}
-        </View>
-      </Card>
-
       {!f.actif && (
         <Notice
           tone="live"
@@ -123,90 +84,112 @@ function Body({ f }: { f: Fiche }) {
         />
       )}
 
-      <StatGrid stats={toStats(f)} />
+      <Section
+        title="À la FFTT"
+        sub={f.points != null || f.fftt_id ? (f.maj ? sourceFFTT(f.maj) : 'Données FFTT momentanément indisponibles') : undefined}
+      >
+        <StatGrid stats={toStats(f)} />
+        {!!f.fftt_id && (
+          <List>
+            <Row
+              icon="stats-chart-outline"
+              label="Fiche complète"
+              sub="Parcours, forme du moment, bête noire, parties, rangs"
+              onPress={() =>
+                router.push({
+                  pathname: '/public/joueur/[id]',
+                  params: { id: f.fftt_id ?? '', nom: `${f.prenom} ${f.nom}` },
+                })
+              }
+            />
+            <Row
+              icon="git-compare-outline"
+              label="Prévoir un match"
+              sub="Ses chances contre un joueur du club ou un adversaire"
+              onPress={() => router.push({ pathname: '/public/duel', params: { a: f.fftt_id ?? '' } })}
+            />
+          </List>
+        )}
+      </Section>
 
-      {(f.points != null || !!f.fftt_id) && (
-        <Text style={[txt.sub, txt.num, s.source]}>{f.maj ? sourceFFTT(f.maj) : 'Données FFTT indisponibles'}</Text>
-      )}
-
-      {!!f.fftt_id && (
-        <Group title="FFTT">
-          <Row
-            icon="stats-chart-outline"
-            t="primary"
-            label="Fiche FFTT"
-            sub="Points par phase, parties de la saison, rangs"
-            onPress={() =>
-              router.push({
-                pathname: '/public/joueur/[id]',
-                params: { id: f.fftt_id ?? '', nom: `${f.prenom} ${f.nom}` },
-              })
-            }
-          />
-        </Group>
-      )}
-
-      {f.assiduite !== undefined && <AssidCard a={f.assiduite} />}
+      {f.assiduite !== undefined && <Presence a={f.assiduite} p={f.presences ?? null} />}
 
       {!!f.equipes.length && (
-        <Group title="Championnat · saison en cours">
+        <Group title="Championnat cette saison" isFull>
           {f.equipes.map(e => (
             <Row
               key={e.id}
-              icon="people-circle-outline"
-              t="primary"
               label={e.nom}
-              sub={[`Phase ${e.phase}`, e.division, e.titulaire === null ? 'en renfort' : null, plural(e.rencontres, 'rencontre')]
-                .filter(Boolean)
-                .join(' · ')}
+              sub={[`Phase ${e.phase}`, e.division, e.titulaire === null ? 'en renfort' : null].filter(Boolean).join(', ')}
+              right={<Text style={[txt.sub, txt.num]}>{plural(e.rencontres, 'rencontre')}</Text>}
+              onPress={() => router.push({ pathname: '/equipe/[id]', params: { id: String(e.id) } })}
             />
           ))}
         </Group>
       )}
 
       {f.tournois.length ? (
-        <Group title="Tournois joués">
+        <Group title="Tournois du club" isFull>
           {f.tournois.map(t => (
             <Row
               key={t.id}
-              icon="trophy-outline"
-              t="accent"
               label={t.nom}
               sub={dateLabel(t.date)}
-              right={t.place ? <Badge label={placeLabel(t.place)} tone={t.place <= 3 ? 'live' : 'muted'} /> : <StatusBadge status={t.status} />}
+              right={
+                t.place ? (
+                  <Text style={[txt.h3, txt.num, t.place === 1 && { color: tone.live.fg }]}>{placeLabel(t.place)}</Text>
+                ) : (
+                  <StatusBadge status={t.status} />
+                )
+              }
+              onPress={() => router.push({ pathname: '/tournoi/[id]', params: { id: String(t.id) } })}
             />
           ))}
         </Group>
       ) : (
-        <Section title="Tournois joués">
-          <Card>
-            <Text style={[txt.sub, s.none]}>Aucun tournoi interne joué pour l’instant.</Text>
-          </Card>
+        <Section title="Tournois du club">
+          <Text style={txt.sub}>Aucun tournoi interne joué pour l’instant.</Text>
         </Section>
       )}
     </>
   );
 }
 
-function AssidCard({ a }: { a: Assid | null }) {
-  const t = a ? assidTone(a.pourcentage) : 'muted';
+const detailOf = (p: PresencesJoueur) =>
+  [
+    plural(p.present, 'présence'),
+    p.absent_prevenu ? plural(p.absent_prevenu, 'absence prévenue', 'absences prévenues') : null,
+    p.absent ? plural(p.absent, 'absence') : null,
+    p.sans_reponse ? `${p.sans_reponse} sans réponse` : null,
+    p.blesse ? `${plural(p.blesse, 'séance')} blessé` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+function Presence({ a, p }: { a: Assid | null; p: PresencesJoueur | null }) {
+  const motifs = Object.entries(p?.motifs ?? {}) as [Motif, number][];
+  if (!a) {
+    return (
+      <Section title="Présence aux entraînements">
+        <Text style={txt.sub}>Aucune présence pointée pour l’instant.</Text>
+      </Section>
+    );
+  }
   return (
-    <Section title="Assiduité">
-      <Card style={s.assid}>
-        {a ? (
-          <>
-            <View style={gs.between}>
-              <Text style={[txt.h1, txt.num, { color: tone[t].fg }]}>{a.pourcentage}%</Text>
-              <Text style={[txt.sub, txt.num]}>
-                {a.present}/{a.total} séances
-              </Text>
-            </View>
-            <View style={s.track}>
-              <View style={[s.fill, { width: `${a.pourcentage}%`, backgroundColor: tone[t].fg }]} />
-            </View>
-          </>
-        ) : (
-          <Text style={[txt.sub, s.none]}>Aucune présence pointée pour l’instant.</Text>
+    <Section title="Présence aux entraînements">
+      <Card style={s.card}>
+        <View style={[gs.row, s.taux]}>
+          <Text style={[txt.h1, txt.num, { color: tone[assidTone(a.pourcentage)].fg }]}>{a.pourcentage} %</Text>
+          <Text style={[txt.sub, txt.num, gs.fill]}>
+            {p ? detailOf(p) : `${a.present} présences sur ${plural(a.total, 'séance')}`}
+          </Text>
+        </View>
+        {!!p && p.mois.length > 1 && <MonthBars mois={p.mois} />}
+        {!!motifs.length && (
+          <View style={s.motifs}>
+            <Text style={txt.body}>Motifs donnés</Text>
+            <CountBars title="Motifs d’absence" data={motifs.map(([k, n]) => ({ label: MOTIF_LABEL[k], n }))} />
+          </View>
         )}
       </Card>
     </Section>
@@ -222,13 +205,8 @@ const GONE = (
 );
 
 const s = StyleSheet.create({
-  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.lg },
-  hero: { gap: sp.md },
-  who: { gap: sp.xs },
-  tags: { gap: sp.sm, flexWrap: 'wrap', marginTop: sp.xs },
-  none: { textAlign: 'center', paddingVertical: sp.md },
-  source: { textAlign: 'center', marginTop: -sp.sm },
-  assid: { gap: sp.md },
-  track: { height: 6, borderRadius: rad.full, backgroundColor: C.border, overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: rad.full },
+  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.xl },
+  card: { gap: sp.lg },
+  taux: { gap: sp.md },
+  motifs: { gap: sp.sm },
 });

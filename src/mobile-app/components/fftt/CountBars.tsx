@@ -26,9 +26,9 @@ export function CountBars({ title, data }: Props) {
 const s = StyleSheet.create({
   wrap: { gap: sp.sm },
   row: { gap: sp.md },
-  lab: { width: 72, textAlign: 'right' },
+  lab: { width: 96, textAlign: 'right' },
   track: { gap: sp.sm, paddingRight: sp.xxl },
   bar: { height: 14, backgroundColor: C.primary, borderTopRightRadius: rad.xs, borderBottomRightRadius: rad.xs },
-  val: { color: C.textMain, fontWeight: '700' },
+  val: { color: C.textMain, fontWeight: '600' },
   none: { color: C.textMuted },
 });

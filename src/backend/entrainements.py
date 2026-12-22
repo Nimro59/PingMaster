@@ -232,17 +232,36 @@ def par_joueur(lignes: Iterable[Pointage]) -> Dict[int, List[Pointage]]:
     return res
 
 
-def assiduites(cursor, club_id: int, joueur_id: Optional[int] = None) -> Dict[int, dict]:
-    """{joueur_id: {total, present, pourcentage}} sur la saison en cours (classement, fiches)."""
+def par_mois(lignes: Iterable[Pointage]) -> List[dict]:
+    res: Dict[str, List[Pointage]] = defaultdict(list)
+    for p in lignes:
+        res[p.date[:7]].append(p)
+    return [{"mois": m, "seances": len({p.seance_id for p in ps}), "pourcentage": (taux(ps) or {}).get("pourcentage")}
+            for m, ps in sorted(res.items())]
+
+
+def motifs(lignes: Iterable[Pointage]) -> Dict[str, int]:
+    """Motifs des absences prévenues et des blessures."""
+    return dict(Counter(p.motif for p in lignes if p.motif and p.statut in ("absent_prevenu", "blesse")))
+
+
+def de_la_saison(cursor, club_id: int) -> Dict[int, List[Pointage]]:
     t = maintenant()
-    lignes = pointages(cursor, club_id, bornes(saison(t.date()))[0], t)
-    res = {}
-    for jid, ps in par_joueur(lignes).items():
-        if joueur_id is None or jid == joueur_id:
-            v = taux(ps)
-            if v:
-                res[jid] = v
-    return res
+    return par_joueur(pointages(cursor, club_id, bornes(saison(t.date()))[0], t))
+
+
+def assiduites(cursor, club_id: int) -> Dict[int, dict]:
+    """{joueur_id: {total, present, pourcentage}} sur la saison en cours (classement)."""
+    return {jid: v for jid, ps in de_la_saison(cursor, club_id).items() if (v := taux(ps))}
+
+
+def assiduite_de(cursor, club_id: int, joueur_id: int) -> Tuple[Optional[dict], Optional[dict]]:
+    """Fiche d'un joueur, sur la saison en cours : (taux, détail de ses présences par statut, par mois et par motif)."""
+    ps = de_la_saison(cursor, club_id).get(joueur_id)
+    if not ps:
+        return None, None
+    c = Counter(p.statut for p in ps)
+    return taux(ps), {**{k: c[k] for k in (*STATUTS, SANS_REPONSE)}, "mois": par_mois(ps), "motifs": motifs(ps)}
 
 
 def generer_clubs() -> int:

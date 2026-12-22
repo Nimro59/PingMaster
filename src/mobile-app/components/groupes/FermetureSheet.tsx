@@ -85,7 +85,6 @@ export function FermetureSheet({ visible, groupes, onSave, onClose }: Props) {
         </View>
         <Row
           icon="notifications-outline"
-          t="primary"
           label="Prévenir les groupes"
           sub="Notification aux joueurs et aux parents"
           right={<Toggle value={prevenir} onChange={setPrevenir} label="Prévenir les groupes" />}
@@ -94,7 +93,6 @@ export function FermetureSheet({ visible, groupes, onSave, onClose }: Props) {
         {!!err && du.length >= 8 && <Notice text={err} tone="live" />}
         <Btn
           label="Fermer ces jours-là"
-          icon="close-circle-outline"
           size="lg"
           isLoad={isLoad}
           disabled={!!err || !motif.trim()}

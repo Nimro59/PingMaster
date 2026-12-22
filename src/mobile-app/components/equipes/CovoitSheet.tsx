@@ -73,7 +73,7 @@ export function CovoitSheet({ visible, onSave, onClose }: Props) {
         </View>
         <Input label="Un mot" placeholder="Retour vers 19 h…" value={mot} onChangeText={setMot} maxLength={200} />
         {!!err && <Notice text={err} tone="live" />}
-        <Btn label="Proposer" icon="car-outline" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
+        <Btn label="Proposer" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
       </ScrollView>
     </Sheet>
   );

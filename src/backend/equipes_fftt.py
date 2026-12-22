@@ -27,6 +27,7 @@ from import_licencies import cle_licence
 
 FEUILLE = ("renc_id", "is_retour", "phase", "res_1", "res_2", "equip_1", "equip_2", "equip_id1", "equip_id2",
            "clubnum_1", "clubnum_2")
+POULE = ("rang", "equipe", "joue", "pts", "vic", "nul", "def", "pf", "pg", "pp", "ga")
 ATTENDU, JOURS_ATTENTE = timedelta(hours=3), 3
 ABREGES = {"nationale": "N", "prenationale": "PN", "regionale": "R", "preregionale": "PR", "departementale": "D"}
 
@@ -114,9 +115,53 @@ def cote(x: dict, e: dict) -> Optional[str]:
 
 
 def classement_de(r: dict) -> dict:
-    return {"rang": entier(r.get("clt")), "equipe": " ".join((r.get("equipe") or "").split()),
-            **{k: entier(r.get(k)) for k in ("joue", "pts", "vic", "nul", "def", "pf", "pg", "pp")},
+    """Une équipe au classement de sa poule ; ga : goal-average, parties gagnées moins parties perdues."""
+    n = {k: entier(r.get(k)) for k in ("joue", "pts", "vic", "nul", "def", "pf", "pg", "pp")}
+    return {"rang": entier(r.get("clt")), "equipe": " ".join((r.get("equipe") or "").split()), **n,
+            "ga": n["pg"] - n["pp"] if n["pg"] is not None and n["pp"] is not None else None,
             "idequipe": r.get("idequipe") or "", "numero": r.get("numero") or ""}
+
+
+def _direct(ex: Sequence[dict], rencontres: Sequence[dict]) -> Optional[List[int]]:
+    """Points-rencontre (3, 2, 1) de chaque équipe dans les seules rencontres entre elles ; None si aucune n'est jouée."""
+    noms = [cle(c["equipe"]) for c in ex]
+    entre = [x for x in rencontres if x["jouee"] and cle(x["a"]) in noms and cle(x["b"]) in noms]
+    points = dict.fromkeys(noms, 0)
+    for x in entre:
+        for ici, sien, autre in ((x["a"], x["score_a"], x["score_b"]), (x["b"], x["score_b"], x["score_a"])):
+            points[cle(ici)] += 3 if sien > autre else 2 if sien == autre else 1
+    return [points[n] for n in noms] if entre else None
+
+
+def egalites(classement_: Sequence[dict], rencontres: Sequence[dict]) -> List[dict]:
+    """Équipes à égalité de points et règle qui les départage (règlements sportifs de la FFTT, I.202). « parties » : le
+    quotient des parties gagnées et perdues dans toute la poule, si toutes les parties d'une rencontre sont jouées
+    (I.202.2) ; « directe » : les rencontres entre elles, si une rencontre s'arrête au score acquis (I.202.1). L'ordre de
+    la FFTT fait foi : None si aucune des deux règles ne le retrouve."""
+    totaux = Counter(x["score_a"] + x["score_b"] for x in rencontres if x["jouee"])
+    # Un forfait d'équipe peut fausser le total d'une rencontre : huit sur dix au moins doivent avoir le même
+    toutes = any(t >= 9 and n >= 0.8 * sum(totaux.values()) for t, n in totaux.items())
+    res = []
+    for pts in sorted({c["pts"] for c in classement_ if c["pts"] and c["joue"]}, reverse=True):
+        ex = [c for c in classement_ if c["pts"] == pts]
+        if len(ex) < 2:
+            continue
+        quotients = [(c["pg"] or 0) / c["pp"] if c["pp"] else math.inf for c in ex]
+        direct = _direct(ex, rencontres)
+        regle = "parties" if toutes and _decroit(quotients) else "directe" if direct and _decroit(direct) else None
+        res.append({"pts": pts, "equipes": [c["equipe"] for c in ex], "regle": regle})
+    return res
+
+
+def _decroit(v: Sequence[float]) -> bool:
+    return all(a > b for a, b in zip(v, v[1:]))
+
+
+def place_de(classement_: Sequence[dict], ligne: Optional[dict], egalites_: Sequence[dict]) -> dict:
+    """Place d'une équipe dans sa poule ; egalite : autres équipes au même total de points, regle : ce qui les départage."""
+    ex = next((x for x in egalites_ if ligne and ligne["equipe"] in x["equipes"]), None)
+    return {**{k: ligne[k] if ligne else None for k in ("rang", "pts", "ga")},
+            "egalite": len(ex["equipes"]) - 1 if ex else 0, "regle": ex["regle"] if ex else None, "equipes": len(classement_)}
 
 
 def _points(v: Optional[str]) -> Optional[int]:
@@ -409,8 +454,11 @@ def officiel(cursor, club_id: int, ctx) -> Officiel:
     a_lire: Dict[int, Dict[str, str]] = {}
     for app_id, e in liens.items():
         clas = c2.get(_cle(demande(e, "classement")))
-        eqs[app_id] = {"cle": e["cle"], "classement": None if clas is None else _classement(clas), "idequipe": e["idequipe"]}
-        for x in _rencontres(c2.get(_cle(demande(e)), [])):
+        toutes = _rencontres(c2.get(_cle(demande(e)), []))
+        lignes = None if clas is None else _classement(clas)
+        eqs[app_id] = {"cle": e["cle"], "classement": lignes, "idequipe": e["idequipe"],
+                       "egalites": egalites(lignes or [], toutes), "parties": _parties(toutes)}
+        for x in toutes:
             s = cote(x, e)
             r = ctx.par_journee.get((app_id, x["journee"])) if s else None
             if r is None:
@@ -453,13 +501,17 @@ def appliquer(ctx, off: Officiel):
 # ---------------------------------------------------------------------------
 # Synchronisation des équipes et du calendrier de l'app
 # ---------------------------------------------------------------------------
-def _nb_joueurs(rencontres: Sequence[dict]) -> int:
-    """Joueurs par équipe d'après le nombre de parties d'une rencontre : 10 (3 joueurs), 14 (4), 18 et plus (6)."""
+def _parties(rencontres: Sequence[dict]) -> Optional[int]:
+    """Nombre de parties le plus courant des rencontres jouées ; None tant qu'aucune ne l'est."""
     totaux = Counter(x["score_a"] + x["score_b"] for x in rencontres if x["jouee"])
-    if not totaux:
-        return 4
-    t = totaux.most_common(1)[0][0]
-    return 3 if t <= 10 else 4 if t <= 14 else 6
+    return totaux.most_common(1)[0][0] if totaux else None
+
+
+def _nb_joueurs(rencontres: Sequence[dict]) -> Optional[int]:
+    """Joueurs par équipe d'après le nombre de parties d'une rencontre (règlements sportifs, I.203) : 10 au plus
+    (3 joueurs), 14 ou 18 (4), 20 (6)."""
+    t = _parties(rencontres)
+    return None if t is None else 3 if t <= 10 else 4 if t <= 18 else 6
 
 
 def synchroniser(cursor, club_id: int, appliquer_: bool) -> dict:
@@ -483,7 +535,7 @@ def synchroniser(cursor, club_id: int, appliquer_: bool) -> dict:
     vues = set()
     for e in eqs:
         if not e["championnat"] or not e["numero"] or e["phase"] not in (1, 2):
-            res["autres"].append(f"{e['libelle']} · {e['epreuve']}")
+            res["autres"].append(f"{e['libelle']} ({e['epreuve']})")
             continue
         cle_eq = (e["championnat"], e["numero"], e["phase"])
         if cle_eq in vues:
@@ -499,7 +551,10 @@ def synchroniser(cursor, club_id: int, appliquer_: bool) -> dict:
                        "AND numero = ?", (club_id, saison, e["phase"], e["championnat"], e["numero"]))
         app = one(cursor)
         nom = app["nom"] if app else f"{club} {e['numero']}" + (" F" if e["championnat"] == "feminin" else "")
-        change = bool(app and (app["division"], app["poule"]) != (e["division"], e["poule"]))
+        nb = _nb_joueurs(toutes)
+        # Une équipe de 4 qui joue 18 parties était créée avec 6 joueurs avant le lot 14
+        joueurs = 4 if app and app["nb_joueurs"] == 6 and nb == 4 else app["nb_joueurs"] if app else None
+        change = bool(app and (app["division"], app["poule"], app["nb_joueurs"]) != (e["division"], e["poule"], joueurs))
         res["equipes"].append({"equipe": nom, "phase": e["phase"], "championnat": e["championnat"],
                                "division": e["division"], "poule": e["poule"], "nouvelle": app is None, "modifiee": change})
         existantes: Dict[int, dict] = {}
@@ -508,10 +563,10 @@ def synchroniser(cursor, club_id: int, appliquer_: bool) -> dict:
             existantes = {r["journee"]: r for r in rows(cursor)}
         if appliquer_:
             if app is None:
-                app = {"id": _creer_equipe(cursor, club_id, saison, e, nom, _nb_joueurs(toutes), maj)}
+                app = {"id": _creer_equipe(cursor, club_id, saison, e, nom, nb, maj)}
             elif change:
-                cursor.execute("UPDATE equipes SET division = ?, poule = ?, maj_le = ? WHERE id = ?",
-                               (e["division"], e["poule"], maj, app["id"]))
+                cursor.execute("UPDATE equipes SET division = ?, poule = ?, nb_joueurs = ?, maj_le = ? WHERE id = ?",
+                               (e["division"], e["poule"], joueurs, maj, app["id"]))
         for x in siennes:
             dom = cote(x, e) == "a"
             adversaire = (x["b"] if dom else x["a"])[:80] or "Exempt"
@@ -544,17 +599,18 @@ def synchroniser(cursor, club_id: int, appliquer_: bool) -> dict:
     return res
 
 
-def _creer_equipe(cursor, club_id: int, saison: str, e: dict, nom: str, nb: int, maj: str) -> int:
-    """Capitaine et effectif (joueurs actifs) de l'équipe de même numéro à la phase précédente."""
+def _creer_equipe(cursor, club_id: int, saison: str, e: dict, nom: str, nb: Optional[int], maj: str) -> int:
+    """Capitaine et effectif (joueurs actifs) de l'équipe de même numéro à la phase précédente ; son nombre de joueurs
+    aussi, tant qu'aucune rencontre jouée ne le donne."""
     a = int(saison[:4])
     source = (saison, 1) if e["phase"] == 2 else (f"{a - 1}-{a}", 2)
-    cursor.execute("SELECT id, capitaine_id FROM equipes WHERE club_id = ? AND saison = ? AND phase = ? AND championnat = ? "
-                   "AND numero = ?", (club_id, *source, e["championnat"], e["numero"]))
+    cursor.execute("SELECT id, capitaine_id, nb_joueurs FROM equipes WHERE club_id = ? AND saison = ? AND phase = ? "
+                   "AND championnat = ? AND numero = ?", (club_id, *source, e["championnat"], e["numero"]))
     prec = one(cursor)
     eid = insert(cursor, "INSERT INTO equipes (club_id, saison, phase, championnat, numero, nom, division, poule, "
                          "nb_joueurs, capitaine_id, maj_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                 (club_id, saison, e["phase"], e["championnat"], e["numero"], nom, e["division"], e["poule"], nb,
-                  prec["capitaine_id"] if prec else None, maj))
+                 (club_id, saison, e["phase"], e["championnat"], e["numero"], nom, e["division"], e["poule"],
+                  nb or (prec["nb_joueurs"] if prec else None) or 4, prec["capitaine_id"] if prec else None, maj))
     if prec:
         cursor.execute("INSERT INTO equipe_joueurs (equipe_id, joueur_id, titulaire) SELECT ?, ej.joueur_id, ej.titulaire "
                        "FROM equipe_joueurs ej JOIN joueurs j ON j.id = ej.joueur_id WHERE ej.equipe_id = ? AND j.actif = 1",
@@ -573,9 +629,9 @@ def prevenir(cursor, club_id: int, rencontre_ids: Sequence[int]) -> List[Tuple[L
         cursor.execute("SELECT joueur_id FROM compositions WHERE rencontre_id = ? AND statut <> 'decline'", (rid,))
         comptes = champ.comptes_de(cursor, [x[0] for x in cursor.fetchall()])
         if r and comptes:
-            res.append((comptes, f"Rencontre modifiée · {r['equipe']}",
+            res.append((comptes, f"Rencontre modifiée : {r['equipe']}",
                         f"J{r['journee']} contre {r['adversaire']}, {push.quand(date.fromisoformat(r['date']), r['heure'])}"
-                        + (f" · {r['lieu']}" if r["lieu"] else "") + " (calendrier FFTT).", rid))
+                        + (f", {r['lieu']}" if r["lieu"] else "") + " (calendrier FFTT).", rid))
     return res
 
 

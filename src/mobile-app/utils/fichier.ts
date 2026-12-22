@@ -6,6 +6,8 @@ import { fail } from '@/hooks/useApi';
 export type Fichier = DocumentPickerAsset;
 
 const MAX_OCTETS = 1_000_000;
+const DOSSIER = 'Enregistrement impossible dans ce dossier : choisis-en un autre.';
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const TROP_GROS = 'Fichier trop volumineux (1 Mo au maximum).';
 
 // Any type: Android greys out some CSV files behind a MIME filter, and the server reads the format from the content.
@@ -45,24 +47,46 @@ export function toForm(a: Fichier) {
   return form;
 }
 
+function download(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+const isCancel = (e: unknown) => String(e).toLowerCase().includes('cancel');
+
+// A spreadsheet received in base64, saved where the user chooses; false when they cancel.
+export async function saveXlsx(name: string, b64: string): Promise<boolean> {
+  if (Platform.OS === 'web') {
+    download(name, new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: XLSX }));
+    return true;
+  }
+  try {
+    const dir = await Directory.pickDirectoryAsync();
+    dir.createFile(name, XLSX).write(b64, { encoding: 'base64' });
+  } catch (e) {
+    if (isCancel(e)) return false;
+    throw fail(DOSSIER, 0);
+  }
+  return true;
+}
+
 // Android: the user picks the folder (Downloads, Drive…). Without the folder picker, the system share sheet, except
 // for a file that must not end up in a chat (isPrivate). Web: a browser download. false when the user cancels.
 export async function saveText(name: string, text: string, mime = 'text/csv', isPrivate = false): Promise<boolean> {
   if (Platform.OS === 'web') {
-    const url = URL.createObjectURL(new Blob([text], { type: mime }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(url);
+    download(name, new Blob([text], { type: mime }));
     return true;
   }
   try {
     const dir = await Directory.pickDirectoryAsync();
     dir.createFile(name, mime).write(text);
   } catch (e) {
-    if (String(e).toLowerCase().includes('cancel')) return false;
-    if (isPrivate) throw fail('Enregistrement impossible dans ce dossier : choisis-en un autre.', 0);
+    if (isCancel(e)) return false;
+    if (isPrivate) throw fail(DOSSIER, 0);
     await Share.share({ title: name, message: text });
   }
   return true;

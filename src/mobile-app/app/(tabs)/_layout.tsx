@@ -14,7 +14,7 @@ const TABS: { name: string; title: string; icon: IconName; on: IconName }[] = [
   { name: 'seances', title: 'Séances', icon: 'fitness-outline', on: 'fitness' },
   { name: 'equipes', title: 'Équipes', icon: 'people-circle-outline', on: 'people-circle' },
   { name: 'stats', title: 'Stats', icon: 'stats-chart-outline', on: 'stats-chart' },
-  { name: 'settings', title: 'Réglages', icon: 'settings-outline', on: 'settings' },
+  { name: 'menu', title: 'Menu', icon: 'grid-outline', on: 'grid' },
 ];
 
 export default function TabLayout() {

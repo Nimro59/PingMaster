@@ -1,95 +1,60 @@
 import { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { MEDAL } from '@/components/club/Podium';
-import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
-import { C, rad, sp, tone, txt, type Tone } from '@/constants/theme';
-import { assidTone, progTone, type Ranked, type Tri } from '@/hooks/useStats';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { edge } from '@/components/ui/Group';
+import { C, gs, sp, tone, txt, type Tone } from '@/constants/theme';
+import { progTone, type Ranked, type Tri } from '@/hooks/useStats';
 import { catLabel, deltaLabel, ptsLabel } from '@/utils/fmt';
 
-type Props = {
-  p: Ranked;
-  tri: Tri;
-  onPress: (p: Ranked) => void;
-};
+type Props = { p: Ranked; tri: Tri; i: number; n: number; onPress: (p: Ranked) => void };
 
-type Look = { main: string; t: Tone; sub: string | null; subTone?: Tone };
+type Look = { main: string; t?: Tone; sub: string | null; subTone?: Tone };
 
 function lookOf(p: Ranked, tri: Tri): Look {
-  const prog = p.progression == null ? null : deltaLabel(p.progression);
-  if (tri === 'prog') {
-    return { main: deltaLabel(p.val), t: progTone(p.val), sub: ptsLabel(p.points, true) };
-  }
+  if (tri === 'prog') return { main: deltaLabel(p.val), t: progTone(p.val), sub: ptsLabel(p.points, true) };
   if (tri === 'assid') {
     const a = p.assiduite;
-    return a
-      ? { main: `${a.pourcentage}%`, t: assidTone(a.pourcentage), sub: `${a.present}/${a.total} séances` }
-      : { main: '—', t: 'muted', sub: null };
+    return { main: a ? `${a.pourcentage} %` : '–', sub: a ? `${a.present} sur ${a.total} séances` : null };
   }
   return {
-    main: ptsLabel(p.points, true),
-    t: 'primary',
-    sub: prog,
+    main: ptsLabel(p.points),
+    sub: p.progression == null ? null : deltaLabel(p.progression),
     subTone: progTone(p.progression),
   };
 }
 
-export const PlayerRow = memo(function PlayerRow({ p, tri, onPress }: Props) {
-  const { rank } = p;
-  const rankColor = rank <= 3 ? tone[MEDAL[rank - 1]].fg : C.textMuted;
+// Row i of the n in the ranking.
+export const PlayerRow = memo(function PlayerRow({ p, tri, i, n, onPress }: Props) {
   const look = lookOf(p, tri);
-  const meta = [catLabel(p.categorie), p.clt != null && `Clt ${p.clt}`].filter(Boolean).join(' · ');
-  const assid = tri === 'assid' ? p.assiduite : null;
-
+  const meta = [catLabel(p.categorie), p.clt != null && `classé ${p.clt}`].filter(Boolean).join(', ');
   return (
-    <Card pad={sp.md} onPress={() => onPress(p)} style={s.row}>
-      <Text style={[txt.body, s.rank, txt.num, { color: rankColor }]}>{rank}</Text>
-      <Avatar name={`${p.prenom} ${p.nom}`} size={36} />
-      <View style={s.mid}>
+    <Pressable
+      onPress={() => onPress(p)}
+      accessibilityRole="button"
+      style={({ pressed }) => [edge(i, n), gs.row, s.row, pressed && s.pressed]}
+    >
+      <Text style={[txt.h3, txt.num, s.rank, p.rank <= 3 && s.top]}>{p.rank}</Text>
+      <View style={gs.fill}>
         <Text style={txt.body} numberOfLines={1}>
-          {p.nom.toUpperCase()} {p.prenom}
+          {p.prenom} {p.nom.toUpperCase()}
         </Text>
         {!!meta && (
-          <Text style={[txt.sub, s.line, s.muted, txt.num]} numberOfLines={1}>
+          <Text style={[txt.sub, txt.num]} numberOfLines={1}>
             {meta}
           </Text>
         )}
       </View>
       <View style={s.side}>
-        <Badge label={look.main} tone={look.t} style={s.badge} />
-        {!!assid && (
-          <View style={s.track}>
-            <View style={[s.fill, { width: `${assid.pourcentage}%`, backgroundColor: tone[look.t].fg }]} />
-          </View>
-        )}
-        {!!look.sub && (
-          <Text
-            style={[txt.sub, s.line, txt.num, { color: look.subTone ? tone[look.subTone].fg : C.textMuted }]}
-            numberOfLines={1}
-          >
-            {look.sub}
-          </Text>
-        )}
+        <Text style={[txt.h3, txt.num, !!look.t && { color: tone[look.t].fg }]}>{look.main}</Text>
+        {!!look.sub && <Text style={[txt.sub, txt.num, !!look.subTone && { color: tone[look.subTone].fg }]}>{look.sub}</Text>}
       </View>
-    </Card>
+    </Pressable>
   );
 });
 
 const s = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: sp.md,
-    minHeight: 72,
-    marginBottom: sp.sm,
-  },
-  rank: { width: 24, textAlign: 'center', fontWeight: '800' },
-  mid: { flex: 1, gap: sp.xs },
-  muted: { color: C.textMuted },
-  side: { minWidth: 88, alignItems: 'flex-end', gap: sp.xs },
-  badge: { alignSelf: 'flex-end' },
-  line: { fontSize: 12, lineHeight: 14 },
-  track: { width: 56, height: 4, borderRadius: rad.full, backgroundColor: C.border, overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: rad.full },
+  row: { gap: sp.md, minHeight: 60, paddingHorizontal: sp.lg, paddingVertical: sp.sm },
+  pressed: { backgroundColor: C.bgElevated },
+  rank: { width: 28, color: C.textSub },
+  top: { color: C.live },
+  side: { alignItems: 'flex-end' },
 });

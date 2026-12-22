@@ -1,4 +1,5 @@
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
+import { useFonts } from 'expo-font';
 import * as NavigationBar from 'expo-navigation-bar';
 import { Stack, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -7,7 +8,7 @@ import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import 'react-native-reanimated';
 import { Btn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
-import { C } from '@/constants/theme';
+import { C, FONTS } from '@/constants/theme';
 import { usePush } from '@/hooks/usePush';
 import { SessionProvider, useSession } from '@/hooks/useSession';
 import { isWeb } from '@/utils/web';
@@ -45,6 +46,10 @@ export default function RootLayout() {
   const { width } = useWindowDimensions();
   const isWide = isWeb && width > 720;
 
+  // Shipped with the app: a few milliseconds. Without them, the system font takes over.
+  const [isFont, fontErr] = useFonts(FONTS);
+  if (!isFont && !fontErr && !isWeb) return <View style={s.shell} />;
+
   return (
     <SessionProvider>
       <ThemeProvider value={navTheme}>
@@ -81,7 +86,7 @@ function RootStack() {
             icon="cloud-offline-outline"
             title="Serveur injoignable"
             sub={err}
-            action={<Btn label="Réessayer" icon="refresh" variant="secondary" onPress={refresh} />}
+            action={<Btn label="Réessayer" variant="secondary" onPress={refresh} />}
           />
         ) : (
           <Loader label="Connexion au club…" />
@@ -95,6 +100,8 @@ function RootStack() {
       <Stack.Protected guard={isAuth && !isMdp}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="actus" />
+        <Stack.Screen name="agenda" />
         <Stack.Screen name="chat" />
         <Stack.Screen name="canal/[id]" />
         <Stack.Screen name="annuaire" />
@@ -109,7 +116,9 @@ function RootStack() {
         <Stack.Screen name="scoreboard" />
         <Stack.Screen name="qui" />
         <Stack.Screen name="compte" />
+        <Stack.Screen name="reglages" />
         <Stack.Screen name="admin" />
+        <Stack.Screen name="securite" />
         <Stack.Screen name="notifications" />
         <Stack.Screen name="seance/[id]" />
         <Stack.Screen name="groupes" />
@@ -139,6 +148,7 @@ function RootStack() {
       <Stack.Screen name="public/equipe/[id]" />
       <Stack.Screen name="public/adversaire/[id]" />
       <Stack.Screen name="public/bilan" />
+      <Stack.Screen name="public/duel" />
       <Stack.Screen name="public/rencontre/[id]" />
       <Stack.Screen name="public/criterium" />
       <Stack.Screen name="public/criterium/[id]" />

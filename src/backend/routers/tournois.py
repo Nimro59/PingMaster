@@ -423,7 +423,7 @@ def _terminer(cursor, t: dict):
     club = cursor.fetchone()
     cursor.execute("INSERT INTO posts (club_id, auteur, titre, contenu, type, important, cle) VALUES (?, ?, ?, ?, "
                    "'tournoi', 0, ?) ON CONFLICT (cle) DO UPDATE SET titre = excluded.titre, contenu = excluded.contenu",
-                   (t["club_id"], (club[0] if club else "") or "Tournoi", f"Résultats · {t['nom']}", contenu,
+                   (t["club_id"], (club[0] if club else "") or "Tournoi", f"Résultats : {t['nom']}", contenu,
                     _cle_annonce(t)))
 
 
@@ -587,7 +587,7 @@ def _appeler(cursor, t: dict, matchs: List[dict], m: dict, table: int, occupes: 
 def _contexte(m: dict) -> str:
     if m["poule"] not in TABLEAUX:
         return f"poule {m['poule']}"
-    return m["tour"] if m["poule"] == TABLEAU else f"consolante · {m['tour']}"
+    return m["tour"] if m["poule"] == TABLEAU else f"consolante, {m['tour']}"
 
 
 def _court(p: dict) -> str:
@@ -602,7 +602,7 @@ def _court(p: dict) -> str:
 
 
 def _prevenir(taches: BackgroundTasks, cursor, t: dict, appeles: List[dict]):
-    """« Table 3 · Léa M. » aux comptes des joueurs appelés (eux-mêmes, leurs parents) et de l'arbitre."""
+    """« Table 3 : Léa M. » aux comptes des joueurs appelés (eux-mêmes, leurs parents) et de l'arbitre."""
     if not appeles:
         return
     inscrits = {p["id"]: {**p, "nom": _court(p)} for p in _inscrits(cursor, t["id"])}
@@ -616,10 +616,10 @@ def _prevenir(taches: BackgroundTasks, cursor, t: dict, appeles: List[dict]):
         n, j1, j2 = m["table_num"], m["joueur1_id"], m["joueur2_id"]
         for moi, adv in ((j1, j2), (j2, j1)):
             if comptes(moi):
-                push.notifier(taches, t["club_id"], "tournois", f"Table {n} · {inscrits[moi]['nom']}",
+                push.notifier(taches, t["club_id"], "tournois", f"Table {n} : {inscrits[moi]['nom']}",
                               f"Contre {inscrits[adv]['nom']} ({_contexte(m)}).", lien, comptes=comptes(moi), tag=tag)
         if m["arbitre_id"] and comptes(m["arbitre_id"]):
-            push.notifier(taches, t["club_id"], "tournois", f"Table {n} · arbitrage",
+            push.notifier(taches, t["club_id"], "tournois", f"Table {n} : arbitrage",
                           f"{inscrits[j1]['nom']} contre {inscrits[j2]['nom']} ({_contexte(m)}).", lien,
                           comptes=comptes(m["arbitre_id"]), tag=tag)
 

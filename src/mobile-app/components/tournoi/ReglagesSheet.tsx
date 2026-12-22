@@ -118,7 +118,7 @@ export function ReglagesSheet({ visible, t, isLoad, onSave, onDelete, onClose }:
   return (
     <Sheet visible={visible} onClose={onClose} title={t ? 'Réglages du tournoi' : 'Nouveau tournoi'} full>
       <ScrollView contentContainerStyle={s.form} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <Input label="Nom" icon="trophy-outline" placeholder="Open du club" value={nom} onChangeText={setNom} />
+        <Input label="Nom" placeholder="Open du club" value={nom} onChangeText={setNom} />
         <View style={[gs.row, s.pair]}>
           <Input label="Date" placeholder="JJ-MM-AAAA" value={jour} onChangeText={setJour} wrapStyle={gs.fill} />
           <Input label="Heure" placeholder="14:00" value={heure} onChangeText={setHeure} wrapStyle={s.hour} />
@@ -137,7 +137,6 @@ export function ReglagesSheet({ visible, t, isLoad, onSave, onDelete, onClose }:
             </View>
             <Input
               label="Nombre de tables"
-              icon="grid-outline"
               keyboardType="number-pad"
               maxLength={2}
               value={tables}
@@ -166,14 +165,12 @@ export function ReglagesSheet({ visible, t, isLoad, onSave, onDelete, onClose }:
             <Group title="Tableaux et scores">
               <Row
                 icon="podium-outline"
-                t="primary"
                 label="Tous classés"
                 sub="Chacun joue toutes ses places, jusqu’à la dernière."
                 right={<Toggle value={isPlaces} onChange={setPlaces} disabled={!canTab} label="Tous classés" />}
               />
               <Row
                 icon="git-branch-outline"
-                t="accent"
                 label="Consolante"
                 sub={isPlaces ? 'Comprise dans « tous classés ».' : 'Tableau des non-qualifiés des poules.'}
                 right={
@@ -182,14 +179,12 @@ export function ReglagesSheet({ visible, t, isLoad, onSave, onDelete, onClose }:
               />
               <Row
                 icon="list-outline"
-                t="muted"
                 label="Détail des manches"
                 sub="11-8, 9-11… pour départager aux points."
                 right={<Toggle value={isDetail} onChange={setDetail} disabled={!isOpen} label="Détail des manches" />}
               />
               <Row
                 icon="speedometer-outline"
-                t="live"
                 label="Handicap"
                 sub="Points d’avance au moins bien classé, à chaque manche."
                 right={<Toggle value={isHand} onChange={setHand} label="Handicap" />}
@@ -225,8 +220,8 @@ export function ReglagesSheet({ visible, t, isLoad, onSave, onDelete, onClose }:
           </>
         )}
         {!!err && <Notice text={err} tone="live" icon="information-circle-outline" />}
-        <Btn label={t ? 'Enregistrer' : 'Créer le tournoi'} icon="checkmark" size="lg" onPress={save} isLoad={isLoad} disabled={!!err} />
-        {!!onDelete && <Btn label="Supprimer le tournoi" icon="trash-outline" variant="danger" onPress={onDelete} />}
+        <Btn label={t ? 'Enregistrer' : 'Créer le tournoi'} size="lg" onPress={save} isLoad={isLoad} disabled={!!err} />
+        {!!onDelete && <Btn label="Supprimer le tournoi" variant="danger" onPress={onDelete} />}
       </ScrollView>
     </Sheet>
   );

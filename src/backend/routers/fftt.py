@@ -1,11 +1,11 @@
 """Données de la FFTT en pages publiques, sans compte (CGU de l'API, art. 3) : joueurs du club par points, fiche FFTT de
-chacun, le club en chiffres ; équipes du club (toutes épreuves) et leurs rencontres, leur poule, les feuilles des
+chacun, face-à-face, le club en chiffres ; équipes du club (toutes épreuves) et leurs rencontres, leur poule, les feuilles des
 rencontres du club, le bilan individuel de ses joueurs et le prochain adversaire ; critérium fédéral (parcours des joueurs
 du club, classement et parties de leurs groupes, classement général). Limitées au club ; un joueur y est désigné par son
 identifiant FFTT, jamais par son numéro de licence. Interrupteur, état et actualisation de l'accès pour l'admin."""
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel
 
 import criterium as crit
@@ -15,7 +15,7 @@ import smartping
 import suivi_fftt
 from comptes import club_public
 from database import get_db_connection
-from fftt import chiffres, cle, phase_de
+from fftt import IDENT, chiffres, cle, duel, phase_de
 from routers.joueurs import par_points, phase_json
 from routers.licencies import aujourdhui
 from securite import exiger, journaliser
@@ -26,7 +26,6 @@ CLUB_PUBLIC = 1  # club unique : le multi-club n'est pas exposé
 PUBLICS = ("id", "prenom", "nom", "points", "clt", "categorie", "sexe", "classe", "progression", "mois", "saison")
 EQUIPE = r"^\d{1,9}-\d{1,9}$"
 E_PUBLICS = ("cle", "libelle", "epreuve", "division", "poule", "phase", "numero")
-POULE = ("rang", "equipe", "joue", "pts", "vic", "nul", "def", "pf", "pg", "pp")
 INCONNUE = "Équipe introuvable parmi celles du club."
 TOUR = ("tour", "date", "tableau", "groupe", "division", "niveau", "rang", "points")
 BUDGET = 8.0  # secondes de lecture des feuilles par requête : l'app redemande tant que la réponse est incomplète
@@ -67,7 +66,7 @@ def club_en_chiffres():
 
 
 @router.get("/public/joueurs/{ident}")
-def fiche_publique(ident: str = Path(pattern=r"^\d{1,12}$")):
+def fiche_publique(ident: str = Path(pattern=IDENT)):
     """Fiche FFTT : points (mensuels, officiels, début de saison), classement, rangs, points par phase, parties ; tours
     du critérium fédéral de la saison (None si le critérium n'est pas encore lu ou indisponible)."""
     conn = get_db_connection()
@@ -88,6 +87,33 @@ def fiche_publique(ident: str = Path(pattern=r"^\d{1,12}$")):
         classements, erreur = crit.classements_lus(rep, jour, lambda div, t: crit.classement(rep, div, t)[0])
         tours = None if erreur else [{k: t[k] for k in TOUR} for t in crit.du_joueur(rep, classements, f["nom"], f["prenom"])]
     return {**f, "club": club, "source": "FFTT", "phase": phase_json(phase_de(aujourdhui())), "criterium": tours}
+
+
+@router.get("/public/duel")
+def face_a_face(a: str = Query(pattern=IDENT), b: Optional[str] = Query(None, pattern=IDENT),
+                points: Optional[int] = Query(None, ge=500, le=4500)):
+    """Face-à-face d'un joueur du club avec un autre (b), ou avec un adversaire dont on saisit les points : forme, parties
+    entre eux, adversaires communs, chances de gagner. Les points saisis ne sont ni gardés ni envoyés à la FFTT."""
+    if (b is None) == (points is None) or a == b:
+        raise HTTPException(status_code=422, detail="Choisis un autre joueur du club, ou les points de l'adversaire.")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        club = club_public(cursor, CLUB_PUBLIC)["nom"]
+        fa = smartping.fiche(cursor, CLUB_PUBLIC, a)
+        fb = smartping.fiche(cursor, CLUB_PUBLIC, b) if b else None
+    except smartping.Indisponible as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Joueur introuvable parmi les licenciés du club.") from None
+    finally:
+        conn.close()
+
+    def cote(f: dict) -> dict:
+        return {**{k: f[k] for k in ("id", "nom", "prenom", "points", "clt", "categorie", "bilan")},
+                **{k: f["analyse"][k] for k in ("forme", "perfs", "contres", "niveaux")}}
+    return {"club": club, "source": "FFTT", "maj": fa["maj"], "incomplet": fa["incomplet"] or bool(fb and fb["incomplet"]),
+            "a": cote(fa), "b": cote(fb) if fb else None, "points": points, **duel(fa, fb, points)}
 
 
 def _equipes() -> tuple:
@@ -153,7 +179,7 @@ def equipes_publiques():
         ligne = next((c for c in classement if _du_club(c, e)), None)
         siennes = sorted((x for x in rencontres if ef.cote(x, e)), key=lambda x: (x["journee"], x["date"] or ""))
         res.append({**{k: e[k] for k in E_PUBLICS}, "championnat": e["championnat"],
-                    "rang": ligne["rang"] if ligne else None, "pts": ligne["pts"] if ligne else None,
+                    **ef.place_de(classement, ligne, ef.egalites(classement, rencontres)),
                     "rencontres": [ef.match_de(x, ef.cote(x, e)) for x in siennes]})
     return {"club": club, "source": "FFTT", "maj": min([recu, *(p[2] for p in poules.values())]), "equipes": res}
 
@@ -186,12 +212,14 @@ def bilan_public():
 
 @router.get("/public/equipes/{cle}")
 def equipe_publique(cle: str = Path(pattern=EQUIPE)):
-    """Poule d'une équipe du club : classement et rencontres (feuille pour celles du club qui sont jouées)."""
+    """Poule d'une équipe du club : classement (goal-average, règle qui départage les ex æquo) et rencontres (feuille pour
+    celles du club qui sont jouées)."""
     club, liste, recu = _equipes()
     e = _equipe(liste, cle)
     rencontres, classement, recu_p = _poule(e)
     return {"club": club, "source": "FFTT", "maj": min(recu, recu_p), **{k: e[k] for k in E_PUBLICS},
-            "classement": [{**{k: c[k] for k in POULE}, "club": _du_club(c, e)} for c in classement],
+            "classement": [{**{k: c[k] for k in ef.POULE}, "club": _du_club(c, e)} for c in classement],
+            "egalites": ef.egalites(classement, rencontres),
             "rencontres": [{"id": x["id"] if x["jouee"] and ef.lisible(x, e) else None, "journee": x["journee"],
                             "date": x["date"], "heure": x["heure"], "a": x["a"], "b": x["b"],
                             "score_a": x["score_a"] if x["jouee"] else None, "score_b": x["score_b"] if x["jouee"] else None,
@@ -211,8 +239,10 @@ def adversaire_public(cle: str = Path(pattern=EQUIPE), journee: int = Path(ge=1,
         raise HTTPException(status_code=503, detail=str(x)) from None
     if a is None:
         raise HTTPException(status_code=404, detail="Pas d'adversaire à venir pour cette journée.")
+    nous = next((c for c in classement if _du_club(c, e)), None)
     return {"club": club, "source": "FFTT", "maj": recu, "equipe": {k: e[k] for k in E_PUBLICS}, **a,
-            "rang": {k: a["rang"][k] for k in POULE} if a["rang"] else None, "equipes": len(classement)}
+            "rang": {k: a["rang"][k] for k in ef.POULE} if a["rang"] else None, "equipes": len(classement),
+            "nous": {k: nous[k] for k in ("rang", "pts", "ga")} if nous else None}
 
 
 @router.get("/public/equipes/{cle}/rencontres/{renc}")

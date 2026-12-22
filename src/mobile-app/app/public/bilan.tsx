@@ -2,10 +2,10 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PartageBtn } from '@/components/fftt/Liens';
-import { PersonRow } from '@/components/seance/PersonRow';
-import { Chip, Chips } from '@/components/ui/Chip';
+import { Source } from '@/components/fftt/Source';
+import { Chip, ChipBar } from '@/components/ui/Chip';
 import { Empty } from '@/components/ui/Empty';
-import { Group } from '@/components/ui/Group';
+import { Group, Row } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
@@ -15,7 +15,7 @@ import { Segmented } from '@/components/ui/Segmented';
 import { sp, txt } from '@/constants/theme';
 import { useBilanFFTT } from '@/hooks/useFiche';
 import type { BilanFFTT, BilanLigne } from '@/types';
-import { plural, sourceFFTT } from '@/utils/fmt';
+import { plural, vdShort } from '@/utils/fmt';
 
 type Joueur = BilanFFTT['joueurs'][number];
 type Equipe = BilanFFTT['equipes'][number];
@@ -58,16 +58,16 @@ export default function BilanScreen() {
   return (
     <Screen edges={['top', 'bottom']}>
       <Header
-        back={router.canGoBack()}
-        caption={liste?.club ?? 'Championnat par équipes'}
+        back
+        sub={liste?.club}
         title={TITRE}
         right={<PartageBtn path="/public/bilan" title={TITRE} />}
       />
       {liste ? (
         <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false} refreshControl={pull(isRefresh, refresh)}>
           <Text style={[txt.sub, txt.para]}>
-            D’après les feuilles officielles du championnat par équipes : simples gagnés et perdus, doubles, performances
-            (victoire sur un joueur mieux classé).
+            Simples gagnés et perdus de chaque joueur, d’après les feuilles officielles du championnat par équipes. Une
+            performance est une victoire sur un joueur mieux classé.
           </Text>
           {phases.length > 1 && (
             <Segmented
@@ -81,12 +81,12 @@ export default function BilanScreen() {
             />
           )}
           {noms.length > 1 && (
-            <Chips>
+            <ChipBar>
               <Chip label="Toutes" isDot={false} isOn={!equipe} onPress={() => setEquipe(null)} />
               {noms.map(n => (
                 <Chip key={n} label={n} isDot={false} isOn={equipe === n} onPress={() => setEquipe(n)} />
               ))}
-            </Chips>
+            </ChipBar>
           )}
           {liste.incomplet && (
             <Notice
@@ -96,9 +96,9 @@ export default function BilanScreen() {
             />
           )}
           {list.length ? (
-            <Group title={plural(list.length, 'joueur')}>
+            <Group title={plural(list.length, 'joueur')} isFull>
               {list.map(j => (
-                <PersonRow key={j.nom} name={j.nom} sub={subOf(j)} right={<Score j={j} />} onPress={j.id ? () => open(j) : undefined} />
+                <Row key={j.nom} label={j.nom} sub={subOf(j)} right={<Score j={j} />} onPress={j.id ? () => open(j) : undefined} />
               ))}
             </Group>
           ) : (
@@ -106,7 +106,7 @@ export default function BilanScreen() {
               <Empty icon="podium-outline" title="Aucun bilan" sub="Aucune rencontre jouée pour ce choix, pour le moment." />
             )
           )}
-          <Text style={[txt.sub, txt.num, s.foot]}>{sourceFFTT(liste.maj)}</Text>
+          <Source maj={liste.maj} />
         </ScrollView>
       ) : (
         <LoadState isReady={isReady} err={err} isLoad={isLoad} onRetry={retry} empty={null} />
@@ -118,20 +118,18 @@ export default function BilanScreen() {
 const subOf = (j: Joueur) =>
   [
     plural(j.rencontres, 'rencontre'),
+    j.perfs ? plural(j.perfs, 'performance') : null,
     j.doubles_v + j.doubles_d ? `doubles ${j.doubles_v}-${j.doubles_d}` : null,
-    j.perfs ? plural(j.perfs, 'perf') : null,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 
 function Score({ j }: { j: Joueur }) {
   const n = j.victoires + j.defaites;
   return (
     <View style={s.end}>
-      <Text style={[txt.body, txt.num]}>
-        {j.victoires}-{j.defaites}
-      </Text>
-      <Text style={[txt.sub, txt.num]}>{n ? `${Math.round((100 * j.victoires) / n)} %` : '—'}</Text>
+      <Text style={[txt.body, txt.num]}>{vdShort(j)}</Text>
+      {n > 0 && <Text style={[txt.sub, txt.num]}>{Math.round((100 * j.victoires) / n)} %</Text>}
     </View>
   );
 }
@@ -139,5 +137,4 @@ function Score({ j }: { j: Joueur }) {
 const s = StyleSheet.create({
   body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.lg },
   end: { alignItems: 'flex-end' },
-  foot: { textAlign: 'center' },
 });

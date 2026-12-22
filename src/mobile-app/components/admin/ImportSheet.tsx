@@ -54,7 +54,7 @@ const LU: Record<ChampLu, string> = {
 
 function diff<K extends keyof Vals>(k: K, [avant, apres]: [Vals[K], Vals[K]]) {
   const show = SHOW[k];
-  return `${CHAMP[k]} : ${show(avant)} → ${show(apres)}`;
+  return `${CHAMP[k]} : ${show(avant)} devient ${show(apres)}`;
 }
 
 const diffs = (c: Changements) =>
@@ -98,11 +98,11 @@ function Choix({ imp }: { imp: Imp }) {
         <Btn label="Envoi" isLoad />
       ) : asset ? (
         <>
-          <Btn label="Relancer l’aperçu" icon="refresh" onPress={imp.relancer} />
-          <Btn label="Choisir un autre fichier" icon="document-outline" variant="secondary" onPress={imp.choisir} />
+          <Btn label="Relancer l’aperçu" onPress={imp.relancer} />
+          <Btn label="Choisir un autre fichier" variant="secondary" onPress={imp.choisir} />
         </>
       ) : (
-        <Btn label="Choisir un fichier" icon="document-outline" onPress={imp.choisir} />
+        <Btn label="Choisir un fichier" onPress={imp.choisir} />
       )}
     </View>
   );
@@ -141,10 +141,10 @@ function Preview({ a, r, imp, onClose }: PreviewProps) {
               key={n.ligne}
               title={`${n.nom} ${n.prenom}`}
               lines={[
-                `Ligne ${n.ligne} · licence ${n.licence}`,
+                `Ligne ${n.ligne}, licence ${n.licence}`,
                 [catLabel(n.categorie) ?? 'Sans catégorie', n.type_licence && TYPE_LABEL[n.type_licence]]
                   .filter(Boolean)
-                  .join(' · '),
+                  .join(', '),
               ]}
             />
           )}
@@ -213,7 +213,6 @@ function Preview({ a, r, imp, onClose }: PreviewProps) {
             {r.absents > 0 && <Notice icon="person-remove-outline" text={`${inactifsLabel(r.absents)}.`} />}
             <Btn
               label="Appliquer l’import"
-              icon="checkmark"
               variant={r.absents > 0 ? 'danger' : 'primary'}
               isLoad={isSend}
               onPress={imp.appliquer}
@@ -356,7 +355,7 @@ function FichierInfo({ f }: { f: ImportFichier }) {
   return (
     <View style={s.file}>
       <Text style={[txt.sub, txt.num, s.small]}>
-        {format} · en-tête ligne {f.ligne_entete} · {plural(f.lignes, 'ligne')}
+        {format}, en-tête ligne {f.ligne_entete}, {plural(f.lignes, 'ligne')}
       </Text>
       <Text style={[txt.sub, s.small]}>Colonnes lues : {lues.join(', ')}.</Text>
       {f.ignorees.length > 0 && (

@@ -1,14 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
-import { Badge } from '@/components/ui/Badge';
-import { Btn, IconBtn, usePress } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
+import Animated from 'react-native-reanimated';
+import { Btn, usePress } from '@/components/ui/Btn';
 import { Chip, Chips } from '@/components/ui/Chip';
 import { Input } from '@/components/ui/Input';
-import { Notice } from '@/components/ui/Notice';
+import { MatchTable } from '@/components/ui/MatchTable';
 import { Sheet } from '@/components/ui/Sheet';
-import { C, gs, motion, rad, sp, txt } from '@/constants/theme';
+import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { isSet, type ScoreIn } from '@/hooks/useTournoi';
 import type { Match } from '@/types';
 import { hap } from '@/utils/hap';
@@ -28,10 +26,8 @@ type Props = {
 
 type PadProps = Omit<Props, 'match' | 'visible' | 'onClose'> & { m: Match };
 
-const presets = (n: number): Score[] => [
-  ...Array.from({ length: n }, (_, l): Score => [n, l]),
-  ...Array.from({ length: n }, (_, l): Score => [l, n]),
-];
+// The final scores of a match in n sets, by number of sets lost by the winner.
+const finals = (n: number): [Score, Score][] => Array.from({ length: n }, (_, l) => [[n, l], [l, n]]);
 
 function readSets(rows: Pair[], n: number) {
   const sets: Score[] = [];
@@ -52,7 +48,7 @@ function readSets(rows: Pair[], n: number) {
 
 export function ScoreModal({ match, visible, onClose, ...rest }: Props) {
   return (
-    <Sheet visible={visible} onClose={onClose} title="Résultat du match" sub={match ? `${match.j1} vs ${match.j2}` : undefined}>
+    <Sheet visible={visible} onClose={onClose} title="Résultat du match">
       {!!match && <Pad key={match.id} m={match} {...rest} />}
     </Sheet>
   );
@@ -68,9 +64,11 @@ function Pad({ m, manches: n, detail, isLoad, onSubmit }: PadProps) {
   const [s1, s2] = detail ? [read.g1, read.g2] : score;
   const isDone = Math.max(s1, s2) === n && s1 !== s2;
   const hand = m.handicap;
+  const avance = (k: 1 | 2) => (hand?.joueur === k ? `+${hand.points} par manche` : wo === k ? 'forfait' : null);
 
   const set = (next: Score) => {
     hap.tap();
+    setWo(0);
     setScore(next);
   };
 
@@ -85,26 +83,14 @@ function Pad({ m, manches: n, detail, isLoad, onSubmit }: PadProps) {
 
   return (
     <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
-      {!!hand && (
-        <Notice
-          text={`${hand.joueur === 1 ? m.j1 : m.j2} part avec ${hand.points} point${hand.points > 1 ? 's' : ''} d’avance à chaque manche.`}
-          tone="live"
-          icon="speedometer-outline"
-        />
-      )}
+      <MatchTable
+        a={{ nom: m.j1, big: wo ? null : String(s1), sub: [avance(1)], isClub: s1 > s2 }}
+        b={{ nom: m.j2, big: wo ? null : String(s2), sub: [avance(2)], isClub: s2 > s1 }}
+        isScore
+        label={`${m.j1} ${s1}, ${m.j2} ${s2}`}
+      />
       {detail ? (
         <View style={s.sets}>
-          <View style={[gs.row, s.setHead]}>
-            <Text style={[txt.caption, gs.fill]} numberOfLines={1}>
-              {m.j1}
-            </Text>
-            <Text style={[txt.h2, txt.num]}>
-              {s1} – {s2}
-            </Text>
-            <Text style={[txt.caption, gs.fill, s.end]} numberOfLines={1}>
-              {m.j2}
-            </Text>
-          </View>
           {rows.map(([a, b], i) => (
             <View key={i} style={[gs.row, s.setRow]}>
               <Input
@@ -116,7 +102,7 @@ function Pad({ m, manches: n, detail, isLoad, onSubmit }: PadProps) {
                 style={[txt.num, s.center]}
                 wrapStyle={gs.fill}
               />
-              <Text style={[txt.caption, s.setNum]}>Manche {i + 1}</Text>
+              <Text style={[txt.sub, txt.num, s.setNum]}>Manche {i + 1}</Text>
               <Input
                 keyboardType="number-pad"
                 maxLength={2}
@@ -129,99 +115,45 @@ function Pad({ m, manches: n, detail, isLoad, onSubmit }: PadProps) {
             </View>
           ))}
           {rows.length < 2 * n - 1 && (
-            <Btn label="Ajouter une manche" icon="add" variant="ghost" size="sm" onPress={() => setRows(r => [...r, ['', '']])} />
+            <Btn label="Ajouter une manche" variant="ghost" size="sm" onPress={() => setRows(r => [...r, ['', '']])} />
           )}
           {!!read.err && <Text style={[txt.sub, s.err]}>{read.err}</Text>}
         </View>
       ) : (
-        <>
-          <View style={[gs.row, s.sides]}>
-            <Side name={m.j1} v={s1} max={n} isWin={s1 > s2} onStep={d => set([Math.min(n, Math.max(0, s1 + d)), s2])} />
-            <Side name={m.j2} v={s2} max={n} isWin={s2 > s1} onStep={d => set([s1, Math.min(n, Math.max(0, s2 + d))])} />
-          </View>
-          <Text style={txt.caption}>Score rapide</Text>
-          <View style={s.grid}>
-            {presets(n).map(([p1, p2]) => (
-              <Preset
-                key={`${p1}-${p2}`}
-                label={`${p1}-${p2}`}
-                isOn={!wo && p1 === s1 && p2 === s2}
-                onPress={() => {
-                  setWo(0);
-                  set([p1, p2]);
-                }}
-              />
-            ))}
-          </View>
-        </>
+        <View style={s.grid}>
+          {finals(n).map(pair => (
+            <View key={pair[0][1]} style={[gs.row, s.pair]}>
+              {pair.map(([p1, p2]) => (
+                <Preset
+                  key={`${p1}-${p2}`}
+                  label={`${p1} – ${p2}`}
+                  isOn={!wo && p1 === s1 && p2 === s2}
+                  onPress={() => set([p1, p2])}
+                />
+              ))}
+            </View>
+          ))}
+        </View>
       )}
 
-      <Text style={txt.caption}>Forfait</Text>
-      <Chips>
-        {([1, 2] as const).map(k => (
-          <Chip key={k} label={k === 1 ? m.j1 : m.j2} isOn={wo === k} onPress={() => setWo(wo === k ? 0 : k)} isDot={false} />
-        ))}
-      </Chips>
+      <View style={s.wo}>
+        <Text style={txt.sub}>Forfait de</Text>
+        <Chips>
+          {([1, 2] as const).map(k => (
+            <Chip key={k} label={k === 1 ? m.j1 : m.j2} isOn={wo === k} onPress={() => setWo(wo === k ? 0 : k)} isDot={false} />
+          ))}
+        </Chips>
+      </View>
 
       <Btn
         label={wo ? `Forfait de ${wo === 1 ? m.j1 : m.j2}` : 'Valider le score'}
-        icon="checkmark"
         size="lg"
         onPress={submit}
         disabled={!wo && (!isDone || (detail && !!read.err))}
         isLoad={isLoad}
       />
-      {!wo && !detail && s1 === s2 && s1 > 0 && (
-        <Text style={[txt.sub, s.hint]}>Une égalité est impossible au tennis de table.</Text>
-      )}
     </ScrollView>
   );
-}
-
-type SideProps = {
-  name: string;
-  v: number;
-  max: number;
-  isWin: boolean;
-  onStep: (d: number) => void;
-};
-
-function Side({ name, v, max, isWin, onStep }: SideProps) {
-  return (
-    <Card style={[s.side, isWin && s.sideWin]}>
-      <Text style={[txt.body, s.name]} numberOfLines={2}>
-        {name}
-      </Text>
-      <View style={s.crown}>{isWin && <Badge label="Vainqueur" tone="success" icon="trophy" />}</View>
-      <Num v={v} isWin={isWin} />
-      <View style={[gs.row, s.steps]}>
-        <IconBtn icon="remove" size={52} onPress={() => onStep(-1)} disabled={v <= 0} label={`Retirer un set à ${name}`} />
-        <IconBtn
-          icon="add"
-          size={52}
-          color={C.primary}
-          onPress={() => onStep(1)}
-          disabled={v >= max}
-          label={`Ajouter un set à ${name}`}
-        />
-      </View>
-    </Card>
-  );
-}
-
-function Num({ v, isWin }: { v: number; isWin: boolean }) {
-  const scale = useSharedValue(1);
-
-  useEffect(() => {
-    scale.value = withSequence(
-      withTiming(1.08, { duration: motion.fast, easing: motion.out }),
-      withTiming(1, { duration: motion.base, easing: motion.inOut }),
-    );
-  }, [v, scale]);
-
-  const bump = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-
-  return <Animated.Text style={[s.num, txt.num, isWin && s.numWin, bump]}>{v}</Animated.Text>;
 }
 
 function Preset({ label, isOn, onPress }: { label: string; isOn: boolean; onPress: () => void }) {
@@ -236,7 +168,7 @@ function Preset({ label, isOn, onPress }: { label: string; isOn: boolean; onPres
         accessibilityState={{ selected: isOn }}
         style={[s.preset, isOn && s.presetOn]}
       >
-        <Text style={[s.presetTxt, txt.num, isOn && s.presetTxtOn]}>{label}</Text>
+        <Text style={[txt.h3, txt.num, isOn && s.presetTxtOn]}>{label}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -244,16 +176,9 @@ function Preset({ label, isOn, onPress }: { label: string; isOn: boolean; onPres
 
 const s = StyleSheet.create({
   body: { gap: sp.lg, paddingBottom: sp.xs },
-  sides: { alignItems: 'stretch', gap: sp.md },
-  side: { flex: 1, alignItems: 'center', gap: sp.sm },
-  sideWin: { borderColor: C.success, backgroundColor: C.successMuted },
-  name: { minHeight: 40, lineHeight: 20, textAlign: 'center' },
-  crown: { height: 22, justifyContent: 'center' },
-  num: { color: C.textMain, fontSize: 64, lineHeight: 72, fontWeight: '800' },
-  numWin: { color: C.success },
-  steps: { gap: sp.md },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: sp.sm },
-  cell: { flexBasis: '22%', flexGrow: 1 },
+  grid: { gap: sp.sm },
+  pair: { gap: sp.sm },
+  cell: { flex: 1 },
   preset: {
     height: 48,
     alignItems: 'center',
@@ -264,14 +189,11 @@ const s = StyleSheet.create({
     backgroundColor: C.bgCard,
   },
   presetOn: { borderColor: C.primary, backgroundColor: C.primaryMuted },
-  presetTxt: { color: C.textMain, fontSize: 16, fontWeight: '700' },
   presetTxtOn: { color: C.primary },
-  hint: { textAlign: 'center', marginTop: -sp.sm },
+  wo: { gap: sp.sm },
   sets: { gap: sp.sm },
-  setHead: { gap: sp.md, marginBottom: sp.xs },
-  end: { textAlign: 'right' },
   setRow: { gap: sp.sm },
-  setNum: { width: 84, textAlign: 'center', color: C.textMuted },
+  setNum: { width: 84, textAlign: 'center' },
   center: { textAlign: 'center' },
   err: { color: C.danger },
 });

@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { PersonRow } from '@/components/seance/PersonRow';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Group, Row } from '@/components/ui/Group';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
+import { PersonRow } from '@/components/ui/PersonRow';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Sheet } from '@/components/ui/Sheet';
 import { Toggle } from '@/components/ui/Toggle';
 import { gs, sp, txt } from '@/constants/theme';
 import { champApi, useStatuts } from '@/hooks/useEquipes';
 import type { StatutJoueur } from '@/types';
-import { search } from '@/utils/fmt';
+import { plural, search } from '@/utils/fmt';
 
 // RGPD: no nationality is stored, only whether the player counts as foreign in team events (RG II.609).
 export function StatutsTab() {
@@ -34,7 +34,7 @@ export function StatutsTab() {
       </Text>
       <SearchInput value={q} onChangeText={setQ} placeholder="Rechercher un licencié" />
       {hits.length ? (
-        <Group title={q.trim() ? 'Résultats' : `Joueurs marqués · ${marques.length}`}>
+        <Group title={q.trim() ? 'Résultats' : plural(marques.length, 'joueur marqué', 'joueurs marqués')}>
           {hits.map(j => (
             <PersonRow
               key={j.joueur_id}
@@ -93,14 +93,12 @@ function StatutSheet({ j, onSave, onClose }: { j: StatutJoueur | null; onSave: (
       <View style={s.sheet}>
         <Row
           icon="globe-outline"
-          t="live"
           label="Compte comme étranger"
           sub="RG II.609"
           right={<Toggle value={v.etranger} onChange={x => setV({ ...v, etranger: x })} label="Étranger" disabled={j.fftt} />}
         />
         <Row
           icon="swap-horizontal-outline"
-          t="accent"
           label="Muté cette saison"
           sub="RG II.610 : sans limite par rencontre"
           right={<Toggle value={v.mute} onChange={x => setV({ ...v, mute: x })} label="Muté" disabled={j.fftt} />}
@@ -109,7 +107,6 @@ function StatutSheet({ j, onSave, onClose }: { j: StatutJoueur | null; onSave: (
         {v.mute && (
           <Row
             icon="alert-circle-outline"
-            t="danger"
             label="Mutation exceptionnelle"
             sub="RG II.608.1 : pas dans une poule où joue le club quitté"
             right={
@@ -130,7 +127,7 @@ function StatutSheet({ j, onSave, onClose }: { j: StatutJoueur | null; onSave: (
             maxLength={60}
           />
         )}
-        <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} onPress={save} />
+        <Btn label="Enregistrer" size="lg" isLoad={isLoad} onPress={save} />
       </View>
     </Sheet>
   );

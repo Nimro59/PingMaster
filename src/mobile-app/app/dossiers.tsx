@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
 import { Chip, Chips } from '@/components/ui/Chip';
 import { Empty, Loader } from '@/components/ui/Empty';
+import { edge } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
@@ -24,8 +24,6 @@ const IMAGE: { v: boolean | null; label: string; t: 'success' | 'danger' | 'mute
   { v: false, label: 'Non', t: 'danger' },
   { v: null, label: 'Sans réponse', t: 'muted' },
 ];
-
-const Gap = () => <View style={s.gap} />;
 
 export default function DossiersScreen() {
   const { dos, isReady, err, reload, busy, setPiece, setImage, relancer } = useDossiers(null);
@@ -48,7 +46,7 @@ export default function DossiersScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={dos ? `Saison ${dos.saison}` : 'Bureau'} title="Suivi administratif">
+      <Header back sub={dos ? `Saison ${dos.saison}` : undefined} title="Suivi administratif">
         <Segmented
           opts={[
             { key: 'manque', label: 'À compléter', count: incomplets.length },
@@ -63,24 +61,24 @@ export default function DossiersScreen() {
       <FlatList
         data={rows}
         keyExtractor={j => String(j.joueur_id)}
-        renderItem={({ item }) => (
-          <Ligne j={item} vue={vue} busy={busy} onPiece={(p, v) => setPiece(item.joueur_id, p, v)} onImage={v => setImage(item.joueur_id, v)} />
+        renderItem={({ item, index }) => (
+          <View style={edge(index, rows.length)}>
+            <Ligne j={item} vue={vue} busy={busy} onPiece={(p, v) => setPiece(item.joueur_id, p, v)} onImage={v => setImage(item.joueur_id, v)} />
+          </View>
         )}
-        ItemSeparatorComponent={Gap}
         contentContainerStyle={s.list}
         refreshControl={pull(isRefresh, refresh)}
         ListHeaderComponent={
           dos ? (
             <View style={s.head}>
               <Text style={[txt.sub, txt.para]}>
-                {dos.resume.complets} / {dos.resume.dossiers} dossiers complets · droit à l’image : {dos.resume.image_oui} oui,{' '}
-                {dos.resume.image_non} non, {dos.resume.image_sans} sans réponse. Statuts seulement : aucun document, aucun
-                détail médical.
+                {plural(dos.resume.complets, 'dossier complet', 'dossiers complets')} sur {dos.resume.dossiers}. Droit à l’image : {dos.resume.image_oui} oui,{' '}
+                {dos.resume.image_non} non, {dos.resume.image_sans} sans réponse. L’application garde seulement ces statuts :
+                aucun document, aucun détail médical.
               </Text>
               {vue === 'manque' && relancables.length > 0 && (
                 <Btn
                   label={`Relancer ${plural(relancables.length, 'famille')}`}
-                  icon="notifications-outline"
                   variant="secondary"
                   isLoad={busy === 'relance'}
                   onPress={onRelance}
@@ -95,7 +93,7 @@ export default function DossiersScreen() {
           ) : (
             <Empty
               icon={err ? 'cloud-offline-outline' : 'checkmark-done-outline'}
-              title={err ? 'Chargement impossible' : vue === 'manque' ? 'Tous les dossiers sont complets.' : 'Aucun licencié.'}
+              title={err ? 'Chargement impossible' : vue === 'manque' ? 'Tous les dossiers sont complets' : 'Aucun licencié'}
               sub={err ?? undefined}
             />
           )
@@ -116,7 +114,7 @@ type LigneProps = {
 function Ligne({ j, vue, busy, onPiece, onImage }: LigneProps) {
   const d = j.dossier;
   return (
-    <Card style={s.card}>
+    <View style={s.card}>
       <View style={[gs.row, s.top]}>
         <View style={gs.fill}>
           <Text style={txt.body} numberOfLines={1}>
@@ -124,7 +122,7 @@ function Ligne({ j, vue, busy, onPiece, onImage }: LigneProps) {
           </Text>
           <Text style={txt.sub}>
             {catLabel(j.categorie)}
-            {j.comptes ? '' : ' · aucun compte rattaché'}
+            {j.comptes ? '' : ', aucun compte rattaché'}
           </Text>
         </View>
         {vue !== 'image' && d && <Badge label={d.complet ? 'Complet' : 'Incomplet'} tone={d.complet ? 'success' : 'danger'} />}
@@ -137,8 +135,9 @@ function Ligne({ j, vue, busy, onPiece, onImage }: LigneProps) {
               return (
                 <Chip
                   key={p.key}
-                  label={isFFTT ? 'Licence · FFTT' : p.label}
+                  label={isFFTT ? 'Licence (FFTT)' : p.label}
                   tint={tone.success}
+                  isDot={!!d[p.key]}
                   isOn={!!d[p.key]}
                   onPress={() => {
                     if (isFFTT) return tell('Licence validée', 'La FFTT l’a validée pour cette saison : rien à cocher.');
@@ -167,15 +166,14 @@ function Ligne({ j, vue, busy, onPiece, onImage }: LigneProps) {
           </Chips>
         </View>
       )}
-    </Card>
+    </View>
   );
 }
 
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl },
   head: { gap: sp.md, marginBottom: sp.lg },
-  gap: { height: sp.sm },
-  card: { gap: sp.md },
+  card: { gap: sp.md, padding: sp.lg },
   top: { gap: sp.md },
   img: { gap: sp.sm },
 });

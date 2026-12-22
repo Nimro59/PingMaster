@@ -29,12 +29,11 @@ export function AnnulSheet({ visible, onClose, onConfirm }: Props) {
         <Input label="Motif (facultatif)" placeholder="Salle indisponible…" value={motif} onChangeText={setMotif} maxLength={200} />
         <Row
           icon="notifications-outline"
-          t="primary"
           label="Prévenir le groupe"
           sub="Notification aux joueurs et aux parents"
           right={<Toggle value={prevenir} onChange={setPrevenir} label="Prévenir le groupe" />}
         />
-        <Btn label="Annuler la séance" icon="close-circle-outline" variant="danger" size="lg" isLoad={isLoad} onPress={go} />
+        <Btn label="Annuler la séance" variant="danger" size="lg" isLoad={isLoad} onPress={go} />
       </View>
     </Sheet>
   );

@@ -1,43 +1,35 @@
-import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Text, View } from 'react-native';
 import { Card } from '@/components/ui/Card';
-import { C, gs, rad, sp, tone, txt, type Tone } from '@/constants/theme';
-import type { IconName } from '@/types';
+import { C, sp, tone, txt, type Tone } from '@/constants/theme';
 
-export type Stat = { label: string; value: string; icon: IconName; t: Tone; sub: string };
+// t: only for a figure that says « good » or « bad » (gain, loss); a plain count stays white.
+export type Stat = { label: string; value: string; sub?: string; t?: Tone };
 
+// Key figures in one card, two a row.
 export function StatGrid({ stats }: { stats: Stat[] }) {
   return (
-    <View style={s.grid}>
-      {stats.map(st => (
-        <StatTile key={st.label} {...st} />
+    <Card pad={0} style={s.grid}>
+      {stats.map((x, i) => (
+        <View
+          key={x.label}
+          accessible
+          accessibilityLabel={`${x.label} : ${x.value}. ${x.sub ?? ''}`}
+          style={[s.cell, i % 2 === 1 && s.end, i > 1 && s.low]}
+        >
+          <Text style={txt.sub}>{x.label}</Text>
+          <Text style={[txt.h1, txt.num, !!x.t && { color: tone[x.t].fg }]} numberOfLines={1} adjustsFontSizeToFit>
+            {x.value}
+          </Text>
+          {!!x.sub && <Text style={[txt.sub, txt.num]}>{x.sub}</Text>}
+        </View>
       ))}
-    </View>
-  );
-}
-
-export function StatTile({ label, value, icon, t, sub }: Stat) {
-  const { fg, bg } = tone[t];
-  const color = t === 'muted' ? C.textMain : fg;
-  return (
-    <Card style={s.tile}>
-      <View style={[gs.center, s.bubble, { backgroundColor: bg }]}>
-        <Ionicons name={icon} size={16} color={fg} />
-      </View>
-      <Text style={txt.caption}>{label}</Text>
-      <Text style={[txt.h1, s.val, txt.num, { color }]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-      <Text style={[txt.sub, txt.num]} numberOfLines={2}>
-        {sub}
-      </Text>
     </Card>
   );
 }
 
 const s = StyleSheet.create({
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: sp.md },
-  tile: { flexBasis: '45%', flexGrow: 1 },
-  bubble: { width: 32, height: 32, borderRadius: rad.full, marginBottom: sp.md },
-  val: { fontSize: 28, marginVertical: sp.xs },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', overflow: 'hidden' },
+  cell: { width: '50%', padding: sp.lg, gap: sp.xxs },
+  end: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.border },
+  low: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
 });

@@ -1,14 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import type { ReactElement } from 'react';
 import { RefreshControlProps, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
-import { Section } from '@/components/ui/Group';
+import { List, Section } from '@/components/ui/Group';
 import { C, gs, sp, txt } from '@/constants/theme';
 import type { TournoiDetail } from '@/types';
 import { placeLabel } from '@/utils/fmt';
-
-const MEDAL = [C.live, C.textSub, C.accent];
 
 // Final places, then (without « tous classés » or consolante) the players stopped in the pools, by pool rank.
 export function Classement({ d, refresh }: { d: TournoiDetail; refresh: ReactElement<RefreshControlProps> }) {
@@ -24,37 +20,30 @@ export function Classement({ d, refresh }: { d: TournoiDetail; refresh: ReactEle
 
   return (
     <ScrollView contentContainerStyle={s.body} refreshControl={refresh}>
-      <Card pad={0}>
-        {d.classement.map((c, i) => (
-          <View key={c.id} style={[gs.row, s.row, i > 0 && s.sep, c.moi && s.mine]}>
-            <View style={[gs.center, s.place]}>
-              {c.place <= 3 ? (
-                <Ionicons name="trophy" size={18} color={MEDAL[c.place - 1]} />
-              ) : (
-                <Text style={[s.placeTxt, txt.num]}>{placeLabel(c.place)}</Text>
-              )}
-            </View>
-            <Text style={[txt.body, gs.fill]} numberOfLines={2}>
+      <List isFull>
+        {d.classement.map(c => (
+          <View key={c.id} style={[gs.row, s.row, c.moi && s.mine]}>
+            <Text style={[txt.h3, txt.num, s.place, c.place <= 3 && s.top]}>{placeLabel(c.place)}</Text>
+            <Text style={[c.place === 1 ? txt.h3 : txt.body, gs.fill]} numberOfLines={2}>
               {c.nom}
             </Text>
-            {c.place <= 3 && <Text style={[s.placeTxt, txt.num]}>{placeLabel(c.place)}</Text>}
           </View>
         ))}
-      </Card>
+      </List>
       {!!others.length && (
         <Section title="Éliminés en poule">
-          <Card pad={0}>
-            {others.map((j, i) => (
-              <View key={j.id} style={[gs.row, s.row, i > 0 && s.sep, j.moi && s.mine]}>
+          <List isFull>
+            {others.map(j => (
+              <View key={j.id} style={[gs.row, s.row, j.moi && s.mine]}>
                 <Text style={[txt.body, gs.fill]} numberOfLines={1}>
                   {j.nom}
                 </Text>
                 <Text style={[txt.sub, txt.num]}>
-                  {placeLabel(j.rang)} poule {j.lettre}
+                  {placeLabel(j.rang)} de la poule {j.lettre}
                 </Text>
               </View>
             ))}
-          </Card>
+          </List>
         </Section>
       )}
     </ScrollView>
@@ -62,10 +51,9 @@ export function Classement({ d, refresh }: { d: TournoiDetail; refresh: ReactEle
 }
 
 const s = StyleSheet.create({
-  body: { padding: sp.lg, gap: sp.xl, paddingBottom: sp.xxl },
+  body: { padding: sp.lg, paddingTop: 0, gap: sp.xl, paddingBottom: sp.xxl },
   row: { gap: sp.md, minHeight: 52, paddingHorizontal: sp.lg, paddingVertical: sp.sm },
-  sep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
   mine: { backgroundColor: C.primaryMuted },
-  place: { width: 36 },
-  placeTxt: { color: C.textSub, fontSize: 14, fontWeight: '800' },
+  place: { width: 36, color: C.textSub },
+  top: { color: C.live },
 });

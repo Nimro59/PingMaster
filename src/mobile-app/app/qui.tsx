@@ -2,11 +2,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { memo, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, StyleSheet, Text, View } from 'react-native';
 import { LienBadge, LienRow } from '@/components/club/LienRow';
-import { Avatar } from '@/components/ui/Avatar';
 import { Btn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
-import { Group } from '@/components/ui/Group';
+import { edge, Group } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
@@ -41,7 +39,7 @@ export default function QuiScreen() {
 
   const head = (
     <View style={s.head}>
-      <Notice tone="primary" icon="shield-checkmark-outline" text={isBureau ? INTRO_BUREAU : INTRO} />
+      <Text style={[txt.sub, txt.para]}>{isBureau ? INTRO_BUREAU : INTRO}</Text>
       {qui.isSent && (
         <Notice
           tone="success"
@@ -62,14 +60,8 @@ export default function QuiScreen() {
       )}
       {total > 0 && (
         <>
-          <SearchInput
-            placeholder="Nom ou prénom"
-            value={q}
-            onChangeText={setQ}
-          />
-          <Text style={[txt.caption, txt.num]}>
-            {q.trim() ? plural(rows.length, 'résultat') : `Licenciés du club · ${total}`}
-          </Text>
+          <SearchInput placeholder="Nom ou prénom" value={q} onChangeText={setQ} />
+          <Text style={[txt.sub, txt.num]}>{q.trim() ? plural(rows.length, 'résultat') : plural(total, 'licencié')}</Text>
         </>
       )}
     </View>
@@ -77,16 +69,17 @@ export default function QuiScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption="Rattachement" title="Qui es-tu ?" />
+      <Header back title="Qui es-tu ?" />
       <KeyboardAvoidingView style={gs.fill} behavior="padding">
         <FlatList
           data={rows}
           keyExtractor={j => j.id.toString()}
           extraData={{ picks, mine, canMoi }}
-          renderItem={({ item }) => (
-            <JoueurRow j={item} lien={lienOf(item.id)} pick={pickOf(item.id)} canMoi={canMoi} onPick={toggle} />
+          renderItem={({ item, index }) => (
+            <View style={edge(index, rows.length)}>
+              <JoueurRow j={item} lien={lienOf(item.id)} pick={pickOf(item.id)} canMoi={canMoi} onPick={toggle} />
+            </View>
           )}
-          ItemSeparatorComponent={Gap}
           ListHeaderComponent={head}
           ListEmptyComponent={
             <LoadState
@@ -108,7 +101,6 @@ export default function QuiScreen() {
           {n > 0 && (
             <Btn
               size="lg"
-              icon="paper-plane-outline"
               label={n === 1 ? 'Envoyer la demande' : `Envoyer les ${n} demandes`}
               isLoad={qui.isSend}
               onPress={qui.send}
@@ -116,7 +108,6 @@ export default function QuiScreen() {
           )}
           <Btn
             variant={n ? 'ghost' : 'secondary'}
-            icon={mine.length ? 'checkmark' : 'time-outline'}
             label={mine.length ? 'Terminer' : 'Plus tard'}
             onPress={done}
           />
@@ -138,10 +129,9 @@ const JoueurRow = memo(function JoueurRow({ j, lien, pick, canMoi, onPick }: Row
   const isLocked = !!lien && lien.statut !== 'refuse';
   const meta = catLabel(j.categorie);
   return (
-    <Card pad={sp.md} style={[s.card, !!pick && s.picked]}>
+    <View style={[s.card, !!pick && s.picked]}>
       <View style={[gs.row, s.top]}>
-        <Avatar name={`${j.prenom} ${j.nom}`} size={36} />
-        <View style={[gs.fill, s.mid]}>
+        <View style={gs.fill}>
           <Text style={txt.body} numberOfLines={1}>
             {j.nom.toUpperCase()} {j.prenom}
           </Text>
@@ -155,18 +145,19 @@ const JoueurRow = memo(function JoueurRow({ j, lien, pick, canMoi, onPick }: Row
       </View>
       {!isLocked && (
         <View style={[gs.row, s.picks]}>
+          {(canMoi || pick === 'moi') && (
+            <Btn
+              size="sm"
+              icon={pick === 'moi' ? 'checkmark' : undefined}
+              label="C’est moi"
+              variant={pick === 'moi' ? 'primary' : 'secondary'}
+              onPress={() => onPick(j.id, 'moi')}
+              style={gs.fill}
+            />
+          )}
           <Btn
             size="sm"
-            icon={pick === 'moi' ? 'checkmark' : 'person-outline'}
-            label="C’est moi"
-            variant={pick === 'moi' ? 'primary' : 'secondary'}
-            disabled={!canMoi}
-            onPress={() => onPick(j.id, 'moi')}
-            style={gs.fill}
-          />
-          <Btn
-            size="sm"
-            icon={pick === 'enfant' ? 'checkmark' : 'happy-outline'}
+            icon={pick === 'enfant' ? 'checkmark' : undefined}
             label="Mon enfant"
             variant={pick === 'enfant' ? 'primary' : 'secondary'}
             onPress={() => onPick(j.id, 'enfant')}
@@ -174,7 +165,7 @@ const JoueurRow = memo(function JoueurRow({ j, lien, pick, canMoi, onPick }: Row
           />
         </View>
       )}
-    </Card>
+    </View>
   );
 });
 
@@ -194,16 +185,12 @@ const NO_HIT = (
   />
 );
 
-const Gap = () => <View style={s.gap} />;
-
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xl },
   head: { gap: sp.lg, marginBottom: sp.md },
-  gap: { height: sp.sm },
-  card: { gap: sp.md },
-  picked: { borderColor: C.primary },
+  card: { gap: sp.md, padding: sp.lg },
+  picked: { backgroundColor: C.bgElevated },
   top: { gap: sp.md },
-  mid: { gap: sp.xxs },
   picks: { gap: sp.sm },
   foot: {
     gap: sp.sm,

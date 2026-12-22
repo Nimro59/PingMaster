@@ -32,7 +32,7 @@ export function RangSheet({ visible, rang, onSave, onClose }: Props) {
             <Chip key={n} label={`${n}e`} isDot={false} isOn={val === n} onPress={() => setVal(n)} />
           ))}
         </Chips>
-        <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} onPress={save} />
+        <Btn label="Enregistrer" size="lg" isLoad={isLoad} onPress={save} />
       </View>
     </Sheet>
   );

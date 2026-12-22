@@ -2,10 +2,9 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MdpInput } from '@/components/ui/MdpInput';
-import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
-import { Section } from '@/components/ui/Group';
+import { Group, Row, Section } from '@/components/ui/Group';
 import { Input } from '@/components/ui/Input';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
@@ -59,19 +58,14 @@ export function ClubTab({ club, isLoad, isReady, err, reload, info, save, code, 
         <CodeBlock isSet={club.code_defini} code={code} onSave={saveCode} />
         <FFTTBlock {...fftt} />
         <BackupBlock last={club.sauvegarde} {...backup} />
-        <Section title="Sécurité">
-          <Card style={s.form}>
-            <Text style={[txt.sub, txt.para]}>
-              Connexions refusées, rôles modifiés, requêtes suspectes : le journal des 90 derniers jours.
-            </Text>
-            <Btn
-              label="Journal de sécurité"
-              icon="shield-checkmark-outline"
-              variant="secondary"
-              onPress={() => router.push('/securite')}
-            />
-          </Card>
-        </Section>
+        <Group title="Sécurité">
+          <Row
+            icon="shield-checkmark-outline"
+            label="Journal de sécurité"
+            sub="Connexions refusées, rôles modifiés, requêtes suspectes : 90 derniers jours"
+            onPress={() => router.push('/securite')}
+          />
+        </Group>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -99,7 +93,6 @@ function InfoForm({ club, info, isSaved, onEdit, onSave }: FormProps) {
       <Card style={s.form}>
         <Input
           label="Nom du club"
-          icon="business-outline"
           value={f.nom}
           onChangeText={set('nom')}
           autoCapitalize="words"
@@ -107,23 +100,20 @@ function InfoForm({ club, info, isSaved, onEdit, onSave }: FormProps) {
         />
         <Input
           label="N° d’affiliation FFTT"
-          icon="ribbon-outline"
           value={f.numero_affiliation ?? ''}
           onChangeText={set('numero_affiliation')}
           keyboardType="number-pad"
           maxLength={20}
           style={txt.num}
         />
-        <Input label="Ville" icon="location-outline" value={f.ville ?? ''} onChangeText={set('ville')} />
+        <Input label="Ville" value={f.ville ?? ''} onChangeText={set('ville')} />
         <Input
           label="Nom de la salle"
-          icon="home-outline"
           value={f.salle_nom ?? ''}
           onChangeText={set('salle_nom')}
         />
         <Input
           label="Adresse de la salle"
-          icon="map-outline"
           value={f.salle_adresse ?? ''}
           onChangeText={set('salle_adresse')}
           hint="Affichée aux membres pour les entraînements et les matchs à domicile."
@@ -134,7 +124,6 @@ function InfoForm({ club, info, isSaved, onEdit, onSave }: FormProps) {
         )}
         <Btn
           label="Enregistrer"
-          icon="checkmark"
           isLoad={info.isLoad}
           disabled={!isDirty || !f.nom.trim()}
           onPress={() => onSave(f)}
@@ -160,14 +149,6 @@ function CodeBlock({ isSet, code, onSave }: CodeProps) {
   return (
     <Section title="Code d’invitation">
       <Card style={s.form}>
-        <View style={gs.between}>
-          <Text style={txt.body}>Code club</Text>
-          <Badge
-            label={isSet ? 'Défini' : 'Non défini'}
-            tone={isSet ? 'success' : 'live'}
-            icon={isSet ? 'checkmark' : 'alert-circle-outline'}
-          />
-        </View>
         <Text style={[txt.sub, txt.para]}>
           Les nouveaux membres le saisissent à l’inscription. Le changer n’affecte pas les comptes existants. Il est
           stocké chiffré et ne peut plus être réaffiché.
@@ -197,7 +178,6 @@ function CodeBlock({ isSet, code, onSave }: CodeProps) {
         )}
         <Btn
           label="Enregistrer le code"
-          icon="checkmark"
           isLoad={code.isLoad}
           disabled={v.trim().length < MIN_CODE}
           onPress={onSub}
@@ -211,6 +191,14 @@ function FFTTBlock({ etat, sw, setCoupe, act, actualiser }: Props['fftt']) {
   const [isSent, setSent] = useState(false);
   if (!etat) return null;
   const isOn = etat.configure && !etat.coupe;
+  const faits = [
+    `${plural(etat.appels_jour, 'appel')} aujourd’hui${etat.reponses == null ? '' : `, ${plural(etat.reponses, 'réponse')} en mémoire`}`,
+    etat.dernier_succes && `Dernière réponse le ${stamp(new Date(etat.dernier_succes))}`,
+    etat.fin && `Autorisation valable jusqu’au ${dmy(etat.fin)}`,
+    etat.registre && 'La liste des licenciés suit celle de la FFTT',
+    etat.interne && 'Mutés, étrangers et arbitres viennent de la FFTT',
+    etat.adversaires && 'Les feuilles du prochain adversaire sont lues',
+  ].filter(x => !!x) as string[];
   return (
     <Section title="Données FFTT">
       <Card style={s.form}>
@@ -235,27 +223,18 @@ function FFTTBlock({ etat, sw, setCoupe, act, actualiser }: Props['fftt']) {
           <Notice tone="live" text="Renseigne le n° d’affiliation FFTT du club ci-dessus (8 chiffres)." />
         )}
         {isOn && !!etat.derniere_erreur && <Notice text={`Dernier incident : ${etat.derniere_erreur}`} />}
-        {etat.registre && (
-          <Badge label="Liste des licenciés tenue par la FFTT" tone="primary" icon="sync-outline" />
-        )}
-        {!!etat.interne && (
-          <Badge label="Mutés, étrangers, arbitres : FFTT" tone="primary" icon="sync-outline" />
-        )}
-        {!!etat.adversaires && (
-          <Badge label="Feuilles des adversaires lues" tone="primary" icon="people-circle-outline" />
-        )}
-        <Text style={[txt.sub, txt.num, txt.para]}>
-          {plural(etat.appels_jour, 'appel')} aujourd’hui
-          {etat.reponses == null ? '' : ` · ${plural(etat.reponses, 'réponse')} en mémoire`}
-          {etat.dernier_succes ? ` · dernière réponse le ${stamp(new Date(etat.dernier_succes))}` : ''}
-          {etat.fin ? `\nAutorisation de la FFTT valable jusqu’au ${dmy(etat.fin)}` : ''}
-        </Text>
+        <View>
+          {faits.map(f => (
+            <Text key={f} style={[txt.sub, txt.num, txt.para]}>
+              {f}
+            </Text>
+          ))}
+        </View>
         {!!sw.err && <Notice text={sw.err} />}
         {isOn && etat.numero && (
           <>
             <Btn
               label="Actualiser maintenant"
-              icon="refresh"
               variant="secondary"
               isLoad={act.isLoad}
               disabled={isSent}
@@ -300,7 +279,7 @@ function BackupBlock({ last, sub, download }: Props['backup'] & { last: string |
           text="Il contient des coordonnées et des noms de mineurs : garde-le en lieu sûr, ne l’envoie à personne et supprime les anciens."
         />
         <Text style={[txt.sub, txt.num]}>
-          {last ? `Dernier téléchargement le ${stamp(new Date(last))}` : 'Aucune sauvegarde téléchargée pour l’instant.'}
+          {last ? `Dernier téléchargement le ${stamp(new Date(last))}` : 'Aucune sauvegarde téléchargée'}
         </Text>
         <MdpInput
           label="Ton mot de passe"
@@ -317,7 +296,6 @@ function BackupBlock({ last, sub, download }: Props['backup'] & { last: string |
         {isSaved && <Notice tone="success" icon="checkmark-circle" text="Sauvegarde enregistrée." />}
         <Btn
           label="Télécharger la sauvegarde"
-          icon="download-outline"
           variant="secondary"
           isLoad={sub.isLoad}
           disabled={!mdp}

@@ -1,87 +1,102 @@
 import { useRouter } from 'expo-router';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { TenueSvg } from '@/components/tenue/TenueSvg';
-import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
-import { Empty, Loader } from '@/components/ui/Empty';
-import { Fab } from '@/components/ui/Fab';
+import { Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
+import { LoadState } from '@/components/ui/LoadState';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { C, gs, sp, txt } from '@/constants/theme';
+import { useCreations } from '@/hooks/useCreations';
 import { useSession } from '@/hooks/useSession';
 import { useRefresh } from '@/hooks/useStats';
 import { useTenues } from '@/hooks/useVie';
+import type { TenueModele } from '@/types';
 
-const Gap = () => <View style={s.gap} />;
+type Porte = { key: string; nom: string; sub: string | null; isNow?: boolean; modele: TenueModele; onPress: () => void };
 
-export default function TenuesScreen() {
-  const router = useRouter();
-  const { club, can } = useSession();
-  const { tenues, isReady, err, reload } = useTenues();
-  const { isRefresh, refresh } = useRefresh(() => reload(true));
-  const open = (id?: number) => router.push({ pathname: '/studio', params: id ? { id: String(id) } : {} });
-
+function Portant({ list }: { list: Porte[] }) {
   return (
-    <Screen edges={['top', 'bottom']}>
-      <Header back caption={club?.nom ?? 'Club'} title="Tenues du club" />
-      <FlatList
-        data={tenues}
-        keyExtractor={t => String(t.id)}
-        numColumns={2}
-        columnWrapperStyle={s.cols}
-        ItemSeparatorComponent={Gap}
-        renderItem={({ item }) => (
-          <Card onPress={() => open(item.id)} style={s.card}>
-            <View style={[gs.center, s.stage]}>
-              <TenueSvg m={item.modele} width={130} />
+    <View style={s.wrap}>
+      {list.map(t => (
+        <View key={t.key} style={s.cell}>
+          <Card onPress={t.onPress} label={`${t.nom}${t.isNow ? ', tenue actuelle' : ''}`} style={s.card}>
+            <View style={gs.center}>
+              <TenueSvg m={t.modele} width={118} />
             </View>
-            <Text style={txt.body} numberOfLines={1}>
-              {item.nom}
-            </Text>
-            <View style={[gs.row, s.meta]}>
-              {item.actuelle && <Badge label="Actuelle" tone="success" />}
-              {!!item.periode && (
-                <Text style={[txt.sub, gs.fill]} numberOfLines={1}>
-                  {item.periode}
+            <View>
+              <Text style={txt.h3} numberOfLines={1}>
+                {t.nom}
+              </Text>
+              {(t.isNow || !!t.sub) && (
+                <Text style={[txt.sub, t.isNow && s.now]} numberOfLines={1}>
+                  {t.isNow ? 'Tenue actuelle' : t.sub}
                 </Text>
               )}
             </View>
           </Card>
-        )}
-        contentContainerStyle={s.list}
-        refreshControl={pull(isRefresh, refresh)}
-        ListHeaderComponent={
-          <Text style={[txt.sub, txt.para, s.intro]}>
-            La tenue actuelle et les anciennes, dessinées d’après les vraies. Touche une tenue pour la voir de face et de dos,
-            avec ton nom et ton numéro.
-          </Text>
-        }
-        ListEmptyComponent={
-          !isReady ? (
-            <Loader />
-          ) : (
-            <Empty
-              icon={err ? 'cloud-offline-outline' : 'shirt-outline'}
-              title={err ? 'Chargement impossible' : 'Aucune tenue pour l’instant.'}
-              sub={err ?? 'Les tenues du club seront bientôt ajoutées.'}
-              action={<Btn label="Essayer le studio" icon="color-palette-outline" variant="secondary" onPress={() => open()} />}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export default function TenuesScreen() {
+  const router = useRouter();
+  const { can } = useSession();
+  const { tenues, isReady, err, reload } = useTenues();
+  const { creations } = useCreations();
+  const { isRefresh, refresh } = useRefresh(() => reload(true));
+  const open = (params: { id?: string; perso?: string } = {}) => router.push({ pathname: '/studio', params });
+
+  return (
+    <Screen edges={['top', 'bottom']}>
+      <Header back title="Tenues" />
+      <ScrollView contentContainerStyle={s.list} refreshControl={pull(isRefresh, refresh)}>
+        <Section title="Les tenues du club" sub="Touche une tenue pour la voir de dos, avec ton nom et ton numéro">
+          {tenues.length ? (
+            <Portant
+              list={tenues.map(t => ({
+                key: String(t.id),
+                nom: t.nom,
+                sub: t.periode,
+                isNow: t.actuelle,
+                modele: t.modele,
+                onPress: () => open({ id: String(t.id) }),
+              }))}
             />
-          )
-        }
-      />
-      {can('bureau') && <Fab icon="add" a11y="Nouvelle tenue" onPress={() => open()} />}
+          ) : (
+            <LoadState
+              isReady={isReady}
+              err={err}
+              onRetry={() => reload()}
+              empty={
+                <Text style={txt.sub}>
+                  {can('bureau') ? 'Dessine la tenue actuelle, puis ajoute-la à la galerie du club.' : 'Le bureau n’a pas encore dessiné les tenues du club.'}
+                </Text>
+              }
+            />
+          )}
+        </Section>
+        <Section title="Mes créations" sub={creations.length ? 'Gardées sur cet appareil seulement' : 'Invente la prochaine tenue : couleurs, motif, col, texte'}>
+          {!!creations.length && (
+            <Portant
+              list={creations.map(c => ({ key: c.id, nom: c.nom, sub: null, modele: c.modele, onPress: () => open({ perso: c.id }) }))}
+            />
+          )}
+          <Btn label="Dessiner une tenue" variant={creations.length ? 'secondary' : 'primary'} onPress={() => open()} />
+        </Section>
+      </ScrollView>
     </Screen>
   );
 }
 
 const s = StyleSheet.create({
-  list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl * 3 },
-  intro: { marginHorizontal: sp.xs, marginBottom: sp.lg },
-  cols: { gap: sp.md },
-  gap: { height: sp.md },
-  card: { flex: 1, gap: sp.sm },
-  stage: { paddingVertical: sp.sm, borderRadius: sp.sm, backgroundColor: C.bgElevated },
-  meta: { gap: sp.sm, minHeight: 22 },
+  list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl, gap: sp.xl },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: sp.md },
+  cell: { width: '48%', maxWidth: 260 },
+  card: { gap: sp.md },
+  now: { color: C.live },
 });

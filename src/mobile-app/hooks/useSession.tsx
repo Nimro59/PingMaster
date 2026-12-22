@@ -195,3 +195,6 @@ export function useSession() {
   if (!ctx) throw new Error('useSession doit être utilisé dans SessionProvider.');
   return ctx;
 }
+
+// Without an account the tabs are closed, and going to « / » would silently do nothing.
+export const useHome = () => (useSession().isAuth ? '/' : '/bienvenue');

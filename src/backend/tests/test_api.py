@@ -319,7 +319,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 14)), f"schema_version = [1 … 13] (passage {passage})")
+        ok(versions() == list(range(1, 15)), f"schema_version = [1 … 14] (passage {passage})")
         ok(cols("fftt_cache") == {"cle", "contenu", "recu"} and cols("reglages") == {"cle", "valeur"}
            and sql("SELECT COUNT(*) FROM joueurs WHERE points IS NOT NULL") == [(0,)]
            and sql("SELECT COUNT(*) FROM points_historique") == [(0,)],
@@ -461,8 +461,8 @@ AUJ = datetime.now(timezone.utc).date().isoformat()  # date envoyée par l'appli
 CODE = "Ouroux-2026"
 U = {}  # comptes de test : clé -> {id, tok, email, nom}
 anon = None  # TestClient sans en-tête (défini plus bas)
-CHAMPS_MOI = {"id", "email", "prenom", "nom", "role", "telephone", "annuaire", "doit_changer_mdp", "club", "joueurs",
-              "equipes"}
+CHAMPS_MOI = {"id", "email", "prenom", "nom", "role", "telephone", "annuaire", "prive", "doit_changer_mdp", "club",
+              "joueurs", "equipes"}
 CHAMPS_CLUB = {"id", "nom", "numero_affiliation", "ville", "salle_nom", "salle_adresse"}
 CHAMPS_LIEN = {"id", "joueur_id", "nom", "prenom", "lien", "statut"}
 CHAMPS_JOUEUR = {"id", "licence", "nom", "prenom", "points", "club", "sexe", "categorie", "type_licence", "actif"}
@@ -545,7 +545,8 @@ PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connex
              ("POST", "/appareils/retrait"), ("POST", "/taches/quotidiennes"), ("GET", "/public/joueurs"),
              ("GET", "/public/joueurs/1"), ("GET", "/public/club"), ("GET", "/public/equipes"), ("GET", "/public/equipes/bilan"),
              ("GET", "/public/equipes/1"), ("GET", "/public/equipes/1/rencontres/1"), ("GET", "/public/equipes/1/adversaire/1"),
-             ("GET", "/public/criterium"), ("GET", "/public/criterium/1"), ("GET", "/public/criterium/divisions/1")}
+             ("GET", "/public/criterium"), ("GET", "/public/criterium/1"), ("GET", "/public/criterium/divisions/1"),
+             ("GET", "/public/duel")}
 PROTEGEES = sorted(
     {(m, re.sub(r"\{[^}]+\}", "1", r.path)) for r in api.app.routes if isinstance(r, APIRoute) for m in r.methods}
     - PUBLIQUES
@@ -563,7 +564,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.16.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.17.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -2226,11 +2227,11 @@ with TestClient(api.app) as anon:
        "non-licencié : fiche sans points ni fiche FFTT")
 
     fc = {qui: fiche_v(qui, VC) for qui in ("mem", "par", "ent", "bur", "chef")}
-    ok(not {"licence", "type_licence", "assiduite"} & set(fc["mem"]), "mineure, membre : ni licence ni assiduité")
+    ok(not {"licence", "type_licence", "assiduite", "presences"} & set(fc["mem"]), "mineure, membre : ni licence ni assiduité")
     ok((fc["par"]["licence"], fc["par"]["type_licence"], fc["par"]["assiduite"]) == ("7600003", "competition",
        {"total": 2, "present": 1, "pourcentage": 50}), "parent : licence et assiduité de son enfant")
-    ok("assiduite" in fc["ent"] and "licence" not in fc["ent"], "entraîneur : assiduité, pas de licence")
-    ok(all(set(fc[q]) == CHAMPS_JOUEUR | SPORTIF | {"assiduite"} for q in ("bur", "chef")), "bureau et admin : tout")
+    ok({"assiduite", "presences"} <= set(fc["ent"]) and "licence" not in fc["ent"], "entraîneur : assiduité, pas de licence")
+    ok(all(set(fc[q]) == CHAMPS_JOUEUR | SPORTIF | {"assiduite", "presences"} for q in ("bur", "chef")), "bureau et admin : tout")
     fm = fiche_v("mem", M)
     ok(fm["type_licence"] == "loisir" and "licence" in fm, "membre : sa propre fiche avec son type de licence")
 
@@ -2521,7 +2522,7 @@ with TestClient(api.app) as anon:
               {"categorie": "sondages", "libelle": "Sondages", "active": True},
               {"categorie": "evenements", "libelle": "Événements", "active": False},
               {"categorie": "mentions", "libelle": "Mentions", "active": False},
-              {"categorie": "messages", "libelle": "Messages des canaux suivis", "active": True}]
+              {"categorie": "messages", "libelle": "Canaux suivis et messages privés", "active": True}]
     r = get("/moi/notifications", tok("wb"))
     reponses.append(r)
     ok(r.status_code == 200 and r.json() == DEFAUT, f"valeurs par défaut, libellés et ordre {r.text}")
@@ -2638,7 +2639,7 @@ with TestClient(api.app) as anon:
         ("agenda", "Mes inscriptions à l'agenda", True, "high", 86400), ("sondages", "Sondages", True, "normal", 259200),
         ("evenements", "Événements", False, "high", 259200),
         ("mentions", "Mentions", False, "high", 86400),
-        ("messages", "Messages des canaux suivis", True, "normal", 86400),
+        ("messages", "Canaux suivis et messages privés", True, "normal", 86400),
         ("securite", "Alertes de sécurité", True, "high", 86400)],
        "catégories : libellés, défauts, priorité, durée")
     ok([c.code for c in push.CATEGORIES if c.role != "membre"] == ["securite"] and push.PAR_CODE["securite"].role == "admin",
@@ -2920,7 +2921,7 @@ with TestClient(api.app) as anon:
     annonce()
     ok("authorization" not in expo.envois()[0]["entetes"], "sans EXPO_ACCESS_TOKEN : pas d'en-tête Authorization")
 
-    # --- X12. Canal : ses abonnés (« Messages des canaux suivis »), une notification toutes les 10 minutes par personne
+    # --- X12. Canal : ses abonnés (« Canaux suivis et messages privés »), une notification toutes les 10 minutes par personne
     push.reinitialiser()
     ok(chat_x() == {} and expo.appels == [], "personne ne suit le canal : aucun appel")
     ABONNES_X.append(XB)
@@ -3379,7 +3380,7 @@ with TestClient(api.app) as anon:
     ok({m["to"] for m in msgs} == SUIVENT - {JYENT}, "match du jour sans « prevenir » : ceux qui suivent, sauf l'auteur")
     m = msgs[0]
     ok((m["title"], m["body"], m["tag"], m["data"], m["channelId"], m["priority"], m["ttl"]) == (
-        "Nouvel événement : Match Z", "Sam. 14/11 à 14:00 · Salle du club", f"evt-{E1}",
+        "Nouvel événement : Match Z", "Sam. 14/11 à 14:00, Salle du club", f"evt-{E1}",
         {"lien": f"/?tab=agenda&evt={E1}", "categorie": "evenements"}, "evenements", "high", 259200),
        f"création : titre, jour en français, tag, lien, canal, priorité, 3 jours {m}")
     e = evenement(E1)
@@ -3388,15 +3389,15 @@ with TestClient(api.app) as anon:
        f"GET /evenements : statut, motif, auteur, maj_le {e}")
     for corps, attendu, libelle in (
             ({"type": "entrainement"}, None, "entraînement sans « prevenir » : rien"),
-            ({"type": "entrainement", "prevenir": True}, "Sam. 14/11 à 14:00 · Salle du club",
+            ({"type": "entrainement", "prevenir": True}, "Sam. 14/11 à 14:00, Salle du club",
              "entraînement avec « prevenir »"),
             ({"prevenir": False}, None, "match avec « prevenir: false » : rien"),
             ({"date": "2026-11-13"}, None, "date passée : rien"),
-            ({"date": "21-11-2026"}, "Sam. 21/11 à 14:00 · Salle du club", "date à venir au format JJ-MM-AAAA"),
+            ({"date": "21-11-2026"}, "Sam. 21/11 à 14:00, Salle du club", "date à venir au format JJ-MM-AAAA"),
             ({"date": "samedi prochain"}, None, "date illisible : rien"),
             ({"date": "2026-02-30"}, None, "date impossible : rien"),
-            ({"heure": ""}, "Sam. 14/11 · Salle du club", "sans heure"),
-            ({"lieu": "  "}, "Sam. 14/11 à 14:00", "sans lieu : pas de « · »"),
+            ({"heure": ""}, "Sam. 14/11, Salle du club", "sans heure"),
+            ({"lieu": "  "}, "Sam. 14/11 à 14:00", "sans lieu"),
             ({"date": "2026-11-16", "heure": " ", "lieu": ""}, "Lun. 16/11", "lundi, sans heure ni lieu")):
         r, msgs = evt_z("ent", **corps)
         ok(r.status_code == 200 and {m_["body"] for m_ in msgs} == ({attendu} if attendu else set()),
@@ -3412,7 +3413,7 @@ with TestClient(api.app) as anon:
                  type="t" * 30, prevenir=False)
     ok(r.status_code == 200, "titre et lieu de 120, description de 2 000, date et heure de 20, type de 30 caractères : acceptés")
     r, msgs = evt_z("ent", heure=" 14:00  ", lieu="  Salle   du club ")
-    ok(textes(msgs) == {("Nouvel événement : Match Z", "Sam. 14/11 à 14:00 · Salle du club")}
+    ok(textes(msgs) == {("Nouvel événement : Match Z", "Sam. 14/11 à 14:00, Salle du club")}
        and (evenement(r.json()["id"])["heure"], evenement(r.json()["id"])["lieu"]) == ("14:00", "Salle du club"),
        "heure et lieu enregistrés sans espaces en trop")
 
@@ -3423,10 +3424,10 @@ with TestClient(api.app) as anon:
        and (r.json()["heure"], r.json()["titre"], r.json()["maj_le"]) == ("15:00", "Match Z", push.horodatage()),
        f"heure modifiée, maj_le écrite {r.text}")
     ok({m_["to"] for m_ in msgs} == SUIVENT - {JYENT} and {(m_["title"], m_["body"], m_["tag"]) for m_ in msgs} == {
-        ("Événement modifié : Match Z", "Désormais sam. 14/11 à 15:00 · Salle du club", f"evt-{E1}")},
+        ("Événement modifié : Match Z", "Désormais sam. 14/11 à 15:00, Salle du club", f"evt-{E1}")},
        "heure changée : « Événement modifié », même tag que la création")
     r, msgs = modifier_z("ent", E1, lieu="Gymnase")
-    ok(textes(msgs) == {("Événement modifié : Match Z", "Désormais sam. 14/11 à 15:00 · Gymnase")}, "lieu changé : envoi")
+    ok(textes(msgs) == {("Événement modifié : Match Z", "Désormais sam. 14/11 à 15:00, Gymnase")}, "lieu changé : envoi")
     r, msgs = modifier_z("ent", E1, titre="Match Z (coupe)", description="Venez nombreux")
     ok(r.status_code == 200 and msgs == [] and (evenement(E1)["titre"], evenement(E1)["description"]) == (
         "Match Z (coupe)", "Venez nombreux"), "titre et description seuls : enregistrés, personne n'est prévenu")
@@ -3439,7 +3440,7 @@ with TestClient(api.app) as anon:
        and (evenement(E1)["heure"], evenement(E1)["lieu"]) == ("15:00", "Gymnase"),
        "heure et lieu qui ne diffèrent que par des espaces : enregistrés sans espaces, rien")
     r, msgs = modifier_z("ent", E1, date="2026-11-28")
-    ok(textes(msgs) == {("Événement modifié : Match Z (coupe)", "Désormais sam. 28/11 à 15:00 · Gymnase")},
+    ok(textes(msgs) == {("Événement modifié : Match Z (coupe)", "Désormais sam. 28/11 à 15:00, Gymnase")},
        "date changée : envoi, avec le nouveau titre")
     r, msgs = modifier_z("ent", E1, type="entrainement", heure="16:00")
     ok(r.status_code == 200 and msgs == [], "devenu entraînement, sans « prevenir » : rien")
@@ -3519,7 +3520,7 @@ with TestClient(api.app) as anon:
        "événement ancien (heure et lieu avec espaces en trop) : mêmes heure et lieu affichés, rien")
     r, msgs = modifier_z("bur", ANCIEN, heure="11:00")
     ok(r.status_code == 200 and textes(msgs) == {
-        ("Événement modifié : Ancien sans auteur", "Désormais sam. 05/12 à 11:00 · Salle du Club")},
+        ("Événement modifié : Ancien sans auteur", "Désormais sam. 05/12 à 11:00, Salle du Club")},
        "événement ancien sans auteur : le bureau modifie")
     sql("INSERT INTO evenements (club_id, titre, date, heure, auteur_id) VALUES (?, ?, ?, ?, ?)",
         (CLUB_X2, "Événement ailleurs", "2026-12-05", "10:00", ENT))
@@ -3551,8 +3552,8 @@ nouvelle_section()
 securite.reinitialiser_limite()
 for table in ("tickets_push", "appareils", "preferences_notif"):
     sql(f"DELETE FROM {table}")
-VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_veille": 0, "rappels_agenda": 0, "anonymises": 0, "recus": {},
-        "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0,
+VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_veille": 0, "rappels_agenda": 0, "anonymises": 0,
+        "prives_effaces": 0, "recus": {}, "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0,
         "fftt_championnat": {"equipes": 0, "rencontres": 0, "prevenus": 0, "feuilles": 0},
         "fftt_criterium": {"divisions": 0, "evenements": 0, "notifications": 0}, "fftt_points": 0}
 
@@ -3950,7 +3951,7 @@ with TestClient(api.app) as anon:
     ok(envoi4("co4", "POST", f"/seances/{S2}/retablissement")[0].status_code == 409, "pas annulée : 409")
     envoi4("co4", "POST", f"/seances/{S2}/annulation", {"prevenir": False})
     r, msgs = envoi4("co4", "POST", f"/seances/{S2}/retablissement")
-    ok([(m["to"], m["title"], m["body"]) for m in msgs] == [(DPA, "Entraînement maintenu : Jeunes", "Mar. 24/11 à 18:00 · Salle G")],
+    ok([(m["to"], m["title"], m["body"]) for m in msgs] == [(DPA, "Entraînement maintenu : Jeunes", "Mar. 24/11 à 18:00, Salle G")],
        f"rétablie : prévenu {msgs}")
     r, msgs = envoi4("ent", "POST", f"/seances/{S1}/annulation", {})
     ok(r.status_code == 200 and msgs == [], "séance passée annulée : personne n'est prévenu")
@@ -4005,7 +4006,7 @@ with TestClient(api.app) as anon:
     r, msgs = envoi4("bur", "POST", "/fermetures", {"du": "2026-12-29", "au": "2027-01-19", "groupe_id": GJ,
                                                     "motif": "Salle indisponible"})
     FJ = r.json()["id"]
-    ok(r.json()["groupe"] == "Jeunes" and [m["to"] for m in msgs] == [DPA] and msgs[0]["body"].endswith("· Jeunes"),
+    ok(r.json()["groupe"] == "Jeunes" and [m["to"] for m in msgs] == [DPA] and msgs[0]["body"].endswith(", Jeunes"),
        f"fermeture d'un groupe : ses comptes seulement {msgs}")
     ok([f["id"] for f in get("/fermetures", tok("mem")).json()] == [FN, FJ], "GET /fermetures (membre)")
     horloge("2026-11-24", 10)
@@ -4520,14 +4521,14 @@ with TestClient(api.app) as anon:
     r, msgs = compo5("ca5", R13, [A[0], A[1], A[2], K1], True)
     ok(r.json()["publiee"] and a_qui(msgs) == ["jo5", "pa5"], f"publication : convoqués et parents, sauf l'auteur {a_qui(msgs)}")
     ok({(m["title"], m["body"], m["data"]["lien"], m["channelId"]) for m in msgs}
-       == {("Convocation · Ouroux 1", "J3 contre TT Le Creusot 1 (domicile), sam. 21/11 à 17:00. Confirme dans l'app.",
+       == {("Convocation : Ouroux 1", "J3 contre TT Le Creusot 1 (domicile), sam. 21/11 à 17:00. Confirme dans l'app.",
             f"/rencontre/{R13}", "championnat")}, f"texte de la convocation {msgs[0]}")
     r, msgs = compo5("ca5", R13, [A[0], A[1], A[2], A[3]])
-    ok(a_qui(msgs) == ["pa5"] and msgs[0]["title"] == "Composition modifiée · Ouroux 1"
+    ok(a_qui(msgs) == ["pa5"] and msgs[0]["title"] == "Composition modifiée : Ouroux 1"
        and msgs[0]["body"] == "J3 contre TT Le Creusot 1 : plus dans la composition.",
        "joueur retiré prévenu ; joueur ajouté sans compte : rien")
     r, msgs = envoi4("jo5", "POST", f"/rencontres/{R13}/reponse", {"joueur_id": A[1], "statut": "decline"})
-    ok(r.status_code == 200 and a_qui(msgs) == ["ca5"] and msgs[0]["title"] == "Refus · Ouroux 1"
+    ok(r.status_code == 200 and a_qui(msgs) == ["ca5"] and msgs[0]["title"] == "Refus : Ouroux 1"
        and msgs[0]["body"] == "Adulte2 C. ne pourra pas jouer la J3 contre TT Le Creusot 1.", f"refus : capitaine prévenu {msgs}")
     r, msgs = envoi4("jo5", "POST", f"/rencontres/{R13}/reponse", {"joueur_id": A[1], "statut": "confirme"})
     ok(r.json()["statut"] == "confirme" and msgs == [], "confirmation : personne n'est prévenu")
@@ -4557,14 +4558,14 @@ with TestClient(api.app) as anon:
     ok(resultat5("cb5", R23, issue="forfait_pour").json()["resultat"] == "forfait_pour", "victoire par forfait")
     ok(resultat5("bur", R33, score_pour=4, score_contre=10).status_code == 200, "le bureau saisit l'équipe sans capitaine")
     ok(sql("SELECT COUNT(*) FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:3",)) == [(0,)]
-       and sql("SELECT titre FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:1",)) == [("Résultats du week-end · J1",)]
+       and sql("SELECT titre FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:1",)) == [("Résultats du week-end, J1",)]
        and sql("SELECT COUNT(*) FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:2",)) == [(0,)],
        "J3 incomplète : pas encore d'annonce ; J1 complète (exempt exclu) : annoncée ; J2 en attente")
     resultat5("bur", RF3, score_pour=2, score_contre=8)
     ANNONCE5 = ("Ouroux 1 (R3) – TT Le Creusot 1 : 9-5, victoire\nOuroux 2 (D1) – Louhans 2 : victoire par forfait\n"
                 "Ouroux 3 (D4) – Sennecey 2 : 4-10, défaite\nOuroux F (R2) – Mâcon F : 2-8, défaite\n\nOuroux 1 : Belle victoire")
     p5 = sql("SELECT id, titre, contenu, auteur, type, important FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:3",))
-    ok(len(p5) == 1 and p5[0][1:] == ("Résultats du week-end · J3", ANNONCE5, club5, "resultats", 0),
+    ok(len(p5) == 1 and p5[0][1:] == ("Résultats du week-end, J3", ANNONCE5, club5, "resultats", 0),
        f"annonce automatique, sans notification {p5}")
     resultat5("ca5", R13, score_pour=8, score_contre=6)
     p6 = sql("SELECT id, contenu FROM posts WHERE cle = ?", (f"resultats:1:{S5}:1:3",))
@@ -4631,13 +4632,13 @@ with TestClient(api.app) as anon:
     # --- AC11. Changement de date, d'heure, report : convoqués prévenus (sauf qui agit)
     r, msgs = envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"heure": "16:00"})
     ok(r.status_code == 200 and a_qui(msgs) == ["jo5", "pa5"]
-       and (msgs[0]["title"], msgs[0]["body"]) == ("Rencontre modifiée · Ouroux 1", "J4 contre TT Chalon 3, sam. 28/11 à 16:00."),
+       and (msgs[0]["title"], msgs[0]["body"]) == ("Rencontre modifiée : Ouroux 1", "J4 contre TT Chalon 3, sam. 28/11 à 16:00."),
        f"heure changée {msgs}")
     ok(envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"heure": "16:30", "prevenir": False})[1] == []
        and envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"heure": "16:30"})[1] == [], "sans prévenir ; sans changement")
     ok(patch(f"/rencontres/{R14}", tok("ca5"), json={"adversaire": "X"}).status_code == 403, "capitaine : pas l'adversaire")
     r, msgs = envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"statut": "reportee"})
-    ok(r.json()["statut"] == "reportee" and msgs[0]["title"] == "Rencontre reportée · Ouroux 1"
+    ok(r.json()["statut"] == "reportee" and msgs[0]["title"] == "Rencontre reportée : Ouroux 1"
        and msgs[0]["body"] == "J4 contre TT Chalon 3 : nouvelle date à venir.", "report")
     r, msgs = envoi4("ca5", "PATCH", f"/rencontres/{R14}", {"statut": "prevue", "date": "2026-12-12"})
     ok(r.json()["date"] == "2026-12-12" and "sam. 12/12" in msgs[0]["body"], "nouvelle date")
@@ -4702,7 +4703,7 @@ with TestClient(api.app) as anon:
     r = tache4().json()
     msgs = expo.messages()
     ok((r["rappels_dispos"], r["rappels_veille"]) == (0, 1) and a_qui(msgs) == ["ca5", "jo5"]
-       and msgs[0]["title"] == "Demain · Ouroux 1" and msgs[0]["body"] == "Contre Gueugnon 1, sam. 05/12 à 17:00.",
+       and msgs[0]["title"] == "Demain : Ouroux 1" and msgs[0]["body"] == "Contre Gueugnon 1, sam. 05/12 à 17:00.",
        f"veille : convoqués et capitaine {r} {a_qui(msgs)}")
     ok(tache4().json()["rappels_veille"] == 0, "veille : une seule fois")
 
@@ -5012,7 +5013,7 @@ with TestClient(api.app) as anon:
            f"n={n} : places enregistrées")
         if n == 14:
             a6 = annonce6(t)
-            ok(a6[0] == "Résultats · TC14" and a6[1].split("\n") == [f"{c['place']}. {c['nom']}" for c in d["classement"]]
+            ok(a6[0] == "Résultats : TC14" and a6[1].split("\n") == [f"{c['place']}. {c['nom']}" for c in d["classement"]]
                and a6[2:] == ("tournoi", 0), f"14 joueurs : 14 places distinctes, annonce du classement complet {a6}")
     ok(vus == {(True, True), (True, False), (False, True), (False, False)}, f"exempts : tableau et consolante, avec et sans {vus}")
 
@@ -5024,7 +5025,7 @@ with TestClient(api.app) as anon:
     ok(d["tournoi"]["status"] == "termine" and sorted(c["place"] for c in d["classement"])
        == [1, 2, 3, 3, 5, 5, 5, 5, 9, 10, 11, 11, 13, 13], f"places ex aequo {[c['place'] for c in d['classement']]}")
     a6 = annonce6(T8)
-    ok(a6[0] == "Résultats · Open 6" and a6[1].startswith("1. ") and "\n\nConsolante\n9. " in a6[1]
+    ok(a6[0] == "Résultats : Open 6" and a6[1].startswith("1. ") and "\n\nConsolante\n9. " in a6[1]
        and any(", " in ligne and ligne.startswith("5. ") for ligne in a6[1].split("\n")), f"annonce : tableau, puis consolante {a6}")
     p8 = get(f"/tournois/{T8}/poules", tok("mem")).json()
     ok({"Tableau", "Consolante"} <= set(p8) and all(m["termine"] for m in p8["Consolante"]["matchs"]),
@@ -5067,8 +5068,8 @@ with TestClient(api.app) as anon:
        f"« moi » pour le parent {d['tables']}")
     ok([(m["j1"], m["j2"]) for m in d["file"]] == [(NP[2], "Gina")] and d["attente"] == 6,
        f"file : le seul match aux deux joueurs libres ; 6 en attente d'un joueur {d['file']} {d['attente']}")
-    ok(a_qui6() == [("m6a", "Table 1 · arbitrage", "Gaston contre Gilles (poule A)."),
-                    ("m6p", "Table 2 · Tp1 T.", "Contre Gus (poule B).")], f"appel notifié au parent, à l'arbitre {a_qui6()}")
+    ok(a_qui6() == [("m6a", "Table 1 : arbitrage", "Gaston contre Gilles (poule A)."),
+                    ("m6p", "Table 2 : Tp1 T.", "Contre Gus (poule B).")], f"appel notifié au parent, à l'arbitre {a_qui6()}")
     ok(expo.messages()[0]["data"] == {"lien": f"/tournoi/{T10}", "categorie": "tournois"}
        and expo.messages()[0]["channelId"] == "tournois" and expo.messages()[0]["tag"] == f"tournoi-{T10}",
        "catégorie Tournois, lien vers le tournoi")
@@ -5078,7 +5079,7 @@ with TestClient(api.app) as anon:
     d = vue6(T10)
     ok((d["tables"][0]["match"]["j1"], d["tables"][0]["match"]["j2"], d["tables"][0]["match"]["arbitre"])
        == (NP[2], "Gina", "Gilles"), f"table 1 libérée : match suivant, arbitré par le perdant {d['tables'][0]}")
-    ok(a_qui6() == [("m6b", "Table 1 · Tp2 T.", "Contre Gina (poule B).")], f"appel notifié {a_qui6()}")
+    ok(a_qui6() == [("m6b", "Table 1 : Tp2 T.", "Contre Gina (poule B).")], f"appel notifié {a_qui6()}")
     ok(all(m["j2"] != "Gilles" and m["j1"] != "Gilles" for m in d["file"]), "l'arbitre ne joue pas pendant son arbitrage")
     r = placer6(d["file"][0]["id"], 1)
     ok(r.status_code == 409 and r.json()["detail"] == "La table 1 est occupée.", f"table occupée {r.text}")
@@ -5090,7 +5091,7 @@ with TestClient(api.app) as anon:
     ok((d["tables"][0]["match"]["j1"], d["tables"][0]["match"]["j2"], d["tables"][0]["match"]["arbitre"])
        == (NP[0], "Gilles", "Gaston") and (d["file"][0]["j1"], d["file"][0]["j2"]) == (NP[2], "Gina"),
        f"la table prend le match suivant (arbitre : un joueur libre de la poule) ; le match remis passe en tête {d['tables']}")
-    ok(a_qui6() == [("m6a", "Table 1 · Tp0 T.", "Contre Gilles (poule A).")], f"appel notifié {a_qui6()}")
+    ok(a_qui6() == [("m6a", "Table 1 : Tp0 T.", "Contre Gilles (poule A).")], f"appel notifié {a_qui6()}")
     occupe = next(m for p in d["poules"] for m in p["matchs"] if {m["j1"], m["j2"]} == {NP[1], "Gina"})
     pref("m6b", "tournois", 0)
     expo.appels.clear()
@@ -5135,7 +5136,7 @@ with TestClient(api.app) as anon:
     d = vue6(T12, "m6a")
     ok(d["tournoi"]["status"] == "termine" and [(c["place"], c["nom"], c["moi"]) for c in d["classement"]]
        == [(1, NP[0], True), (2, NP[1], False)], f"classement : finalistes seulement (ni consolante ni places) {d['classement']}")
-    ok(annonce6(T12)[:2] == ("Résultats · Coupe 6", f"1. {NP[0]}\n2. {NP[1]}"), "annonce publiée")
+    ok(annonce6(T12)[:2] == ("Résultats : Coupe 6", f"1. {NP[0]}\n2. {NP[1]}"), "annonce publiée")
     l6 = {t["id"]: t for t in get("/tournois", tok("mem")).json()}[T12]
     ok(l6["podium"] == [{"place": 1, "nom": NP[0]}, {"place": 2, "nom": NP[1]}], f"podium dans la liste {l6['podium']}")
     pal = get("/tournois/palmares", tok("mem")).json()
@@ -5415,7 +5416,7 @@ with TestClient(api.app) as anon:
     pref("p7", "evenements", 1)
     expo.appels.clear()
     ok(patch(f"/evenements/{EV}", tok("e7"), json={"heure": "19:30", "prevenir": False}).status_code == 200
-       and envoyes7() == {"n7": [("agenda", "Événement modifié : Galette des rois", "Désormais ven. 24/09 à 19:30 · Salle du club")]},
+       and envoyes7() == {"n7": [("agenda", "Événement modifié : Galette des rois", "Désormais ven. 24/09 à 19:30, Salle du club")]},
        "heure changée sans « Prévenir les membres » : seuls ceux qui viennent (catégorie agenda)")
     patch(f"/evenements/{EV}", tok("e7"), json={"heure": "20:00", "prevenir": True})
     ok({k: [c_ for c_, _, _ in v] for k, v in envoyes7().items()} == {"n7": ["agenda"], "p7": ["evenements"]},
@@ -5425,8 +5426,8 @@ with TestClient(api.app) as anon:
        "réponse demandée retirée puis remise : réponses gardées")
     H7[0] = datetime(2027, 9, 23, 18, 0, tzinfo=PARIS)
     expo.appels.clear()
-    ok(vie.rappels_agenda() == 1 and envoyes7() == {"n7": [("agenda", "Demain · Galette des rois",
-                                                             "Ven. 24/09 à 20:00 · Salle du club")]},
+    ok(vie.rappels_agenda() == 1 and envoyes7() == {"n7": [("agenda", "Demain : Galette des rois",
+                                                             "Ven. 24/09 à 20:00, Salle du club")]},
        "la veille : rappel à ceux qui viennent")
     ok(vie.rappels_agenda() == 0 and envoyes7() == {}, "rappel envoyé une seule fois")
     r = post(f"/evenements/{EV}/annulation", tok("e7"), json={"prevenir": False})
@@ -5546,7 +5547,7 @@ with TestClient(api.app) as anon:
 
     # --- AE12. Accueil : à faire, prochaine rencontre et ma dispo, convocation
     acc = accueil7("a7")
-    ok(set(acc) == {"a_faire", "convocation", "rencontre", "non_lus", "salle", "criterium", "points"}
+    ok(set(acc) == {"a_faire", "convocation", "rencontre", "equipes", "non_lus", "salle", "criterium", "points"}
        and set(acc["a_faire"]) == {"dispos", "convocations", "agenda", "image", "dossier", "sondages", "signalements"},
        f"forme de l'accueil {acc}")
     ok(acc["a_faire"]["dispos"] == 1 and acc["convocation"] is None
@@ -6203,7 +6204,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.16.0", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.17.0", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -8166,9 +8167,8 @@ x_ = ef.rencontre_de({"libelle": "Poule 7 - tour n°3 du 25/10/2028", "equa": "A
 ok((x_["journee"], x_["date"], x_["heure"], x_["jouee"], x_["id"]) == (3, "2028-10-25", "15:30", False, "9")
    and "autre" not in x_["lien"], f"rencontre à venir : date prévue, heure, paramètres de la feuille filtrés {x_}")
 ok(ef.manches("-05 07 -10 11 -00") == ["5-11", "11-7", "10-12", "13-11", "0-11"], "manches vues du joueur A")
-ok(ef._nb_joueurs([{"jouee": True, "score_a": 9, "score_b": 5}]) == 4 and ef._nb_joueurs([{"jouee": True, "score_a": 6, "score_b": 4}]) == 3
-   and ef._nb_joueurs([{"jouee": True, "score_a": 10, "score_b": 8}]) == 6 and ef._nb_joueurs([]) == 4,
-   "joueurs par équipe d'après le nombre de parties")
+ok([ef._nb_joueurs([{"jouee": True, "score_a": a_, "score_b": b_}]) for a_, b_ in ((9, 5), (10, 8), (6, 4), (5, 4), (12, 8))]
+   == [4, 4, 3, 3, 6] and ef._nb_joueurs([]) is None, "joueurs par équipe d'après le nombre de parties")
 lu_ = smartping._lire(xml_fftt("club", [{"numero": "00000201", "nomsalle": "Gymnase", "nomcor": "Secret", "mailcor": "a@b.fr",
                                           "telcor": "0600000000"}]), "xml_club_detail")
 ok(lu_ == [{"numero": "00000201", "nomsalle": "Gymnase"}], "salle d'un club : jamais les coordonnées du correspondant")
@@ -8281,7 +8281,7 @@ with TestClient(api.app) as anon:
     ok(r.status_code == 200 and s_["simulation"] is True and s_["saison"] == S11
        and [(e["equipe"], e["division"], e["poule"], e["nouvelle"]) for e in s_["equipes"]]
        == [("Club Test 1", "R3", "7", True), ("Club Test 2", "D2", "1", True)]
-       and len(s_["nouvelles"]) == 7 and s_["modifiees"] == [] and s_["autres"] == ["CLUB TEST 2 A · Coupe Nationale Vétérans"]
+       and len(s_["nouvelles"]) == 7 and s_["modifiees"] == [] and s_["autres"] == ["CLUB TEST 2 A (Coupe Nationale Vétérans)"]
        and s_["ecartees"] == ["CLUB TEST 3"] and "changees" not in s_, f"aperçu : équipes, 7 rencontres, autres écartées {r.text}")
     ok(sql("SELECT COUNT(*) FROM equipes WHERE saison = ?", (S11,)) == [(0,)], "aperçu : rien d'écrit")
     r = synchro(False)
@@ -8343,7 +8343,7 @@ with TestClient(api.app) as anon:
     # --- Vue d'ensemble, équipe, rencontre : résultat officiel, classement de poule, salle de l'adversaire
     v_ = get("/championnat", tok("mem"), params={"saison": S11, "phase": 1}).json()
     e1_ = next(e for e in v_["equipes"] if e["numero"] == 1)
-    ok(e1_["fftt"] == {"cle": "101-7001", "rang": 1, "pts": 7, "equipes": 4}, f"place dans la poule {e1_['fftt']}")
+    ok(e1_["fftt"] == {"cle": "101-7001", "rang": 1, "pts": 7, "ga": 6, "egalite": 0, "regle": None, "equipes": 4}, f"place dans la poule {e1_['fftt']}")
     q_ = get(f"/equipes/{eq11(1)}", tok("mem")).json()
     ok(q_["fftt"]["cle"] == "101-7001" and [c["rang"] for c in q_["fftt"]["classement"]] == [1, 2, 3, 4]
        and [c["club"] for c in q_["fftt"]["classement"]] == [True, False, False, False]
@@ -8646,7 +8646,7 @@ with TestClient(api.app) as anon:
     ok(not evt12(1) and not evt12(2) and [(e[1], e[2], e[3], e[5]) for e in evt12(3)] == [("2030-01-26", "", "Selon convocation", None)]
        and "Comité : sam. 26/01 ; Ligue : dim. 27/01" in evt12(3)[0][4] and "CRIT" not in evt12(3)[0][4],
        f"agenda : tours à venir, sans nom {evt12(3)}")
-    m_ = [m for m in expo.messages() if m["title"] == "Critérium fédéral · résultats du tour 2"]
+    m_ = [m for m in expo.messages() if m["title"] == "Critérium fédéral : résultats du tour 2"]
     ok(m_ and {m["body"] for m in m_} == {"Bob C. 2e (Elite Reg Senior R1), Ana C. 1re (Seniors M D1), Cyr C. 3e (Seniors M D1)"}
        and "ExponentPushToken[test-crit-mem]" in {m["to"] for m in m_}
        and m_[0]["data"]["lien"] == "/public/criterium" and m_[0]["channelId"] == "championnat", f"résultats du tour {m_}")
@@ -8673,7 +8673,7 @@ with TestClient(api.app) as anon:
     H12[0] = datetime(2030, 1, 26, 10, 0, tzinfo=PARIS)
     expo.vider()
     r = tache(TASKS)
-    m_ = [m for m in expo.messages() if m["title"] == "Critérium fédéral · tour 3"]
+    m_ = [m for m in expo.messages() if m["title"] == "Critérium fédéral, tour 3"]
     ok(r.json()["fftt_criterium"]["notifications"] == 1 and "ExponentPushToken[test-crit-mem]" in {m["to"] for m in m_}
        and {m["body"] for m in m_} == {"Dim. 27/01 (ligue), sam. 02/02 (comité). Lieu et horaire : ta convocation."}
        and {m["to"] for m in m_} <= {a[0] for a in sql("SELECT expo_token FROM appareils WHERE utilisateur_id = ?", (U["mem"]["id"],))},
@@ -8731,7 +8731,7 @@ def vieillir(heures, comme="%"):
 # --- Analyse des parties : classement de l'adversaire, performances, belle victoire, regroupements
 ok([fftt._clt_adverse(*v) for v in (("13", "1348"), ("", "1348"), (None, "N183 - 2598"), ("0", ""), (None, "499"), ("NC",))]
    == [13, 13, 25, None, 5, None], "classement de l'adversaire : base classement, sinon centaines de ses points")
-ok([fftt._perf({"forfait": f, "victoire": v, "clt": c}, s) for f, v, c, s in (
+ok([fftt._perf({"victoire": v, "niveau": fftt._niveau({"forfait": f, "clt": c}, s)}) for f, v, c, s in (
     (False, True, 13, 12), (False, True, 12, 12), (False, True, 11, 12), (False, False, 11, 12), (False, False, 13, 12),
     (True, True, 13, 12), (False, True, None, 12), (False, True, 13, None))]
    == ["perf", None, None, "contre", None, None, None, None], "performance et contre-performance ; ni forfait, ni classement inconnu")
@@ -9171,6 +9171,321 @@ with TestClient(api.app) as anon:
             ok(False, "arguments acceptés")
         except ValueError as e:
             ok("sauvegarde.py <fichier.json>" in str(e), "mode d'emploi")
+
+
+# =====================================================================
+# AO. Lot 14 : goal-average et règle qui départage les ex æquo, nombre de joueurs d'une équipe, forme, bête noire et
+#     face-à-face, détail des présences d'un joueur, feuille de rencontre .xlsx, messages privés entre adultes.
+#     Équipes de la section AK (saison 2028-2029). Comptes : a14, b14 et c14 (adultes), m14 (mineure), s14 (sans
+#     rattachement), p14 (parent) ; bureau et admin des sections précédentes.
+# =====================================================================
+import base64  # noqa: E402
+import io  # noqa: E402
+
+import openpyxl  # noqa: E402
+
+import canaux  # noqa: E402
+import feuille  # noqa: E402
+
+securite.reinitialiser_limite()
+nouvelle_section()
+faux_fftt.vider()
+H14 = [datetime(2028, 10, 20, 10, 0, tzinfo=PARIS)]
+entrainements.maintenant = lambda: H14[0]
+
+
+# --- Goal-average, équipes à égalité de points et règle qui les départage
+def eqx(nom, rang, pts, pg, pp, joue=2):
+    return ef.classement_de({"clt": str(rang), "equipe": nom, "joue": str(joue), "pts": str(pts), "pg": str(pg), "pp": str(pp),
+                             "idequipe": str(rang)})
+
+
+def rcx(a, b, sa, sb):
+    return {"jouee": True, "a": a, "b": b, "score_a": sa, "score_b": sb}
+
+
+A_, B_, C_ = eqx("A 1", 1, 5, 20, 8), eqx("B 1", 2, 5, 16, 12), eqx("C 1", 3, 2, 6, 22)
+ok((A_["ga"], C_["ga"], ef.classement_de({"clt": "1", "equipe": "X", "pg": "4"})["ga"]) == (12, -16, None), "goal-average : gagnées moins perdues")
+TOUTES = [rcx("A 1", "C 1", 11, 3), rcx("B 1", "C 1", 10, 4), rcx("B 1", "A 1", 9, 5)]
+ok(ef.egalites((A_, B_, C_), TOUTES) == [{"pts": 5, "equipes": ["A 1", "B 1"], "regle": "parties"}],
+   "toutes les parties jouées : le quotient général passe avant la rencontre directe (I.202.2)")
+ACQUIS = [rcx("A 1", "B 1", 8, 3), rcx("A 1", "C 1", 8, 5), rcx("B 1", "C 1", 8, 2)]
+ok(ef.egalites((A_, B_, C_), ACQUIS)[0]["regle"] == "directe" and ef.egalites((B_, A_, C_), ACQUIS)[0]["regle"] is None,
+   "score acquis : la rencontre directe (I.202.1) ; ordre de la FFTT inexpliqué : aucune règle annoncée")
+ok(ef.egalites((A_, eqx("B 1", 2, 5, 20, 8), C_), [rcx("A 1", "C 1", 11, 3)])[0]["regle"] is None and ef.egalites((A_, C_), TOUTES) == []
+   and ef.egalites((), []) == [], "quotients égaux sans rencontre directe : rien ; aucune égalité : liste vide")
+ok(ef.egalites((A_, B_, C_), TOUTES * 3 + [rcx("A 1", "B 1", 10, 0)])[0]["regle"] == "parties", "un forfait ne change pas la règle de la poule")
+place_ = lambda rs, x, eqs=(A_, B_, C_): ef.place_de(eqs, x, ef.egalites(eqs, rs))
+ok([(p["egalite"], p["regle"]) for p in (place_(TOUTES, A_), place_(ACQUIS, B_), place_(TOUTES, C_), place_(TOUTES, None))]
+   == [(1, "parties"), (1, "directe"), (0, None), (0, None)]
+   and place_(TOUTES, B_) == {"rang": 2, "pts": 5, "ga": 4, "egalite": 1, "regle": "parties", "equipes": 3}
+   and place_([], None)["rang"] is None, "place : autres équipes au même total de points, et règle qui les départage")
+NEUF_ = (eqx("A", 1, 0, 0, 0, 0), eqx("B", 2, 0, 0, 0, 0))
+ok(place_([], NEUF_[0], NEUF_)["egalite"] == 0, "poule pas commencée : aucune égalité annoncée")
+ok([ef._parties(x) for x in ([], TOUTES, ACQUIS)] == [None, 14, 11], "nombre de parties d'une rencontre : le plus courant")
+
+# --- Chances d'après le barème officiel, forme, bête noire
+ok([round(fftt.chances(e) * 100) for e in (0, 37.5, 75, 125, 175, 250, 350, 450, 700)] == [50, 52, 58, 67, 77, 86, 94, 98, 99]
+   and all(abs(fftt.chances(e) + fftt.chances(-e) - 1) < 1e-9 for e in range(0, 900, 25))
+   and all(fftt.chances(e) <= fftt.chances(e + 10) for e in range(-900, 900, 10)), "chances : équilibre du barème officiel, symétriques, croissantes")
+
+
+def p14(jour, nom, clt_, gagne, sien_=12, **kw):
+    p_ = {"date": f"2028-10-{jour:02}", "adversaire": nom, "classement": str(clt_), "clt": clt_, "epreuve": "Championnat", "victoire": gagne,
+          "forfait": False, "validee": True, "points": 1, "coefficient": 1, **kw}
+    p_["niveau"] = fftt._niveau(p_, sien_)
+    return {**p_, "perf": fftt._perf(p_)}
+
+
+JOUEES = [p14(20 - i, n, c, g) for i, (n, c, g) in enumerate((("Noir Ed", 11, False), ("Vert Al", 14, True), ("Vert Al", 14, True), ("Noir Ed", 11, False),
+                                                              ("Gris Jo", 12, True), ("Noir Ed", 11, True), ("Bleu Lu", 14, False), ("Rose Li", 14, False)))]
+a14_ = fftt._analyse(JOUEES, True, 1250)
+ok(a14_["bete"] == {"nom": "Noir Ed", "clt": 11, "victoires": 1, "defaites": 2}
+   and a14_["favori"] == {"nom": "Vert Al", "clt": 14, "victoires": 2, "defaites": 0}, f"bête noire et adversaire préféré {a14_}")
+ok(a14_["niveaux"] == [{"niveau": "mieux", "victoires": 2, "defaites": 2}, {"niveau": "egal", "victoires": 1, "defaites": 0},
+                       {"niveau": "moins", "victoires": 1, "defaites": 2}], "bilan selon le classement de l'adversaire")
+fo_ = a14_["forme"]
+ok(fo_["parties"] == [False, False, True, True, False, True, True, False] and (fo_["victoires"], fo_["defaites"]) == (4, 4)
+   and fo_["suite"] == {"victoires": False, "nombre": 1} and fo_["niveau"] == "stable" and abs(fo_["ecart"]) < 1, f"forme : de la plus ancienne à la plus récente {fo_}")
+ok(fftt._forme(JOUEES[:2], 1250) is None and fftt._forme([p14(9, "X", 16, True)] * 12, 1250)["niveau"] == "hausse"
+   and len(fftt._forme([p14(9, "X", 16, True)] * 12, 1250)["parties"]) == 10 and fftt._forme([p14(9, "X", 9, False)] * 4, 1250)["niveau"] == "baisse"
+   and fftt._forme(JOUEES, None)["ecart"] == 0, "forme : 3 parties au moins, les 10 dernières ; hausse, baisse ; points inconnus")
+ok(fftt._bete([{"nom": "U", "clt": 9, "victoires": 0, "defaites": 1}, {"nom": "D", "clt": 9, "victoires": 2, "defaites": 2}], "defaites", "victoires") is None,
+   "une seule défaite, ou autant de victoires : pas de bête noire")
+
+
+def fiche14(nom, points, parties):
+    return {"nom": nom, "prenom": "X", "points": points, "parties": parties, "analyse": fftt._analyse(parties, True, points)}
+
+
+d14 = fftt.duel(fiche14("AA", 1250, JOUEES), fiche14("Gris", 1150, [p14(3, "Noir Ed", 11, True), p14(4, "ZZ", 9, True), p14(5, "ZY", 9, True)]))
+ok(d14["facteurs"]["points"] == 100 and d14["directs"] == [] and d14["facteurs"]["directs"] == 0 and 50 < d14["chances"] < 75
+   and d14["communs"] == [{"nom": "Noir Ed", "clt": 11, "a": {"victoires": 1, "defaites": 2}, "b": {"victoires": 1, "defaites": 0}}], f"face-à-face : adversaires communs {d14}")
+d14 = fftt.duel(fiche14("AA", 1250, JOUEES), {**fiche14("Vert", 1450, []), "prenom": "Al"})
+ok([x["victoire"] for x in d14["directs"]] == [True, True] and d14["facteurs"]["directs"] == 60 and d14["facteurs"]["points"] == -200, f"parties entre eux {d14}")
+ok(fftt.duel(fiche14("AA", 1250, []), None, 1250)["chances"] == 50 and fftt.duel(fiche14("AA", None, []), None, 900)["chances"] is None
+   and fftt.duel(fiche14("AA", 1250, [p14(9, "X", 16, True)] * 10), None, 1250)["facteurs"]["forme"] == 60, "adversaire dont on saisit les points ; effet de la forme plafonné")
+
+# --- Poules publiques et de l'app : goal-average, égalités ; équipe de 4 qui joue 18 parties
+faux_fftt.equipes[NUMERO] = [equipe11("101", "CLUB TEST 1 - Phase 1", "L99_REGIONALE 3 1ère phase Poule 7", "901", "7001"),
+                             equipe11("102", "CLUB TEST 2 - Phase 1", "D99_D2 Phase 1 Poule 1", "902", "7002")]
+for i, (pts_, pg_, pp_) in enumerate(((5, 17, 11), (5, 16, 12), (4, 14, 14), (2, 9, 19))):
+    faux_fftt.poules[("901", "7001")]["classement"][i].update(pts=str(pts_), pg=str(pg_), pp=str(pp_))
+faux_fftt.poules[("902", "7002")]["tour"][0].update(scorea="9", scoreb="9")
+faux_fftt.poules[("902", "7002")]["tour"][1].update(scorea="12", scoreb="6")
+oublier_fftt()
+
+with TestClient(api.app) as anon:
+    e_ = anon.get("/public/equipes").json()["equipes"][0]
+    ok((e_["rang"], e_["pts"], e_["ga"], e_["egalite"], e_["regle"], e_["equipes"]) == (1, 5, 6, 1, "parties", 4), f"équipes publiques : goal-average, ex æquo {e_}")
+    r = anon.get("/public/equipes/101-7001").json()
+    ok([(c["rang"], c["pts"], c["pg"], c["pp"], c["ga"]) for c in r["classement"]] == [(1, 5, 17, 11, 6), (2, 5, 16, 12, 4), (3, 4, 14, 14, 0), (4, 2, 9, 19, -10)]
+       and r["egalites"] == [{"pts": 5, "equipes": ["CLUB TEST 1", "ADV B 1"], "regle": "parties"}], f"poule : goal-average et règle {r}")
+    a_ = anon.get("/public/equipes/101-7001/adversaire/3").json()
+    ok(a_["rang"]["ga"] == 0 and a_["nous"] == {"rang": 1, "pts": 5, "ga": 6}, f"prochain adversaire : les deux places {a_['nous']}")
+    sql("UPDATE equipes SET nb_joueurs = 6 WHERE id = ?", (eq11(2),))
+    ok(synchro().json()["equipes"][1]["modifiee"] is True and synchro(False).status_code == 200
+       and sql("SELECT nb_joueurs FROM equipes WHERE id = ?", (eq11(2),)) == [(4,)], "18 parties : l'équipe créée avec 6 joueurs passe à 4")
+    ok(synchro().json()["equipes"][1]["modifiee"] is False, "déjà corrigée : rien à changer")
+    sql("UPDATE equipes SET nb_joueurs = 3 WHERE id = ?", (eq11(2),))
+    synchro(False)
+    ok(sql("SELECT nb_joueurs FROM equipes WHERE id = ?", (eq11(2),)) == [(3,)], "un autre nombre choisi par le bureau est gardé")
+    sql("UPDATE equipes SET nb_joueurs = 4 WHERE id = ?", (eq11(2),))
+    q_ = get(f"/equipes/{eq11(1)}", tok("mem")).json()["fftt"]
+    ok((q_["ga"], q_["egalite"], q_["egalites"][0]["regle"], q_["classement"][1]["ga"], q_["classement"][0]["club"]) == (6, 1, "parties", 4, True), f"équipe de l'app : même poule {q_}")
+    p_ = get(f"/rencontres/{renc11(1, 3)}", tok("mem")).json()["places"]
+    ok((p_["nous"]["rang"], p_["nous"]["ga"], p_["nous"]["egalite"], p_["nous"]["regle"]) == (1, 6, 1, "parties") and p_["eux"] == {"rang": 3, "pts": 4, "ga": 0},
+       f"rencontre : places des deux équipes {p_}")
+    faux_fftt.vider()
+    ac_ = get("/accueil", tok("mem")).json()["equipes"]
+    ok([(x["numero"], x["mienne"], (x["fftt"] or {}).get("rang"), x["derniere"]["score_pour"], x["prochaine"]["journee"]) for x in ac_]
+       == [(1, False, 1, 8, 3), (2, False, None, 6, 3)] and ac_[0]["prochaine"]["adverse"] == {"rang": 3, "pts": 4, "ga": 0} and not faux_fftt.appels,
+       f"accueil : équipes du club, sans appel {ac_}")
+    ENF = sql("SELECT joueur_id FROM utilisateur_joueurs WHERE utilisateur_id = ? AND statut = 'valide' ORDER BY joueur_id", (U["par"]["id"],))[0][0]
+    sql("INSERT INTO equipe_joueurs (equipe_id, joueur_id) VALUES (?, ?)", (eq11(2), ENF))
+    ac_ = [x["mienne"] for x in get("/accueil", tok("par")).json()["equipes"]]
+    ok(ac_ == [False, True], f"accueil : l'équipe de mes joueurs {ac_}")
+    sql("DELETE FROM equipe_joueurs WHERE equipe_id = ? AND joueur_id = ?", (eq11(2), ENF))
+
+    # --- Face-à-face public : deux joueurs du club, ou un adversaire dont on saisit les points
+    LIC2 = sql("SELECT licence FROM joueurs WHERE id = ?", (P[2],))[0][0]
+    faux_fftt.fiches[LIC1] = {"xml_joueur": [{"licence": LIC1}], "xml_histo_classement": [{"saison": "Saison 2028 / 2029", "phase": "1", "point": "1500"}],
+                              "xml_partie_mysql": [], "xml_partie": SPID_13 + [{"idpartie": "9", "date": "15/10/2028", "nom": "ONZE Bob", "classement": "1400",
+                                                                               "epreuve": "FED_Critérium", "victoire": "V", "forfait": "0", "coefchamp": "1"}]}
+    faux_fftt.fiches[LIC2] = {"xml_joueur": [{"licence": LIC2}], "xml_histo_classement": [], "xml_partie_mysql": [], "xml_partie": SPID_13[:1]}
+    fa_ = anon.get(f"/public/joueurs/9{LIC1}").json()["analyse"]
+    ok(fa_["forme"]["victoires"] == 3 and fa_["bete"] is None and [n["niveau"] for n in fa_["niveaux"]] == ["moins"], f"fiche publique : forme et niveaux {fa_}")
+    duel_ = {"a": f"9{LIC1}", "b": f"9{LIC2}"}
+    r = anon.get("/public/duel", params=duel_)
+    d_ = r.json()
+    ok(r.status_code == 200 and set(d_) == {"club", "source", "maj", "incomplet", "a", "b", "points", "chances", "facteurs", "directs", "communs"}
+       and (d_["a"]["prenom"], d_["b"]["prenom"], d_["source"], d_["directs"]) == ("Ana", "Bob", "FFTT", [{"date": "2028-10-15", "epreuve": "Critérium", "victoire": True}])
+       and [c["nom"] for c in d_["communs"]] == ["Adv UN"] and d_["chances"] > 50, f"face-à-face public {r.text[:600]}")
+    ok(LIC1 not in re.sub(rf"9{LIC1}", "", r.text) and LIC2 not in re.sub(rf"9{LIC2}", "", r.text), "face-à-face : aucun numéro de licence")
+    faux_fftt.vider()
+    r = anon.get("/public/duel", params={"a": duel_["a"], "points": 1700})
+    ok(r.status_code == 200 and r.json()["b"] is None and r.json()["points"] == 1700 and r.json()["chances"] < 50 and not faux_fftt.appels,
+       f"adversaire extérieur : points saisis, rien d'envoyé à la FFTT {r.text[:300]}")
+    for params_, statut in (({"a": duel_["a"]}, 422), ({**duel_, "points": 900}, 422), ({"a": duel_["a"], "b": duel_["a"]}, 422), ({"a": duel_["a"], "points": 100}, 422),
+                            ({"a": "abc", "points": 900}, 422), ({"a": "123", "points": 900}, 404), ({"a": duel_["a"], "b": "97310002"}, 404)):
+        ok(anon.get("/public/duel", params=params_).status_code == statut, f"face-à-face {params_} : {statut}")
+
+    # --- Leurs parties dans les tournois internes : membres seulement
+    conn14 = database.get_db_connection()
+    c14_ = conn14.cursor()
+    tid_ = database.insert(c14_, "INSERT INTO tournois (nom, club_id, status, jour) VALUES ('Tournoi de Noël', 1, 'termine', '2027-12-18')")
+    pa_, pb_ = (database.insert(c14_, "INSERT INTO participants_tournoi (tournoi_id, joueur_id) VALUES (?, ?)", (tid_, P[i])) for i in (1, 2))
+    for j1, j2, s1, s2, fini, forfait in ((pa_, pb_, 3, 1, True, 0), (pb_, pa_, 3, 2, True, 0), (pa_, pb_, 3, 0, True, 2), (pa_, pb_, 0, 0, False, 0)):
+        c14_.execute("INSERT INTO matchs_tournoi (tournoi_id, joueur1_id, joueur2_id, score1, score2, termine, forfait) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (tid_, j1, j2, s1, s2, fini, forfait))
+    conn14.commit()
+    conn14.close()
+    ok(get("/face-a-face", params=duel_).status_code == 401, "tournois internes : connexion requise")
+    r = get("/face-a-face", tok("mem"), params=duel_)
+    ok(r.json() == {"parties": [{"tournoi": "Tournoi de Noël", "date": "2027-12-18", "score": [2, 3], "victoire": False},
+                                {"tournoi": "Tournoi de Noël", "date": "2027-12-18", "score": [3, 1], "victoire": True}]}, f"vues du premier joueur, hors forfaits {r.text}")
+    ok([x["score"] for x in get("/face-a-face", tok("mem"), params={"a": duel_["b"], "b": duel_["a"]}).json()["parties"]] == [[3, 2], [1, 3]], "vues de l'autre")
+    ok(get("/face-a-face", tok("mem"), params={"a": duel_["a"], "b": "123"}).json() == {"parties": []}, "joueur inconnu : rien")
+
+    # --- Feuille de rencontre .xlsx
+    r_, _ = compo5("bur", renc11(1, 3), [P[1], P[2], P[3], P[4]], publier=True)
+    ok(r_.status_code == 200, "composition de la J3")
+    sql("UPDATE rencontres SET adversaire = '=1+1' WHERE id = ?", (renc11(1, 3),))
+    for qui, statut in (("mem", 403), ("ent", 403), ("bur", 200)):
+        ok(get(f"/rencontres/{renc11(1, 3)}/feuille", tok(qui)).status_code == statut, f"{qui} : feuille {statut}")
+
+    def lire14(qui, rid):
+        d = get(f"/rencontres/{rid}/feuille", tok(qui)).json()
+        ws_ = openpyxl.load_workbook(io.BytesIO(base64.b64decode(d["contenu"]))).active
+        return d["nom"], ws_
+    nom_, ws = lire14("bur", renc11(1, 3))
+    ok(nom_ == "feuille-j3-clubtest1.xlsx" and (ws["B6"].value, ws["C8"].value, ws["D8"].value, ws["C11"].value) == ("Club Test 1", "ONZE Ana", LIC1, "ONZE Dan")
+       and (ws["H6"].value, ws["H6"].data_type, ws["I8"].value) == ("=1+1", "s", None), "domicile : lettres A à D, licences pour le bureau ; un nom n'est jamais une formule")
+    ok([ws[f"B{n}"].value for n in range(14, 28)] == ["A - W", "B - X", "C - Y", "D - Z", "A - X", "B - W", "D - Y", "C - Z", "Double", "Double", "A - Y", "C - W", "D - X", "B - Z"]
+       and ws["C14"].value == '=IF($C$8="","",$C$8)' and ws["J28"].value == "=SUM(J14:J27)", "ordre officiel des 14 parties, noms repris, score additionné")
+    texte_ = " ".join(str(c.value) for ligne in ws.iter_rows() for c in ligne if c.value is not None)
+    ok("FFTT 20" in texte_ and "1500" not in texte_ and "Samedi" not in texte_ and "Jeudi 26/10/2028 à 17:00" in texte_, "source FFTT, date ; aucun point")
+    sql("UPDATE equipes SET capitaine_id = ? WHERE id = ?", (U["mem"]["id"], eq11(2)))
+    r_, _ = compo5("bur", renc11(2, 3), [P[5], P[6]])
+    nom_, ws = lire14("mem", renc11(2, 3))
+    ok((ws["C8"].value, ws["D8"].value) == ("ONZE Eve", None) and [ws[f"B{n}"].value for n in range(24, 32)] == ["D - W", "C - X", "A - Z", "B - Y", "C - W", "D - X", "A - Y", "B - Z"],
+       "capitaine : sans numéro de licence ; 18 parties d'après la poule")
+    ok(feuille.formule(4).parties == feuille.FORMULES[(4, 14)].parties and feuille.formule(5, 99) is feuille.FORMULES[(4, 14)] and feuille.formule(6, 18) is feuille.FORMULES[(6, 20)]
+       and all(len(f.parties) == n for (_, n), f in feuille.FORMULES.items()), "formule habituelle sans rencontre jouée ou total inconnu")
+    sql("UPDATE equipes SET capitaine_id = ? WHERE id = ?", (U["ent"]["id"], eq11(2)))
+
+    # --- Fiche d'un joueur : détail de ses présences, pour l'encadrement et ses proches
+    sql("INSERT INTO groupes (club_id, nom) VALUES (1, 'Groupe 14')")
+    G14 = sql("SELECT id FROM groupes WHERE nom = 'Groupe 14'")[0][0]
+    sql("INSERT INTO joueur_groupes (joueur_id, groupe_id, depuis) VALUES (?, ?, '2028-07-01')", (P[1], G14))
+    for i, (jour_, statut_, motif_) in enumerate((("2028-09-12", "present", None), ("2028-09-19", "absent_prevenu", "ecole_travail"), ("2028-10-03", "absent_prevenu", "ecole_travail"),
+                                                  ("2028-10-10", "present", None), ("2028-10-17", "blesse", "blessure"))):
+        sql("INSERT INTO seances (club_id, groupe_id, date, heure_debut, heure_fin, statut, maj_le) VALUES (1, ?, ?, '18:00', '20:00', 'prevue', 'x')", (G14, jour_))
+        sid_ = sql("SELECT id FROM seances WHERE groupe_id = ? AND date = ?", (G14, jour_))[0][0]
+        sql("INSERT INTO presences (club_id, seance_id, joueur_id, date, statut, motif, par_encadrement) VALUES (1, ?, ?, ?, ?, ?, 1)", (sid_, P[1], jour_, statut_, motif_))
+        sql("INSERT INTO presences (club_id, seance_id, joueur_id, date, statut, par_encadrement) VALUES (1, ?, ?, ?, 'present', 1)", (sid_, P[2], jour_))
+    f_ = fiche_v("ent", P[1])
+    ok(f_["assiduite"] == {"total": 4, "present": 2, "pourcentage": 50}
+       and f_["presences"] == {"present": 2, "absent": 0, "absent_prevenu": 2, "blesse": 1, "sans_reponse": 0, "motifs": {"ecole_travail": 2, "blessure": 1},
+                               "mois": [{"mois": "2028-09", "seances": 2, "pourcentage": 50}, {"mois": "2028-10", "seances": 3, "pourcentage": 50}]},
+       f"détail des présences : statuts, motifs, mois par mois {f_['presences']}")
+    ok(fiche_v("par", P[1])["presences"] == f_["presences"] and "presences" not in fiche_v("mem", P[1]) and "assiduite" in fiche_v("mem", P[1]),
+       "ses proches voient le détail ; un autre membre, le seul taux d'un adulte")
+    ok(fiche_v("ent", P[8])["presences"] is None, "aucune séance : pas de détail")
+
+    # --- Messages privés : adultes seulement, lus par les deux membres et personne d'autre
+    for cle, prenom, role in (("a14", "Alma", None), ("b14", "Basile", None), ("c14", "Colin", "bureau"), ("m14", "Mila", None), ("s14", "Sven", None), ("p14", "Pia", None)):
+        nouveau_compte(cle, prenom, "Quatorze", role)
+    lier("a14", P[3], "moi")
+    lier("b14", P[4], "moi")
+    MINEURE = joueur7("Mila", "M1")
+    lier("m14", MINEURE, "moi")
+    lier("p14", MINEURE, "enfant")
+    A14, B14, C14, M14, S14, P14 = (U[k]["id"] for k in ("a14", "b14", "c14", "m14", "s14", "p14"))
+    TOK14 = {appareil(k, f"{k}-1")[1]: k for k in ("a14", "b14", "c14", "m14")}
+
+    def contacts14(qui):
+        return {x["id"] for x in get("/prives/contacts", tok(qui)).json()} & {A14, B14, C14, M14, S14, P14}
+
+    def prives14(qui):
+        return get("/prives", tok(qui)).json()
+    ok(contacts14("a14") == {B14, C14, P14}, "contacts : adultes par leur licence, parents, encadrement ; ni mineure, ni compte sans rattachement, ni soi")
+    ok([(prives14(k)["disponible"], contacts14(k)) for k in ("m14", "s14")] == [(False, set())] * 2 and prives14("p14")["disponible"], "mineure ou compte non rattaché : messages privés fermés")
+    ok(post(f"/prives/{A14}", tok("m14")).status_code == 403 and post(f"/prives/{M14}", tok("a14")).status_code == 404
+       and post(f"/prives/{A14}", tok("a14")).status_code == 404 and post(f"/prives/{A14}").status_code == 401 and post("/prives/0", tok("a14")).status_code == 422, "ouvrir : refusé à une mineure, vers elle, vers soi")
+    r = post(f"/prives/{B14}", tok("a14"))
+    C1 = r.json()["id"]
+    ok(r.status_code == 200 and post(f"/prives/{A14}", tok("b14")).json()["id"] == C1 and prives14("a14")["conversations"] == [], "une seule conversation, des deux côtés ; vide : pas encore listée")
+    ok(all(c_["id"] != C1 for c_ in get("/canaux", tok("a14")).json()), "la conversation n'est pas dans la liste des canaux")
+    expo.appels.clear()
+    r = post(f"/canaux/{C1}/messages", tok("a14"), json={"contenu": "On covoiture samedi ?", "mentions": [B14]})
+    MP1 = r.json()["id"]
+    ms_ = [(TOK14.get(m["to"]), m["title"], m["body"], m["data"]["lien"], m["channelId"]) for m in expo.messages()]
+    ok(ms_ == [("b14", "Message privé", "Nouveau message de Alma Q.", f"/canal/{C1}", "messages")], f"notification au destinataire seul, sans le texte ni mention {ms_}")
+    v_ = prives14("b14")["conversations"]
+    ok([(x["id"], x["type"], x["nom"], x["autre"], x["non_lus"], x["ouvert"], x["bloque"], x["dernier"]["contenu"]) for x in v_]
+       == [(C1, "prive", "Alma Quatorze", A14, 1, True, False, "On covoiture samedi ?")] and accueil7("b14")["non_lus"]["messages"] >= 1, f"conversation reçue, non lue {v_}")
+    r = get(f"/canaux/{C1}/messages", tok("b14")).json()
+    ok((r["canal"]["nom"], r["canal"]["autre"], r["canal"]["ouvert"], r["canal"]["bloque"], r["canal"]["moderer"], r["canal"]["epingler"]) == ("Alma Quatorze", A14, True, False, False, False)
+       and [m["contenu"] for m in r["messages"]] == ["On covoiture samedi ?"] and prives14("b14")["conversations"][0]["non_lus"] == 0, "lecture : marque la conversation lue")
+    for qui in ("c14", "chef", "m14"):
+        ok([get(f"/canaux/{C1}/messages", tok(qui)).status_code, get(f"/canaux/{C1}/membres", tok(qui)).status_code,
+            post(f"/canaux/{C1}/messages", tok(qui), json={"contenu": "x"}).status_code, req("DELETE", f"/messages/{MP1}", tok(qui)).status_code]
+           == [404] * 4, f"{qui} : la conversation des autres n'existe pas, même pour un admin")
+    ok({m["id"] for m in get(f"/canaux/{C1}/membres", tok("a14")).json()} == {A14, B14}, "membres : les deux")
+    CB = post(f"/prives/{C14}", tok("a14")).json()["id"]
+    MP2 = post(f"/canaux/{CB}/messages", tok("a14"), json={"contenu": "Bonjour"}).json()["id"]
+    ok(req("DELETE", f"/messages/{MP2}", tok("c14")).status_code == 403 and get(f"/canaux/{CB}/messages", tok("c14")).json()["canal"]["moderer"] is False
+       and post(f"/messages/{MP2}/epingle", tok("c14"), json={"epingle": True}).status_code == 403, "bureau : ni modération ni épingle dans sa conversation privée")
+    ok([x["autre"] for x in prives14("a14")["conversations"]] == [C14, B14], "la plus récente d'abord")
+    ok(req("DELETE", f"/messages/{MP2}", tok("a14")).status_code == 200, "son auteur supprime son message")
+
+    # --- Muet, blocage, réglage du compte
+    ok(req("PUT", f"/canaux/{C1}/suivi", tok("b14"), json={"suivi": False}).status_code == 200, "notifications coupées pour cette conversation")
+    avancer(minutes=11)
+    expo.appels.clear()
+    ok(post(f"/canaux/{C1}/messages", tok("a14"), json={"contenu": "Alors ?", "mentions": [B14]}).status_code == 200 and expo.messages() == [], "muette : aucune notification")
+    ok(req("PUT", f"/prives/{A14}/blocage", tok("b14"), json={"bloque": True}).json() == {"bloque": True}
+       and req("PUT", f"/prives/{A14}/blocage", tok("b14"), json={"bloque": True}).status_code == 200, "blocage (répété sans erreur)")
+    r = post(f"/canaux/{C1}/messages", tok("a14"), json={"contenu": "Encore ?"})
+    ok(r.status_code == 403 and "fermée" in r.json()["detail"] and post(f"/canaux/{C1}/messages", tok("b14"), json={"contenu": "x"}).status_code == 403
+       and contacts14("a14") == {C14, P14} and contacts14("b14") == {C14, P14} and post(f"/prives/{B14}", tok("a14")).status_code == 404, "bloqué : plus rien dans les deux sens")
+    ok([(x["ouvert"], x["bloque"]) for x in prives14("a14")["conversations"]] == [(False, False)] and [(x["ouvert"], x["bloque"]) for x in prives14("b14")["conversations"]] == [(False, True)]
+       and get("/prives/blocages", tok("b14")).json() == [{"id": A14, "prenom": "Alma", "nom": "Quatorze"}] and get("/prives/blocages", tok("a14")).json() == [], "le bloqué n'est pas averti")
+    ok([req("PUT", f"/prives/{x}/blocage", tok("b14"), json={"bloque": True}).status_code for x in (B14, 999999)] == [404, 404], "blocage : ni soi, ni un inconnu")
+    req("PUT", f"/prives/{A14}/blocage", tok("b14"), json={"bloque": False})
+    ok(post(f"/canaux/{C1}/messages", tok("a14"), json={"contenu": "Merci"}).status_code == 200, "débloqué : de nouveau ouvert")
+    r = patch("/moi", tok("b14"), json={"prive": False})
+    ok(r.json()["prive"] is False and prives14("b14")["actif"] is False and contacts14("a14") == {C14, P14} and contacts14("b14") == set()
+       and post(f"/canaux/{C1}/messages", tok("a14"), json={"contenu": "x"}).status_code == 403, "réglage : plus de message privé, dans les deux sens")
+    ok(patch("/moi", tok("b14"), json={"prive": True}).json()["prive"] is True and patch("/moi", tok("b14"), json={"prenom": "Basile"}).json()["prive"] is True, "réglage rétabli")
+
+    # --- Sauvegarde, durée de conservation, suppression du compte
+    sau_ = sauvegarde.exporter(1)
+    ok(not any("On covoiture" in str(x) for x in sau_["tables"]["messages"]["lignes"]) and "prive:" not in json.dumps(sau_["tables"]["canaux"])
+       and not {C1, CB} & {x["canal_id"] for x in lignes_de(sau_, "canal_etats")} and "blocages" not in sau_["tables"], "sauvegarde : aucun message privé")
+    sql("UPDATE messages SET date = '2028-10-19 10:00:00' WHERE canal_id = ?", (C1,))
+    sql("UPDATE messages SET date = '2027-10-01 10:00:00' WHERE id = ?", (MP1,))
+    general_ = sql("SELECT id FROM canaux WHERE club_id = 1 AND code = 'general'")[0][0]
+    sql("INSERT INTO messages (club_id, canal_id, auteur, contenu, date) VALUES (1, ?, 'X', 'Vieux message du canal', '2020-01-01 10:00:00')", (general_,))
+    ok(tache(TASKS).json()["prives_effaces"] == 1 and nb("messages", "id = ?", (MP1,)) == 0 and nb("messages", "contenu = ?", ("Vieux message du canal",)) == 1,
+       "messages privés de plus d'un an effacés, ceux des canaux gardés")
+    req("PUT", f"/prives/{A14}/blocage", tok("c14"), json={"bloque": True})
+    ok(req("DELETE", "/moi", tok("a14"), json={"mdp": MDP}).status_code == 200 and nb("canaux", "id IN (?, ?)", (C1, CB)) == 0 and nb("messages", "canal_id IN (?, ?)", (C1, CB)) == 0
+       and nb("blocages", "bloque_id = ?", (A14,)) == 0 and prives14("b14")["conversations"] == [], "compte supprimé : ses conversations disparaissent chez les deux")
+    ok(canaux._adultes(database.get_db_connection().cursor(), 1) & {B14, C14, M14, S14, P14} == {B14, C14, P14}, "adultes à coup sûr")
+
+    # --- Migration 14 : un rendez-vous du critérium déjà créé prend le libellé sous lequel il est retrouvé
+    for titre_, type_ in (("Critérium fédéral · tour 9", "criterium"), ("Repas · adultes", "autre")):
+        sql("INSERT INTO evenements (club_id, titre, date, heure, type, lieu) VALUES (1, ?, '2099-01-01', '', ?, '')", (titre_, type_))
+    conn = database.get_db_connection()
+    database._messages_prives(conn.cursor())
+    conn.commit()
+    conn.close()
+    ok({x[0] for x in sql("SELECT titre FROM evenements WHERE date = '2099-01-01'")} == {crit.EVENEMENT.format(9), "Repas · adultes"},
+       "ancien rendez-vous du critérium renommé, les autres événements inchangés")
+    faux_fftt.equipes.clear()
+    oublier_fftt()
 
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

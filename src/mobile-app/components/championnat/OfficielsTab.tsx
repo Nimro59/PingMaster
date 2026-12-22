@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { PlayerPicker } from '@/components/club/PlayerPicker';
-import { PersonRow } from '@/components/seance/PersonRow';
-import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Chip, Chips } from '@/components/ui/Chip';
 import { Loader } from '@/components/ui/Empty';
 import { Group, Section } from '@/components/ui/Group';
+import { PersonRow } from '@/components/ui/PersonRow';
 import { sp, txt } from '@/constants/theme';
 import { champApi, useOfficiels } from '@/hooks/useEquipes';
 import { usePlayers } from '@/hooks/usePlayers';
 import type { Joueur, Officiel } from '@/types';
 import { ask } from '@/utils/ask';
+import { plural } from '@/utils/fmt';
 
 const GRADES = ['JA1', 'JA2', 'JA3', 'AC', 'AR', 'AN'];
 
@@ -38,7 +38,7 @@ export function OfficielsTab() {
   };
 
   const drop = async (o: Officiel) => {
-    if (o.id === null || !(await ask('Retirer de la liste ?', `${o.prenom} ${o.nom} · ${o.grade}`, 'Retirer', true))) return;
+    if (o.id === null || !(await ask('Retirer de la liste ?', `${o.prenom} ${o.nom}, ${o.grade}`, 'Retirer', true))) return;
     if (await champApi.delOfficiel(o.id)) reload(true);
   };
   const parFFTT = officiels.some(o => o.fftt);
@@ -46,15 +46,15 @@ export function OfficielsTab() {
   return (
     <View style={s.wrap}>
       {officiels.length ? (
-        <Group title={`Officiels du club · ${officiels.length}`}>
+        <Group title={plural(officiels.length, 'officiel')}>
           {officiels.map(o => (
             <PersonRow
               key={`${o.joueur_id}-${o.grade}`}
               name={`${o.prenom} ${o.nom}`}
-              sub={o.grade.startsWith('JA') ? `Juge-arbitre · ${o.grade}` : `Arbitre · ${o.grade}`}
+              sub={`${o.grade.startsWith('JA') ? 'Juge-arbitre' : 'Arbitre'} ${o.grade}`}
               right={
                 o.id === null ? (
-                  <Badge label="FFTT" tone="primary" icon="sync-outline" />
+                  <Text style={txt.sub}>FFTT</Text>
                 ) : (
                   <IconBtn icon="trash-outline" size={32} label="Retirer" onPress={() => drop(o)} />
                 )
@@ -74,7 +74,6 @@ export function OfficielsTab() {
         </Chips>
         <Btn
           label={who ? `Ajouter ${who.prenom} ${who.nom}` : 'Choisis un licencié'}
-          icon="ribbon-outline"
           isLoad={isLoad}
           disabled={!who}
           onPress={add}

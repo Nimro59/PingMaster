@@ -1,10 +1,13 @@
 """Règles FFTT partagées par les routeurs : points, catégories, types de licence, phases, lecture des données de
-l'API Smartping."""
+l'API Smartping, analyse des parties d'un joueur (forme, bête noire, chances de gagner)."""
 import re
 import unicodedata
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
+
+IDENT = r"^\d{1,12}$"  # identifiant FFTT d'un licencié : le désigne à la place de son numéro de licence
+
 
 def arrondi(points: Optional[float]) -> Optional[float]:
     """Points à 2 décimales (joueurs.points est en simple précision sous PostgreSQL : 612.37 y revient
@@ -228,13 +231,19 @@ def _clt_adverse(*valeurs: Optional[str]) -> Optional[int]:
     return None
 
 
-def _perf(p: dict, sien: Optional[int]) -> Optional[str]:
-    """Performance : victoire sur un joueur mieux classé que soi à cette phase ; contre-performance : l'inverse."""
-    if p["forfait"] or sien is None or p["clt"] is None or p["clt"] == sien:
+def _niveau(p: dict, sien: Optional[int]) -> Optional[str]:
+    """Adversaire mieux classé (« mieux »), de même classement (« egal ») ou moins bien classé (« moins ») que soi à cette
+    phase."""
+    if p["forfait"] or sien is None or p["clt"] is None:
         return None
-    if p["victoire"]:
-        return "perf" if p["clt"] > sien else None
-    return "contre" if p["clt"] < sien else None
+    return "egal" if p["clt"] == sien else "mieux" if p["clt"] > sien else "moins"
+
+
+def _perf(p: dict) -> Optional[str]:
+    """Performance : victoire sur un joueur mieux classé ; contre-performance : l'inverse."""
+    if p["niveau"] == ("mieux" if p["victoire"] else "moins"):
+        return "perf" if p["victoire"] else "contre"
+    return None
 
 
 def epreuve_de(libelle: Optional[str]) -> str:
@@ -268,7 +277,8 @@ def _parties(valides: Sequence[dict], spid: Sequence[dict], sien: Callable[[Opti
                         "victoire": (v.get("vd") or "").upper() == "V", "forfait": False, "validee": True,
                         "points": nombre(v.get("pointres")), "coefficient": nombre(v.get("coefchamp"))})
     for p in res:
-        p["perf"] = _perf(p, sien(p["date"]))
+        p["niveau"] = _niveau(p, sien(p["date"]))
+        p["perf"] = _perf(p)
     return sorted(res, key=lambda p: p["date"] or "", reverse=True)
 
 
@@ -284,10 +294,57 @@ def _par(parties: Sequence[dict], cle_de: Callable[[dict], str]) -> Dict[str, Li
     return res
 
 
-def _analyse(jouees: Sequence[dict], a_jour: bool) -> dict:
+# Barème officiel des points d'une partie, par écart de points entre les joueurs : (de, à, victoire du mieux classé, sa
+# défaite). Le favori ne gagne ni ne perd de points en moyenne quand il l'emporte dans défaite / (victoire + défaite) des
+# cas : c'est la chance de gagner que ce barème lui prête, au milieu de chaque tranche.
+BAREME = ((25, 50, 5.5, 6), (50, 100, 5, 7), (100, 150, 4, 8), (150, 200, 3, 10), (200, 300, 2, 12.5), (300, 400, 1, 16),
+          (400, 500, 0.5, 20))
+REPERES = ((0.0, 0.5), *(((de + a) / 2, perdu / (gagne + perdu)) for de, a, gagne, perdu in BAREME), (600.0, 0.99))
+FORME = 10  # dernières parties
+
+
+def chances(ecart_: float) -> float:
+    """Chances de gagner une partie avec `ecart_` points de plus que l'adversaire (négatif : de moins), entre 1 et 99 %."""
+    e = min(abs(ecart_), REPERES[-1][0])
+    (x0, p0), (x1, p1) = next((a, b) for a, b in zip(REPERES, REPERES[1:]) if e <= b[0])
+    p = p0 + (p1 - p0) * (e - x0) / (x1 - x0)
+    return p if ecart_ >= 0 else 1 - p
+
+
+def _valeur(p: dict) -> Optional[float]:
+    """Points de l'adversaire : ceux de la partie, à défaut le milieu de son classement."""
+    m = re.fullmatch(r"(?:N\d+\s*-\s*)?(\d{3,4})", p["classement"].strip())
+    return int(m.group(1)) if m else p["clt"] * 100 + 50 if p["clt"] else None
+
+
+def _forme(jouees: Sequence[dict], points: Optional[float]) -> Optional[dict]:
+    """Forme du moment, d'après les dernières parties (de la plus ancienne à la plus récente) : série en cours, et écart
+    entre les victoires et celles attendues au vu des points. « hausse » : une de plus qu'attendu au moins ; « baisse » :
+    une de moins. None avant 3 parties."""
+    dernieres = list(jouees[:FORME])
+    if len(dernieres) < 3:
+        return None
+    suite = next((i for i, p in enumerate(dernieres) if p["victoire"] != dernieres[0]["victoire"]), len(dernieres))
+    attendues = [(p["victoire"], chances(points - v)) for p in dernieres for v in [_valeur(p)] if v and points is not None]
+    e = round(sum(gagnee - prevue for gagnee, prevue in attendues), 1)
+    return {"parties": [p["victoire"] for p in reversed(dernieres)], **vd(dernieres),
+            "suite": {"victoires": dernieres[0]["victoire"], "nombre": suite}, "ecart": e,
+            "niveau": "hausse" if e >= 1 else "baisse" if e <= -1 else "stable"}
+
+
+def _bete(adversaires: Sequence[dict], perdu: str, gagne: str) -> Optional[dict]:
+    """Adversaire qui a le plus souvent pris le dessus : battu par lui 2 fois au moins, et plus souvent que l'inverse. À
+    égalité, le moins bien classé. (Champs échangés : l'adversaire qui réussit le mieux au joueur, le mieux classé.)"""
+    signe = -1 if perdu == "defaites" else 1
+    return max((a for a in adversaires if a[perdu] >= 2 and a[perdu] > a[gagne]),
+               key=lambda a: (a[perdu] - a[gagne], a[perdu], signe * (a["clt"] or 0)), default=None)
+
+
+def _analyse(jouees: Sequence[dict], a_jour: bool, points: Optional[float]) -> dict:
     """Saison en chiffres, d'après les parties jouées (hors forfaits) : performances, plus belle victoire (l'adversaire
-    le mieux classé), adversaires rencontrés plusieurs fois, bilan par épreuve et par mois (points des parties validées),
-    parties en attente de la prochaine situation mensuelle (None si les parties validées sont indisponibles)."""
+    le mieux classé), forme du moment, bilan selon le classement de l'adversaire, adversaires rencontrés plusieurs fois
+    (dont la bête noire et l'adversaire préféré), bilan par épreuve et par mois (points des parties validées), parties en
+    attente de la prochaine situation mensuelle (None si les parties validées sont indisponibles)."""
     gagnees = [p for p in jouees if p["victoire"] and p["clt"]]
     belle = max(gagnees, key=lambda p: (p["clt"], entier(p["classement"]) or 0, p["date"] or ""), default=None)
     attente = [p for p in jouees if not p["validee"]]
@@ -299,6 +356,10 @@ def _analyse(jouees: Sequence[dict], a_jour: bool) -> dict:
     return {"perfs": sum(p["perf"] == "perf" for p in jouees), "contres": sum(p["perf"] == "contre" for p in jouees),
             "belle": {k: belle[k] for k in ("date", "adversaire", "clt", "epreuve")} if belle else None,
             "attente": {"parties": len(attente), **vd(attente)} if a_jour else None,
+            "forme": _forme(jouees, points), "bete": _bete(adversaires, "defaites", "victoires"),
+            "favori": _bete(adversaires, "victoires", "defaites"),
+            "niveaux": [{"niveau": k, **vd(ps)} for k in ("mieux", "egal", "moins")
+                        for ps in [[p for p in jouees if p["niveau"] == k]] if ps],
             "adversaires": sorted(adversaires, key=lambda a: (-a["victoires"] - a["defaites"], a["nom"])),
             "epreuves": sorted(epreuves, key=lambda e: (-e["victoires"] - e["defaites"], e["epreuve"])), "mois": mois}
 
@@ -324,7 +385,37 @@ def fiche(o: dict, joueur: Optional[dict], histo: Sequence[dict], valides: Optio
     return {**{k: o[k] for k in ("id", "nom", "prenom", "sexe", "categorie", "type_licence", "points", "officiels",
                                  "initiaux", "progression", "mois", "saison", "classe", "clt")},
             "propose": entier(joueur.get("clpro")) if joueur and o["classe"] else None, "rangs": rangs, "phases": phases_,
-            "parties": parties, "bilan": vd(jouees), "analyse": _analyse(jouees, valides is not None)}
+            "parties": parties, "bilan": vd(jouees), "analyse": _analyse(jouees, valides is not None, o["points"])}
+
+
+FORME_PTS, DIRECT_PTS, EFFET_MAX = 20, 30, 60
+
+
+def duel(a: dict, b: Optional[dict], points: Optional[int] = None) -> dict:
+    """Face-à-face d'un licencié du club (fiche()) et d'un autre, ou d'un adversaire dont on donne les points : parties entre
+    eux cette saison, adversaires rencontrés par les deux, chances de gagner du premier. L'écart de points est corrigé de la
+    forme (20 points par victoire de plus qu'attendu) et des parties entre eux (30 points par victoire d'écart), 60 points au
+    plus pour chacune. Estimation du jour, calculée à l'affichage : jamais enregistrée."""
+    face = b["points"] if b else points
+
+    def forme(f: Optional[dict]) -> float:
+        return ((f or {}).get("analyse", {}).get("forme") or {}).get("ecart", 0)
+
+    def par_nom(f: Optional[dict]) -> Dict[str, List[dict]]:
+        return _par([p for p in f["parties"] if not p["forfait"]] if f else [], lambda p: cle(p["adversaire"]))
+
+    def effet(v: float) -> int:
+        return max(-EFFET_MAX, min(EFFET_MAX, round(v)))
+    siennes, autres = par_nom(a), par_nom(b)
+    directs = siennes.get(cle(b["nom"] + b["prenom"]), []) if b else []
+    v = vd(directs)
+    facteurs = {"points": round(a["points"] - face) if a["points"] is not None and face is not None else None,
+                "forme": effet((forme(a) - forme(b)) * FORME_PTS), "directs": effet((v["victoires"] - v["defaites"]) * DIRECT_PTS)}
+    communs = [{"nom": siennes[k][0]["adversaire"], "clt": siennes[k][0]["clt"], "a": vd(siennes[k]), "b": vd(autres[k])}
+               for k in siennes if k and k in autres]
+    return {"chances": None if facteurs["points"] is None else round(chances(sum(facteurs.values())) * 100),
+            "facteurs": facteurs, "directs": [{k: p[k] for k in ("date", "epreuve", "victoire")} for p in directs],
+            "communs": sorted(communs, key=lambda c: (-(c["clt"] or 0), c["nom"]))}
 
 
 JEUNES_FFTT = (("P", "Poussins"), ("B", "Benjamins"), ("M", "Minimes"), ("C", "Cadets"), ("J", "Juniors"))

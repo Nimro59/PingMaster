@@ -32,7 +32,7 @@ ZONES = {"01": "04", "02": "05", "03": "02", "04": "01", "05": "04", "06": "05",
 APRES = 3  # jours après un tour pendant lesquels les divisions sont reparcourues (montées, descentes, saisies tardives)
 ATTENTE = 3  # jours après un tour au-delà desquels les résultats partent même si un groupe n'est pas saisi
 PERIME = 7  # jours après un tour au-delà desquels ses résultats ne sont plus notifiés
-EVENEMENT = "Critérium fédéral · tour {}"
+EVENEMENT = "Critérium fédéral, tour {}"
 SCRIPT = "xml_result_indiv"
 
 
@@ -378,7 +378,7 @@ def annonces(cursor, club_id: int, rep: dict, classements: Dict[str, List[dict]]
         comptes = champ.comptes_de(cursor, [noms[k] for k in (cle(j["nom"] + j["prenom"]) for j in joueurs) if k in noms])
         if comptes and champ._marquer(cursor, f"crit-veille:{rep['epreuve']}:{tour}"):
             dates = ", ".join(f"{push.quand(date.fromisoformat(x['date']))} ({x['niveau'].lower()})" for x in _dates(par_niveau))
-            res.append((comptes, f"Critérium fédéral · tour {tour}", f"{dates[:1].upper()}{dates[1:]}. Lieu et horaire : "
+            res.append((comptes, f"Critérium fédéral, tour {tour}", f"{dates[:1].upper()}{dates[1:]}. Lieu et horaire : "
                         "ta convocation.", lien, f"crit-{tour}"))
     tours_joues = sorted({t["tour"] for _, t in joues(rep, jour)})
     if tours_joues:
@@ -392,7 +392,7 @@ def annonces(cursor, club_id: int, rep: dict, classements: Dict[str, List[dict]]
                 and champ._marquer(cursor, f"crit-resultats:{rep['epreuve']}:{n}"):
             corps = ", ".join(f"{push.nom_court(j['prenom'], j['nom'])} {_place(t['rang'], sexes.get(cle(j['nom'] + j['prenom'])))}"
                               f" ({t['division']})" for j, t in places)
-            res.append((None, f"Critérium fédéral · résultats du tour {n}", corps, lien, f"crit-res-{n}"))
+            res.append((None, f"Critérium fédéral : résultats du tour {n}", corps, lien, f"crit-res-{n}"))
     return res
 
 

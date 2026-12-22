@@ -23,7 +23,7 @@ const NEW: Form = { titre: '', url: 'https://', categorie: 'club' };
 const isUrl = (u: string) => /^https?:\/\/[^\s/$.?#][^\s]*$/i.test(u.trim());
 
 export default function DocumentsScreen() {
-  const { club, can } = useSession();
+  const { can } = useSession();
   const { docs, isReady, err, reload, save, remove } = useDocuments();
   const { isRefresh, refresh } = useRefresh(() => reload(true));
   const [form, setForm] = useState<Form | null>(null);
@@ -44,14 +44,14 @@ export default function DocumentsScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={club?.nom ?? 'Club'} title="Documents du club" />
+      <Header back title="Documents du club" />
       <ScrollView contentContainerStyle={s.body} refreshControl={pull(isRefresh, refresh)}>
         {!isReady ? (
           <Loader />
         ) : !docs.length ? (
           <Empty
             icon={err ? 'cloud-offline-outline' : 'folder-open-outline'}
-            title={err ? 'Chargement impossible' : 'Aucun document pour l’instant.'}
+            title={err ? 'Chargement impossible' : 'Aucun document'}
             sub={err ?? (isBureau ? 'Ajoute le règlement, les horaires, les tarifs ou les formulaires avec le bouton +.' : undefined)}
           />
         ) : (
@@ -64,7 +64,6 @@ export default function DocumentsScreen() {
                   <Row
                     key={d.id}
                     icon={c.key === 'inscription' ? 'document-text-outline' : c.key === 'club' ? 'book-outline' : 'link-outline'}
-                    t={c.key === 'inscription' ? 'accent' : 'primary'}
                     label={d.titre}
                     sub={d.url.replace(/^https?:\/\//, '')}
                     onPress={() => (isBureau ? setForm({ ...d }) : open(d))}
@@ -74,7 +73,7 @@ export default function DocumentsScreen() {
             );
           })
         )}
-        <Text style={[txt.sub, txt.para, s.note]}>
+        <Text style={[txt.sub, txt.para]}>
           Les documents restent en ligne là où le club les range (Drive, site du club…) : l’application ne garde que leur lien.
           {isBureau ? ' Touche un document pour le modifier.' : ''}
         </Text>
@@ -99,13 +98,12 @@ export default function DocumentsScreen() {
                 <Chip key={c.key} label={c.label} isOn={form.categorie === c.key} onPress={() => setForm({ ...form, categorie: c.key })} />
               ))}
             </Chips>
-            <Btn label="Enregistrer" icon="checkmark" disabled={!form.titre.trim() || !isUrl(form.url)} onPress={onSave} />
+            <Btn label="Enregistrer" disabled={!form.titre.trim() || !isUrl(form.url)} onPress={onSave} />
             {!!form.id && (
               <>
-                <Btn label="Ouvrir" icon="open-outline" variant="secondary" onPress={() => open(form as Doc)} />
+                <Btn label="Ouvrir" variant="secondary" onPress={() => open(form as Doc)} />
                 <Btn
                   label="Retirer"
-                  icon="trash-outline"
                   variant="danger"
                   onPress={async () => {
                     await remove(form as Doc);
@@ -123,6 +121,5 @@ export default function DocumentsScreen() {
 
 const s = StyleSheet.create({
   body: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl * 3, gap: sp.xl },
-  note: { marginHorizontal: sp.xs },
   form: { gap: sp.md },
 });

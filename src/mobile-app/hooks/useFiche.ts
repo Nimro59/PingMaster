@@ -1,13 +1,15 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, errMsg, errStatus, useFocused } from '@/hooks/useApi';
+import { api, errMsg, errStatus, useApi, useFocused } from '@/hooks/useApi';
 import { useRefresh } from '@/hooks/useStats';
 import type {
   AdversaireFFTT,
   BilanFFTT,
   ClubFFTT,
   CriteriumFFTT,
+  Duel,
   EquipesFFTT,
+  FaceAFace,
   FeuilleFFTT,
   Fiche,
   FicheFFTT,
@@ -67,6 +69,22 @@ export const useFiche = (id?: string) => useCarte<Fiche>(id && /^\d+$/.test(id) 
 // Public FFTT card: id is the FFTT id, never the licence number.
 export const useFicheFFTT = (id?: string) =>
   useCarte<FicheFFTT>(id && /^\d{1,12}$/.test(id) ? `/public/joueurs/${id}` : null);
+
+// Comparison of two club players (FFTT ids), or of one with the points typed for an opponent.
+export function useDuel(a: string | null, b: string | null, points: number | null) {
+  const path = a && (b ? a !== b : points) ? `/public/duel?a=${a}&${b ? `b=${b}` : `points=${points}`}` : null;
+  const { data, isLoad, isReady, err, run } = useApi<Duel | null>(path, null);
+  useEffect(() => {
+    run();
+  }, [run]);
+  // The previous answer stays out of sight while the next one is on its way.
+  const isMine = !!data && data.a.id === a && (b ? data.b?.id === b : data.points === points);
+  return { duel: path && isMine ? data : null, isLoad, isReady, err: path ? err : null, retry: () => run() };
+}
+
+// Their matches in the club's tournaments: members only.
+export const useFaceAFace = (a?: string | null, b?: string | null) =>
+  useFocused<FaceAFace | null>(a && b ? `/face-a-face?a=${a}&b=${b}` : null, null).data?.parties ?? [];
 
 function usePublic<T>(path: string) {
   const { data, isLoad, isReady, err, run } = useFocused<T | null>(path, null);

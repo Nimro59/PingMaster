@@ -18,7 +18,7 @@ export function Empty({ title, sub, icon = 'albums-outline', action, style }: Pr
       <View style={s.icon}>
         <Ionicons name={icon} size={28} color={C.textSub} />
       </View>
-      <Text style={s.title}>{title}</Text>
+      <Text style={[txt.h2, s.title]}>{title}</Text>
       {!!sub && <Text style={[txt.sub, s.sub]}>{sub}</Text>}
       {!!action && <View style={s.action}>{action}</View>}
     </View>
@@ -43,11 +43,9 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
     marginBottom: sp.lg,
   },
-  title: { color: C.textMain, fontSize: 16, fontWeight: '700', textAlign: 'center' },
-  sub: { textAlign: 'center', marginTop: sp.sm, lineHeight: 19 },
+  title: { textAlign: 'center' },
+  sub: { textAlign: 'center', marginTop: sp.xs, lineHeight: 20, maxWidth: 340 },
   action: { marginTop: sp.xl },
 });

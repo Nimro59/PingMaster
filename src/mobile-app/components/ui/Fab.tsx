@@ -15,7 +15,7 @@ type Props = {
   style?: StyleProp<ViewStyle>;
 };
 
-export function Fab({ icon, onPress, label, a11y, color = C.primary, style }: Props) {
+export function Fab({ icon, onPress, label, a11y, color = C.action, style }: Props) {
   const press = usePress(0.94);
   return (
     <Animated.View style={[s.wrap, press.style, style]}>
@@ -28,7 +28,7 @@ export function Fab({ icon, onPress, label, a11y, color = C.primary, style }: Pr
         onPressOut={press.onPressOut}
         accessibilityRole="button"
         accessibilityLabel={label ?? a11y}
-        style={[s.fab, !!label && s.ext, { backgroundColor: color, shadowColor: color }]}
+        style={[s.fab, !!label && s.ext, { backgroundColor: color, shadowColor: C.shadow }]}
       >
         <Ionicons name={icon} size={24} color={C.white} />
         {!!label && <Text style={s.label}>{label}</Text>}
@@ -47,11 +47,11 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: sp.sm,
-    shadowOpacity: 0.45,
+    shadowOpacity: 0.5,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 8 },
     elevation: 8,
   },
   ext: { paddingHorizontal: sp.xl },
-  label: { color: C.white, fontSize: 15, fontWeight: '700' },
+  label: { color: C.white, fontSize: 15, fontWeight: '600' },
 });

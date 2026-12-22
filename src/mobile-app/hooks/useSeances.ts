@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Tone } from '@/constants/theme';
 import { api, useApi } from '@/hooks/useApi';
 import { act } from '@/hooks/useSubmit';
-import type { IconName, Motif, SeanceBase, SeanceDetail, Seances, StatutP } from '@/types';
-import { addDays, isoDay, parseDay } from '@/utils/fmt';
+import type { IconName, Motif, Seance, SeanceBase, SeanceDetail, Seances, StatutP } from '@/types';
+import { addDays, isoDay, monthLong, monthShort, parseDay } from '@/utils/fmt';
 
 export const STATUT: Record<StatutP, { label: string; tone: Tone; icon: IconName }> = {
   present: { label: 'Présent', tone: 'success', icon: 'checkmark-circle' },
@@ -53,6 +53,29 @@ export const isBeforeStart = (s: SeanceBase, now = Date.now()) =>
 export const isToday = (s: SeanceBase) => s.date === isoDay(new Date());
 
 export const seanceDay = (s: SeanceBase) => parseDay(s.date, s.heure_debut) ?? new Date();
+
+const monday = (d: Date) => addDays(d, -((d.getDay() + 6) % 7));
+
+const weekLabel = (start: Date) => {
+  const n = Math.round((start.getTime() - monday(new Date()).getTime()) / 604_800_000);
+  if (n === 0) return 'Cette semaine';
+  if (n === 1) return 'La semaine prochaine';
+  if (n === -1) return 'La semaine dernière';
+  return `Semaine du ${start.getDate()} ${monthShort(start)}`;
+};
+
+// Coming sessions week by week; past ones month by month, latest first.
+export function byPeriode(seances: Seance[], isPast: boolean) {
+  const out: { titre: string; seances: Seance[] }[] = [];
+  for (const s of isPast ? [...seances].reverse() : seances) {
+    const d = seanceDay(s);
+    const titre = isPast ? monthLong(d) : weekLabel(monday(d));
+    const last = out[out.length - 1];
+    if (last?.titre === titre) last.seances.push(s);
+    else out.push({ titre, seances: [s] });
+  }
+  return out;
+}
 
 export function useNow(every = 30_000) {
   const [now, setNow] = useState(Date.now);

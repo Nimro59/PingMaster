@@ -29,17 +29,13 @@ export default function MdpScreen() {
 
   const onSub = async () => {
     if (!(await save(ancien, nouveau, confirm)) || isForced) return;
-    tell('Mot de passe modifié','Tes autres appareils ont été déconnectés.');
+    tell('Mot de passe modifié', 'Tes autres appareils ont été déconnectés.');
     router.back();
   };
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header
-        back={!isForced}
-        caption="Sécurité"
-        title={isForced ? 'Nouveau mot de passe' : 'Mot de passe'}
-      />
+      <Header back={!isForced} title={isForced ? 'Nouveau mot de passe' : 'Mot de passe'} />
       <KeyboardAvoidingView style={gs.fill} behavior="padding">
         <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
           {isForced && (
@@ -74,8 +70,8 @@ export default function MdpScreen() {
             onSubmitEditing={canSub ? onSub : undefined}
           />
           {!!err && <Notice text={err} />}
-          <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} disabled={!canSub} onPress={onSub} />
-          {isForced && <Btn label="Se déconnecter" icon="log-out-outline" variant="ghost" onPress={logout} />}
+          <Btn label="Enregistrer" size="lg" isLoad={isLoad} disabled={!canSub} onPress={onSub} />
+          {isForced && <Btn label="Se déconnecter" variant="ghost" onPress={logout} />}
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>

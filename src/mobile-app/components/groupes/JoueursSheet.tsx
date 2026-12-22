@@ -78,7 +78,7 @@ export function JoueursSheet({ visible, nom, joueurs, selected, onSave, onClose 
           );
         }}
       />
-      <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} onPress={save} style={s.save} />
+      <Btn label="Enregistrer" size="lg" isLoad={isLoad} onPress={save} style={s.save} />
     </Sheet>
   );
 }

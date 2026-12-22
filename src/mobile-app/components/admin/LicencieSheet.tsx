@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Btn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
-import { Row, Section } from '@/components/ui/Group';
+import { List, Row, Section } from '@/components/ui/Group';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
@@ -51,7 +50,7 @@ function FicheForm({ l, isLoad, err, onSave, onAdd, onFiche, onClose }: Omit<Pro
     ? [l.licence ? `Licence ${l.licence}` : 'Sans n° de licence', l.type_licence && TYPE_LABEL[l.type_licence]]
         .concat(ptsLabel(l.points, true))
         .filter(Boolean)
-        .join(' · ')
+        .join(', ')
     : 'Parent, joueur à l’essai… : une personne sans licence.';
 
   const cat = catLabel(f.categorie);
@@ -82,7 +81,6 @@ function FicheForm({ l, isLoad, err, onSave, onAdd, onFiche, onClose }: Omit<Pro
             <Section title="Identité">
               <Input
                 label="Nom"
-                icon="person-outline"
                 value={f.nom}
                 onChangeText={v => set('nom', v)}
                 autoCapitalize="words"
@@ -90,7 +88,6 @@ function FicheForm({ l, isLoad, err, onSave, onAdd, onFiche, onClose }: Omit<Pro
               />
               <Input
                 label="Prénom"
-                icon="person-outline"
                 value={f.prenom}
                 onChangeText={v => set('prenom', v)}
                 autoCapitalize="words"
@@ -120,31 +117,14 @@ function FicheForm({ l, isLoad, err, onSave, onAdd, onFiche, onClose }: Omit<Pro
                 />
               ))}
             </View>
-            <Text style={[txt.sub, txt.para, s.hint]}>{catHint}</Text>
+            <Text style={[txt.sub, txt.para]}>{catHint}</Text>
           </Section>
 
           {!!l && (
-            <Card pad={0} style={s.box}>
-              <Row
-                icon="power-outline"
-                t={f.actif ? 'success' : 'muted'}
-                label="Actif"
-                sub={etat}
-                right={<Toggle value={f.actif} onChange={v => set('actif', v)} label="Actif" />}
-              />
-            </Card>
-          )}
-
-          {!!l && (
-            <Card pad={0} style={s.box}>
-              <Row
-                icon="stats-chart-outline"
-                t="primary"
-                label="Voir la fiche joueur"
-                sub="Points, progression, assiduité et tournois"
-                onPress={() => onFiche(l)}
-              />
-            </Card>
+            <List isFull>
+              <Row label="Actif" sub={etat} right={<Toggle value={f.actif} onChange={v => set('actif', v)} label="Actif" />} />
+              <Row label="Voir la fiche joueur" sub="Points, présences et tournois" onPress={() => onFiche(l)} />
+            </List>
           )}
         </View>
       </ScrollView>
@@ -152,7 +132,6 @@ function FicheForm({ l, isLoad, err, onSave, onAdd, onFiche, onClose }: Omit<Pro
         {!!err && <Notice text={err} />}
         <Btn
           label={l ? 'Enregistrer' : 'Ajouter'}
-          icon="checkmark"
           isLoad={isLoad}
           disabled={!isDirty || (canName && !hasNames)}
           onPress={onSub}
@@ -167,7 +146,5 @@ const s = StyleSheet.create({
   body: { gap: sp.xl, paddingBottom: sp.lg },
   cats: { flexWrap: 'wrap', gap: sp.sm },
   cat: { minWidth: 56 },
-  hint: { marginLeft: sp.xs },
-  box: { overflow: 'hidden' },
   foot: { gap: sp.md, paddingTop: sp.md },
 });

@@ -2,7 +2,6 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { PlayerPicker } from '@/components/club/PlayerPicker';
-import { Avatar } from '@/components/ui/Avatar';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Chip, Chips } from '@/components/ui/Chip';
@@ -63,12 +62,12 @@ function OrgaBar({ parts, isDouble, isLoad, onAdd }: Omit<Props, 'isOrga'>) {
   };
 
   return (
-    <Card elevated style={s.card}>
+    <Card style={s.card}>
       <Slot title={isDouble ? 'Joueur 1' : undefined} v={a} onChange={setA} free={free} resetKey={resetKey} />
       {isDouble && (
         <Slot title="Partenaire" v={b} onChange={setB} free={free.filter(j => j.id !== a.j?.id)} resetKey={resetKey} />
       )}
-      <Btn label={isDouble ? 'Inscrire la paire' : 'Inscrire'} icon="person-add" onPress={onSub} isLoad={isLoad} disabled={!isOk} />
+      <Btn label={isDouble ? 'Inscrire la paire' : 'Inscrire'} onPress={onSub} isLoad={isLoad} disabled={!isOk} />
     </Card>
   );
 }
@@ -120,7 +119,6 @@ function Guest({ v, onChange }: { v: Pick; onChange: (p: Pick) => void }) {
     <>
       <View style={[gs.row, s.guest]}>
         <Input
-          icon="person-outline"
           placeholder="Nom de l’invité"
           value={v.nom}
           onChangeText={nom => onChange({ ...v, nom })}
@@ -140,7 +138,6 @@ function Guest({ v, onChange }: { v: Pick; onChange: (p: Pick) => void }) {
       </View>
       <View style={[gs.row, s.guest]}>
         <Input
-          icon="card-outline"
           placeholder="ou son n° de licence FFTT"
           keyboardType="number-pad"
           maxLength={10}
@@ -151,7 +148,7 @@ function Guest({ v, onChange }: { v: Pick; onChange: (p: Pick) => void }) {
         />
         <Btn label="Chercher" variant="secondary" isLoad={isLoad} disabled={!/^\d{4,10}$/.test(lic)} onPress={onFind} />
       </View>
-      {club !== null && <Text style={txt.sub}>{[club, 'points du mois, source FFTT'].filter(Boolean).join(' · ')}</Text>}
+      {club !== null && <Text style={txt.sub}>{[club, 'points du mois, source FFTT'].filter(Boolean).join(', ')}</Text>}
     </>
   );
 }
@@ -174,9 +171,9 @@ function SelfBar({ parts, isDouble, isLoad, onAdd }: Omit<Props, 'isOrga'>) {
 
   if (!liens.length) {
     return (
-      <Card elevated style={s.card}>
+      <Card style={s.card}>
         <Text style={txt.sub}>Rattache ton compte à ta licence pour pouvoir t’inscrire.</Text>
-        <Btn label="Rattacher ma licence" icon="link" variant="secondary" onPress={() => router.push('/qui')} />
+        <Btn label="Rattacher ma licence" variant="secondary" onPress={() => router.push('/qui')} />
       </Card>
     );
   }
@@ -185,16 +182,16 @@ function SelfBar({ parts, isDouble, isLoad, onAdd }: Omit<Props, 'isOrga'>) {
 
   if (players.err && !list.length) {
     return (
-      <Card elevated style={s.card}>
+      <Card style={s.card}>
         <Text style={txt.sub}>{players.err}</Text>
-        <Btn label="Réessayer" icon="refresh" variant="secondary" isLoad={players.isLoad} onPress={() => players.reload()} />
+        <Btn label="Réessayer" variant="secondary" isLoad={players.isLoad} onPress={() => players.reload()} />
       </Card>
     );
   }
 
   if (!free.length) {
     return (
-      <Card elevated style={s.card}>
+      <Card style={s.card}>
         <Text style={txt.sub}>
           {liens.length > 1 ? 'Tes licenciés rattachés sont inscrits.' : 'Tu es inscrit à ce tournoi.'}
         </Text>
@@ -210,8 +207,8 @@ function SelfBar({ parts, isDouble, isLoad, onAdd }: Omit<Props, 'isOrga'>) {
       setResetKey(k => k + 1);
     };
     return (
-      <Card elevated style={s.card}>
-        <Text style={txt.caption}>S’inscrire en double</Text>
+      <Card style={s.card}>
+        <Text style={txt.h3}>S’inscrire en double</Text>
         {free.length > 1 && (
           <Chips>
             {free.map(j => (
@@ -220,24 +217,23 @@ function SelfBar({ parts, isDouble, isLoad, onAdd }: Omit<Props, 'isOrga'>) {
           </Chips>
         )}
         <PlayerPicker data={mates} placeholder="Partenaire : un membre du club" onSelect={setMate} resetKey={resetKey} />
-        <Btn label="Inscrire la paire" icon="people" onPress={onPair} isLoad={isLoad} disabled={!mate} />
+        <Btn label="Inscrire la paire" onPress={onPair} isLoad={isLoad} disabled={!mate} />
       </Card>
     );
   }
 
   return (
-    <Card elevated style={s.card}>
-      <Text style={txt.caption}>S’inscrire</Text>
+    <Card style={s.card}>
+      <Text style={txt.h3}>S’inscrire</Text>
       {free.map(j => (
         <View key={j.id} style={[gs.row, s.self]}>
-          <Avatar name={`${j.prenom} ${j.nom}`} size={36} />
           <View style={gs.fill}>
             <Text style={txt.body} numberOfLines={1}>
               {j.prenom} {j.nom}
             </Text>
             <Text style={[txt.sub, txt.num]}>{ptsLabel(j.points, true)}</Text>
           </View>
-          <Btn label="Inscrire" icon="person-add" size="sm" isLoad={isLoad} onPress={() => onAdd({ joueur_id: j.id })} />
+          <Btn label="Inscrire" size="sm" isLoad={isLoad} onPress={() => onAdd({ joueur_id: j.id })} />
         </View>
       ))}
     </Card>

@@ -1,68 +1,71 @@
 import { StyleSheet, Text } from 'react-native';
 import { StatGrid, type Stat } from '@/components/club/StatTile';
-import { Badge } from '@/components/ui/Badge';
+import { Analyse, Niveaux } from '@/components/fftt/Forme';
 import { Card } from '@/components/ui/Card';
 import { Group, Row, Section } from '@/components/ui/Group';
-import { sp, txt } from '@/constants/theme';
+import { sp, tone, txt } from '@/constants/theme';
 import { progTone } from '@/hooks/useStats';
 import type { CritTour, FicheFFTT, VD } from '@/types';
-import { critPlace, deltaDec, dmy, moisLabel, vdLabel } from '@/utils/fmt';
+import { cap, critPlace, deltaDec, dmy, moisLabel, vdLabel, vdShort } from '@/utils/fmt';
 
 function toStats({ bilan: b, analyse: a }: FicheFFTT): Stat[] {
   const n = b.victoires + b.defaites;
   return [
     {
       label: 'Victoires',
-      value: `${b.victoires}/${n}`,
-      icon: 'checkmark-done-outline',
-      t: 'success',
-      sub: n ? `${Math.round((100 * b.victoires) / n)} % des parties` : 'Aucune partie jouée',
+      value: n ? `${Math.round((100 * b.victoires) / n)} %` : '–',
+      sub: n ? `${b.victoires} sur ${n} parties` : 'Aucune partie jouée',
     },
-    { label: 'Performances', value: String(a.perfs), icon: 'flash-outline', t: 'live', sub: 'Victoires sur mieux classé' },
-    {
-      label: 'Contre-perfs',
-      value: String(a.contres),
-      icon: 'arrow-down-circle-outline',
-      t: a.contres ? 'danger' : 'muted',
-      sub: 'Défaites contre moins bien classé',
-    },
+    { label: 'Performances', value: String(a.perfs), sub: 'Victoires contre mieux classé' },
+    { label: 'Contre-performances', value: String(a.contres), sub: 'Défaites contre moins bien classé' },
     {
       label: 'En attente',
-      value: a.attente ? String(a.attente.parties) : '—',
-      icon: 'hourglass-outline',
-      t: 'accent',
-      sub: !a.attente ? 'Indisponible' : a.attente.parties ? `${vdLabel(a.attente)}, pas encore dans les points` : 'Tout est compté',
+      value: a.attente ? String(a.attente.parties) : '–',
+      sub: !a.attente ? 'Indisponible' : a.attente.parties ? `${vdShort(a.attente)}, pas encore dans les points` : 'Tout est compté',
     },
   ];
 }
 
 export function FicheSaison({ f, onTour }: { f: FicheFFTT; onTour: (t: CritTour) => void }) {
-  const { belle, mois, epreuves, adversaires } = f.analyse;
+  const { belle, mois, epreuves, adversaires, niveaux } = f.analyse;
+  if (!mois.length && !f.criterium?.length) {
+    return (
+      <Section title="Saison">
+        <Card>
+          <Text style={[txt.sub, s.none]}>Aucune partie enregistrée à la FFTT cette saison.</Text>
+        </Card>
+      </Section>
+    );
+  }
   return (
     <>
-      <StatGrid stats={toStats(f)} />
+      <Analyse f={f} />
+
+      <Section title="Bilan">
+        <StatGrid stats={toStats(f)} />
+      </Section>
+
+      <Section title="Selon l’adversaire">
+        <Niveaux rows={niveaux} />
+      </Section>
 
       {!!belle && (
-        <Group title="Plus belle victoire">
+        <Group title="Plus belle victoire" isFull>
           <Row
-            icon="star-outline"
-            t="live"
             label={`${belle.adversaire} (${belle.clt})`}
-            sub={[belle.date ? dmy(belle.date) : null, belle.epreuve].filter(Boolean).join(' · ')}
+            sub={[belle.date ? dmy(belle.date) : null, belle.epreuve].filter(Boolean).join(', ')}
           />
         </Group>
       )}
 
       {!!f.criterium?.length && (
-        <Group title="Critérium fédéral">
+        <Group title="Critérium fédéral" isFull>
           {f.criterium.map(t => (
             <Row
               key={t.tableau}
-              icon="trophy-outline"
-              t="live"
-              label={`Tour ${t.tour} · ${t.division}`}
-              sub={[t.niveau, t.date ? dmy(t.date) : null, t.points != null ? `${t.points} pts` : null].filter(Boolean).join(' · ')}
-              right={<Text style={[txt.body, txt.num]}>{critPlace(t.rang)}</Text>}
+              label={`Tour ${t.tour}, ${t.division}`}
+              sub={[t.niveau, t.date ? dmy(t.date) : null, t.points != null ? `${t.points} pts` : null].filter(Boolean).join(', ')}
+              right={<Text style={[txt.h3, txt.num]}>{critPlace(t.rang)}</Text>}
               onPress={() => onTour(t)}
             />
           ))}
@@ -70,16 +73,18 @@ export function FicheSaison({ f, onTour }: { f: FicheFFTT; onTour: (t: CritTour)
       )}
 
       {!!mois.length && (
-        <Group title="Mois par mois">
+        <Group title="Mois par mois" isFull>
           {mois.map(m => (
             <Row
               key={m.mois}
-              icon="calendar-outline"
-              t="primary"
-              label={moisLabel(m.mois)}
+              label={cap(moisLabel(m.mois))}
               sub={vdLabel(m)}
               right={
-                m.points == null ? <Text style={txt.sub}>en attente</Text> : <Badge label={deltaDec(m.points)} tone={progTone(m.points)} />
+                m.points == null ? (
+                  <Text style={txt.sub}>En attente</Text>
+                ) : (
+                  <Text style={[txt.h3, txt.num, { color: tone[progTone(m.points)].fg }]}>{deltaDec(m.points)}</Text>
+                )
               }
             />
           ))}
@@ -87,39 +92,25 @@ export function FicheSaison({ f, onTour }: { f: FicheFFTT; onTour: (t: CritTour)
       )}
 
       {epreuves.length > 1 && (
-        <Group title="Par épreuve">
+        <Group title="Par épreuve" isFull>
           {epreuves.map(e => (
-            <Row key={e.epreuve} icon="layers-outline" t="accent" label={e.epreuve} right={<Vd x={e} />} />
+            <Row key={e.epreuve} label={e.epreuve} right={<Vd x={e} />} />
           ))}
         </Group>
       )}
 
       {!!adversaires.length && (
-        <Group title="Adversaires rencontrés plusieurs fois">
+        <Group title="Adversaires rencontrés plusieurs fois" isFull>
           {adversaires.map(a => (
-            <Row
-              key={a.nom}
-              icon="repeat-outline"
-              t="muted"
-              label={`${a.nom}${a.clt ? ` (${a.clt})` : ''}`}
-              right={<Vd x={a} />}
-            />
+            <Row key={a.nom} label={`${a.nom}${a.clt ? ` (${a.clt})` : ''}`} right={<Vd x={a} />} />
           ))}
         </Group>
-      )}
-
-      {!mois.length && (
-        <Section title="Saison">
-          <Card>
-            <Text style={[txt.sub, s.none]}>Aucune partie enregistrée à la FFTT cette saison.</Text>
-          </Card>
-        </Section>
       )}
     </>
   );
 }
 
-const Vd = ({ x }: { x: VD }) => <Text style={[txt.body, txt.num]}>{vdLabel(x)}</Text>;
+const Vd = ({ x }: { x: VD }) => <Text style={[txt.body, txt.num]}>{vdShort(x)}</Text>;
 
 const s = StyleSheet.create({
   none: { textAlign: 'center', paddingVertical: sp.md },

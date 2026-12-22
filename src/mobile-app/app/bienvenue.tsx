@@ -1,14 +1,12 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Btn } from '@/components/ui/Btn';
 import { Input } from '@/components/ui/Input';
 import { MdpInput } from '@/components/ui/MdpInput';
 import { Notice } from '@/components/ui/Notice';
 import { Screen } from '@/components/ui/Screen';
-import { Segmented, type SegOpt } from '@/components/ui/Segmented';
+import { TableSwitch } from '@/components/ui/TableSwitch';
 import { Toggle } from '@/components/ui/Toggle';
 import { InstallCard } from '@/components/club/InstallCard';
 import { LiensFFTT } from '@/components/fftt/Liens';
@@ -19,10 +17,12 @@ import { useSubmit } from '@/hooks/useSubmit';
 
 type Mode = 'login' | 'signup';
 
-const MODES: SegOpt<Mode>[] = [
-  { key: 'login', label: 'Connexion' },
-  { key: 'signup', label: 'Inscription' },
-];
+const MODES = [
+  { key: 'login', label: 'J’ai un compte', sub: 'Me connecter' },
+  { key: 'signup', label: 'Je m’inscris', sub: 'Avec le code du club' },
+] satisfies [{ key: Mode; label: string; sub: string }, { key: Mode; label: string; sub: string }];
+
+const LOGO = require('@/assets/icon.png');
 
 export default function Bienvenue() {
   const router = useRouter();
@@ -69,21 +69,21 @@ export default function Bienvenue() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={s.brand}>
-            <View style={[gs.center, s.logo]}>
-              <Ionicons name="tennisball" size={36} color={C.primary} />
+          <View style={[gs.row, s.brand]}>
+            <Image source={LOGO} style={s.logo} accessible={false} />
+            <View style={gs.fill}>
+              <Text style={txt.title} accessibilityRole="header">
+                PingMaster
+              </Text>
+              <Text style={txt.sub}>Les matchs, les entraînements et la vie du club</Text>
             </View>
-            <Text style={txt.title}>PingMaster</Text>
-            <Text style={[txt.sub, txt.para, s.tag]}>
-              Entraînements, compétitions et vie du club, réunis dans une seule application.
-            </Text>
           </View>
 
           <InstallCard />
 
-          <Segmented opts={MODES} value={mode} onChange={onMode} />
+          <TableSwitch opts={MODES} value={mode} onChange={onMode} />
 
-          <Animated.View key={mode} entering={FadeIn.duration(180)} style={s.form}>
+          <View style={s.form}>
             {!isLogin && (
               <View style={[gs.row, s.pair]}>
                 <Input
@@ -152,13 +152,12 @@ export default function Bienvenue() {
                 </View>
               </>
             )}
-          </Animated.View>
+          </View>
 
           {!!msg && <Notice text={msg} tone={err ? 'danger' : 'live'} />}
 
           <Btn
             label={isLogin ? 'Se connecter' : 'Créer mon compte'}
-            icon={isLogin ? 'log-in-outline' : 'person-add-outline'}
             size="lg"
             isLoad={isLoad}
             disabled={!canSub}
@@ -166,11 +165,11 @@ export default function Bienvenue() {
           />
           <Text style={[txt.sub, txt.para, s.help]}>
             {isLogin
-              ? 'Mot de passe oublié ? Demande à un administrateur du club un mot de passe temporaire (valable 72 heures).'
+              ? 'Mot de passe oublié ? Un administrateur du club peut t’en donner un temporaire, valable 72 heures.'
               : 'Ton compte sera rattaché au club. Tu pourras ensuite le relier à ta licence.'}
           </Text>
           <View style={s.fftt}>
-            <Text style={[txt.caption, s.help]}>Sans compte : le club à la FFTT</Text>
+            <Text style={[txt.sub, s.help]}>Sans compte, tu peux voir le club à la FFTT :</Text>
             <LiensFFTT isCenter />
           </View>
         </ScrollView>
@@ -181,21 +180,12 @@ export default function Bienvenue() {
 
 const s = StyleSheet.create({
   body: { flexGrow: 1, justifyContent: 'center', padding: sp.lg, gap: sp.lg },
-  brand: { alignItems: 'center', gap: sp.sm, marginBottom: sp.sm },
-  logo: {
-    width: 72,
-    height: 72,
-    borderRadius: rad.lg,
-    backgroundColor: C.primaryMuted,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginBottom: sp.xs,
-  },
-  tag: { textAlign: 'center', paddingHorizontal: sp.lg },
+  brand: { gap: sp.md },
+  logo: { width: 68, height: 68, borderRadius: rad.lg },
   form: { gap: sp.lg },
   pair: { gap: sp.md, alignItems: 'flex-start' },
   consent: { gap: sp.md },
-  link: { color: C.primary, fontWeight: '700' },
+  link: { color: C.primary, fontWeight: '600' },
   help: { textAlign: 'center' },
-  fftt: { gap: sp.sm, alignItems: 'center' },
+  fftt: { gap: sp.md, alignItems: 'center', marginTop: sp.sm },
 });

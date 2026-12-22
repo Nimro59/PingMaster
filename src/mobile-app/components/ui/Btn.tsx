@@ -18,14 +18,14 @@ type Props = {
   style?: StyleProp<ViewStyle>;
 };
 
-const look: Record<Variant, { bg: string; fg: string; bd: string }> = {
-  primary: { bg: C.primary, fg: C.white, bd: C.primary },
-  secondary: { bg: C.bgElevated, fg: C.textMain, bd: C.border },
-  ghost: { bg: 'transparent', fg: C.textSub, bd: 'transparent' },
-  danger: { bg: C.dangerMuted, fg: C.danger, bd: 'rgba(239, 68, 68, 0.35)' },
+const look: Record<Variant, { bg: string; fg: string }> = {
+  primary: { bg: C.action, fg: C.white },
+  secondary: { bg: C.bgElevated, fg: C.textMain },
+  ghost: { bg: 'transparent', fg: C.primary },
+  danger: { bg: C.dangerMuted, fg: C.danger },
 };
 
-const height: Record<Size, number> = { sm: 36, md: 48, lg: 56 };
+const height: Record<Size, number> = { sm: 38, md: 48, lg: 56 };
 
 export function usePress(to = 0.97) {
   const scale = useSharedValue(1);
@@ -42,7 +42,7 @@ export function usePress(to = 0.97) {
 }
 
 export function Btn({ label, onPress, variant = 'primary', size = 'md', icon, isLoad, disabled, style }: Props) {
-  const { bg, fg, bd } = look[variant];
+  const { bg, fg } = look[variant];
   const press = usePress();
   const isSm = size === 'sm';
   return (
@@ -55,13 +55,13 @@ export function Btn({ label, onPress, variant = 'primary', size = 'md', icon, is
         hitSlop={isSm ? hit : undefined}
         accessibilityRole="button"
         accessibilityState={{ disabled: !!disabled, busy: !!isLoad }}
-        style={[s.base, { height: height[size], backgroundColor: bg, borderColor: bd }, isSm && s.sm, disabled && s.off]}
+        style={[s.base, { height: height[size], backgroundColor: bg }, isSm && s.sm, disabled && s.off]}
       >
         {isLoad ? (
           <ActivityIndicator color={fg} />
         ) : (
           <>
-            {!!icon && <Ionicons name={icon} size={isSm ? 16 : 18} color={fg} />}
+            {!!icon && <Ionicons name={icon} size={isSm ? 16 : 19} color={fg} />}
             <Text style={[s.label, isSm && s.labelSm, { color: fg }]} numberOfLines={1}>
               {label}
             </Text>
@@ -92,8 +92,8 @@ export function IconBtn({
   label,
   color = C.textMain,
   bg = C.bgCard,
-  border = C.border,
-  size = 40,
+  border = 'transparent',
+  size = 42,
   iconSize,
   disabled,
   selected,
@@ -129,13 +129,12 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: sp.sm,
-    paddingHorizontal: sp.xl,
+    paddingHorizontal: sp.lg,
     borderRadius: rad.md,
-    borderWidth: 1,
   },
-  sm: { paddingHorizontal: sp.md, borderRadius: rad.sm, gap: sp.xs },
+  sm: { paddingHorizontal: sp.md, borderRadius: rad.sm, gap: 6 },
   off: { opacity: 0.4 },
-  label: { fontSize: 15, fontWeight: '700', letterSpacing: 0.2 },
-  labelSm: { fontSize: 13 },
+  label: { fontSize: 15, fontWeight: '600' },
+  labelSm: { fontSize: 14 },
   icon: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
 });

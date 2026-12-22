@@ -1,20 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Changes } from '@/components/championnat/Changes';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Loader } from '@/components/ui/Empty';
-import { Notice } from '@/components/ui/Notice';
 import { Sheet } from '@/components/ui/Sheet';
 import { gs, sp, txt } from '@/constants/theme';
 import { champApi, phaseLabel } from '@/hooks/useEquipes';
-import type { SyncFFTT, SyncLigne } from '@/types';
-import { ddmm, plural } from '@/utils/fmt';
+import type { SyncFFTT } from '@/types';
+import { plural } from '@/utils/fmt';
 
 type Props = { visible: boolean; onDone: () => void; onClose: () => void };
-
-const ligne = (l: SyncLigne) =>
-  `${l.equipe} · J${l.journee} · ${ddmm(l.date)}${l.heure ? ` ${l.heure}` : ''} · ${l.domicile ? 'contre' : 'à'} ${l.adversaire}`;
 
 // Preview on opening, then the same update is applied; the evening task does it too.
 export function SyncSheet({ visible, onDone, onClose }: Props) {
@@ -63,43 +60,28 @@ export function SyncSheet({ visible, onDone, onClose }: Props) {
           </Text>
           {!!res.equipes.length && (
             <Card style={s.sum}>
-              <Text style={txt.body}>{plural(res.equipes.length, 'équipe')}</Text>
+              <Text style={txt.h3}>{plural(res.equipes.length, 'équipe')}</Text>
               {res.equipes.map(e => (
                 <View key={`${e.championnat}-${e.equipe}-${e.phase}`} style={[gs.row, s.eq]}>
                   <Text style={[txt.sub, txt.num, gs.fill]} numberOfLines={1}>
-                    {e.equipe} · {phaseLabel(e.phase)} · {e.division}
+                    {e.equipe}, {phaseLabel(e.phase).toLowerCase()}, {e.division}
                     {e.poule ? ` poule ${e.poule}` : ''}
                   </Text>
                   {e.nouvelle && <Badge label="Nouvelle" tone="success" />}
-                  {e.modifiee && <Badge label="Division" tone="live" />}
+                  {e.modifiee && <Badge label="Modifiée" tone="live" />}
                 </View>
               ))}
             </Card>
           )}
-          <Card style={s.sum}>
-            <Text style={[txt.body, txt.num]}>
-              {plural(res.nouvelles.length, 'nouvelle rencontre', 'nouvelles rencontres')} ·{' '}
-              {plural(res.modifiees.length, 'modifiée', 'modifiées')} · {plural(res.inchangees, 'inchangée', 'inchangées')}
-            </Text>
-            {[...res.nouvelles, ...res.modifiees].slice(0, 40).map((l, i) => (
-              <Text key={`${l.equipe}-${l.journee}-${i}`} style={[txt.sub, txt.num]} numberOfLines={1}>
-                {ligne(l)}
-              </Text>
-            ))}
-          </Card>
+          <Changes {...res} />
           {!!res.autres.length && (
-            <Notice
-              tone="muted"
-              icon="information-circle-outline"
-              text={`Hors championnat, visibles dans les pages publiques : ${res.autres.join(', ')}.`}
-            />
+            <Text style={txt.sub}>Hors championnat, visibles dans les pages publiques : {res.autres.join(', ')}.</Text>
           )}
           {!!res.ecartees.length && (
-            <Notice tone="muted" icon="information-circle-outline" text={`Écartées (calendrier hors de la saison en cours) : ${res.ecartees.join(', ')}.`} />
+            <Text style={txt.sub}>Écartées, car leur calendrier est hors de la saison en cours : {res.ecartees.join(', ')}.</Text>
           )}
           <Btn
             label={changes ? `Appliquer (${changes})` : 'Déjà à jour'}
-            icon="checkmark"
             size="lg"
             isLoad={isLoad}
             disabled={!changes}

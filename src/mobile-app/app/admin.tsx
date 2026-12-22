@@ -14,7 +14,7 @@ import { useSession } from '@/hooks/useSession';
 type Tab = 'liens' | 'licencies' | 'membres' | 'club';
 
 const TABS: SegOpt<Tab>[] = [
-  { key: 'liens', label: 'Liens' },
+  { key: 'liens', label: 'Demandes' },
   { key: 'licencies', label: 'Licenciés' },
   { key: 'membres', label: 'Membres' },
   { key: 'club', label: 'Club' },
@@ -23,7 +23,7 @@ const TABS: SegOpt<Tab>[] = [
 const BUREAU: Tab[] = ['liens', 'licencies'];
 
 export default function AdminScreen() {
-  const { can, club } = useSession();
+  const { can } = useSession();
   const isBureau = can('bureau');
   const isAdmin = can('admin');
   const [tab, setTab] = useState<Tab>('liens');
@@ -34,16 +34,15 @@ export default function AdminScreen() {
   const clubAdm = useClubAdmin(isAdmin);
   const tabs = isAdmin ? TABS : TABS.filter(t => BUREAU.includes(t.key));
   const cur = tabs.some(t => t.key === tab) ? tab : 'liens';
-  const caption = club?.nom ?? 'Réglages';
 
   if (!isBureau) {
     return (
       <Screen edges={['top', 'bottom']}>
-        <Header back caption={caption} title="Administration" />
+        <Header back title="Administration" />
         <Empty
           icon="lock-closed-outline"
-          title="Accès réservé au bureau"
-          sub="Cette partie de l’application sert à gérer les membres et le club. Elle est réservée au bureau."
+          title="Réservé au bureau"
+          sub="Licenciés, rattachements et comptes sont gérés par le bureau du club."
         />
       </Screen>
     );
@@ -51,7 +50,7 @@ export default function AdminScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={caption} title="Administration">
+      <Header back title="Administration">
         {tabs.length > 1 && <Segmented opts={tabs} value={cur} onChange={setTab} />}
       </Header>
       {cur === 'liens' && <LiensTab {...liens} />}

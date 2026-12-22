@@ -8,12 +8,26 @@ import { ask, tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
 
 type Lives = { club: Live[] };
-type Side = 1 | 2;
+export type Side = 1 | 2;
 export type Board = { s1: number; s2: number; st1: number; st2: number; srv: number };
 export type SetPts = [number, number];
+type Manche = { pts: SetPts; gagnant: Side; first: Side };
 type Init = { j1?: string; j2?: string; tm?: string; re?: number; onEnd?: (b: Board, sets: SetPts[]) => Promise<void> | void };
 
 const ZERO: Board = { s1: 0, s2: 0, st1: 0, st2: 0, srv: 1 };
+
+const other = (p: Side): Side => (p === 1 ? 2 : 1);
+
+// ITTF rule: the service changes every two points, then at every point from 10-10. first: who served first in the set.
+function srvOf(first: Side, s1: number, s2: number): Side {
+  const n = s1 + s2;
+  const isFirst = s1 >= 10 && s2 >= 10 ? n % 2 === 0 : Math.floor(n / 2) % 2 === 0;
+  return isFirst ? first : other(first);
+}
+
+// Set over: 11 points at least, two ahead.
+const winnerOf = ({ s1, s2 }: Board): Side | null =>
+  Math.max(s1, s2) >= 11 && Math.abs(s1 - s2) >= 2 ? (s1 > s2 ? 1 : 2) : null;
 
 // tm: tournament match broadcast from its table (live id « tournoi-<id> », score saved at the end).
 // re: championship match (rencontre) the broadcast belongs to.
@@ -28,7 +42,8 @@ export function useLive(init: Init = {}) {
   const [j2, setJ2] = useState(init.j2 ?? '');
   const [matchId, setMatchId] = useState('');
   const [board, setBoard] = useState(ZERO);
-  const [hist, setHist] = useState<SetPts[]>([]);
+  const [first, setFirst] = useState<Side>(1);
+  const [hist, setHist] = useState<Manche[]>([]);
 
   const fetchLives = useCallback(async () => {
     try {
@@ -87,6 +102,7 @@ export function useLive(init: Init = {}) {
     const id = tm ? `tournoi-${tm}` : Date.now().toString();
     setMatchId(id);
     setBoard(ZERO);
+    setFirst(1);
     setHist([]);
     setArb(true);
     push(id, ZERO);
@@ -97,22 +113,45 @@ export function useLive(init: Init = {}) {
   const point = (p: Side, d: number) => {
     const s1 = p === 1 ? Math.max(0, board.s1 + d) : board.s1;
     const s2 = p === 2 ? Math.max(0, board.s2 + d) : board.s2;
-    const tot = s1 + s2;
-    const srv = tot % 2 === 0 && tot !== 0 && d > 0 ? (board.srv === 1 ? 2 : 1) : board.srv;
     if (d > 0) hap.hit();
     else hap.tap();
-    apply({ ...board, s1, s2, srv });
+    apply({ ...board, s1, s2, srv: srvOf(first, s1, s2) });
+  };
+
+  const flip = () => {
+    const next = other(first);
+    hap.tap();
+    setFirst(next);
+    apply({ ...board, srv: srvOf(next, board.s1, board.s2) });
   };
 
   const addSet = (p: Side) => {
+    const next = other(first);
     hap.ok();
-    setHist(h => [...h, [board.s1, board.s2]]);
-    apply({ ...board, s1: 0, s2: 0, st1: board.st1 + (p === 1 ? 1 : 0), st2: board.st2 + (p === 2 ? 1 : 0) });
+    setHist(h => [...h, { pts: [board.s1, board.s2], gagnant: p, first }]);
+    setFirst(next);
+    apply({ s1: 0, s2: 0, st1: board.st1 + (p === 1 ? 1 : 0), st2: board.st2 + (p === 2 ? 1 : 0), srv: next });
+  };
+
+  const undoSet = () => {
+    const last = hist[hist.length - 1];
+    if (!last) return;
+    const [s1, s2] = last.pts;
+    hap.tap();
+    setHist(h => h.slice(0, -1));
+    setFirst(last.first);
+    apply({
+      s1,
+      s2,
+      st1: board.st1 - (last.gagnant === 1 ? 1 : 0),
+      st2: board.st2 - (last.gagnant === 2 ? 1 : 0),
+      srv: srvOf(last.first, s1, s2),
+    });
   };
 
   const end = async (then?: () => void) => {
     const last = board;
-    const sets = hist;
+    const sets = hist.map(m => m.pts);
     try {
       await api.del(`/lives/${encodeURIComponent(matchId)}`);
       hap.ok();
@@ -151,6 +190,10 @@ export function useLive(init: Init = {}) {
     board,
     point,
     addSet,
+    flip,
+    undoSet,
+    manches: hist.map(m => m.pts),
+    gagnant: winnerOf(board),
     stop,
   };
 }

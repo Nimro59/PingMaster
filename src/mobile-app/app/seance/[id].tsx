@@ -4,13 +4,11 @@ import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PlayerPicker } from '@/components/club/PlayerPicker';
 import { AnnulSheet } from '@/components/seance/AnnulSheet';
-import { PersonRow } from '@/components/seance/PersonRow';
+import { PersonRow } from '@/components/ui/PersonRow';
 import { PointageSheet } from '@/components/seance/PointageSheet';
-import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
-import { Group, Section } from '@/components/ui/Group';
+import { List, Group, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
@@ -32,9 +30,9 @@ import {
   useSeance,
 } from '@/hooks/useSeances';
 import { useSession } from '@/hooks/useSession';
-import type { Effectif, IconName, MonPointage, StatutP } from '@/types';
+import type { Effectif, MonPointage, StatutP } from '@/types';
 import { ask } from '@/utils/ask';
-import { dayLabel, hhmm } from '@/utils/fmt';
+import { dayLong, hhmm, plural } from '@/utils/fmt';
 
 type Target = { who: MonPointage; isCoach: boolean } | null;
 
@@ -61,7 +59,7 @@ export default function SeanceScreen() {
   if (!s) {
     return (
       <Screen edges={['top', 'bottom']}>
-        <Header back caption="Séance" title="Séance" />
+        <Header back title="Séance" />
         {!isReady ? (
           <Loader />
         ) : (
@@ -102,18 +100,19 @@ export default function SeanceScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={dayLabel(seanceDay(s))} title={seanceNom(s)} />
+      <Header back title={seanceNom(s)} sub={`${dayLong(seanceDay(s))}, ${horaire(s)}`} />
       <ScrollView contentContainerStyle={st.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <Card style={st.head}>
-          <Info icon="time-outline" text={horaire(s)} />
-          {!!s.lieu && <Info icon="location-outline" text={s.lieu} />}
-          <Info icon="people-outline" text={s.groupe ?? 'Tout le club'} />
+        <View style={st.head}>
           {isOff ? (
-            <Notice text={s.motif_annulation ? `Séance annulée · ${s.motif_annulation}` : 'Séance annulée'} />
+            <Notice text={s.motif_annulation ? `Séance annulée : ${s.motif_annulation}` : 'Séance annulée'} />
           ) : (
             !!window && <Notice text={window} tone={phase === 'ouvert' ? 'success' : 'muted'} icon="finger-print" />
           )}
-        </Card>
+          <List>
+            <Row icon="people-outline" label={s.groupe ?? 'Tout le club'} sub={s.groupe ? 'Groupe concerné' : 'Séance ouverte à tous'} />
+            {!!s.lieu && <Row icon="location-outline" label={s.lieu} />}
+          </List>
+        </View>
 
         {!!s.mes.length && (
           <Group title={s.mes.length > 1 ? 'Pour ta famille' : 'Pour toi'}>
@@ -123,9 +122,9 @@ export default function SeanceScreen() {
                 isBeforeStart(s, now) && !m.par_encadrement && m.statut !== 'absent_prevenu' && m.statut !== 'blesse';
               const canClear = !m.par_encadrement && !!m.statut && (phase === 'avant' || phase === 'ouvert');
               const sub = m.statut
-                ? [STATUT[m.statut].label, motifText(m), m.par_encadrement ? 'noté par l’encadrement' : null]
+                ? [STATUT[m.statut].label, motifText(m)?.toLowerCase(), m.par_encadrement ? 'noté par l’encadrement' : null]
                     .filter(Boolean)
-                    .join(' · ')
+                    .join(', ')
                 : 'Pas encore de réponse';
               return (
                 <PersonRow
@@ -157,29 +156,15 @@ export default function SeanceScreen() {
         )}
 
         {!!s.presents && (
-          <Section title={`Présents · ${s.presents.length}`}>
-            <Card>
-              <Text style={[txt.body, txt.para]}>
-                {s.presents.length ? s.presents.join(', ') : 'Personne n’a encore pointé.'}
-              </Text>
-            </Card>
+          <Section title={s.presents.length ? plural(s.presents.length, 'présent') : 'Présents'}>
+            <Text style={[txt.body, txt.para]}>{s.presents.length ? s.presents.join(', ') : 'Personne n’a encore pointé.'}</Text>
           </Section>
         )}
 
         {isCoach && !!s.effectif && (
           <>
-            <View style={[gs.row, st.badges]}>
-              {ORDRE.map(k => {
-                const n = s.effectif?.filter(e => e.statut === k).length ?? 0;
-                return k ? (
-                  <Badge key={k} label={`${STATUT[k].label} · ${n}`} tone={STATUT[k].tone} />
-                ) : (
-                  <Badge key="none" label={`Sans réponse · ${n}`} tone="muted" />
-                );
-              })}
-            </View>
             {groups.map(g => (
-              <Group key={g.k ?? 'none'} title={`${g.k ? STATUT[g.k].label : 'Sans réponse'} · ${g.list.length}`}>
+              <Group key={g.k ?? 'none'} title={groupLabel(g.k, g.list.length)}>
                 {g.list.map(e => (
                   <PersonRow
                     key={e.joueur_id}
@@ -202,7 +187,7 @@ export default function SeanceScreen() {
                 }
               />
             )}
-            <Section title="Notes de séance">
+            <Section title="Notes de séance" sub="Lues par l’encadrement seulement">
               <Input
                 placeholder="Contenu travaillé, remarques…"
                 value={notesVal}
@@ -211,17 +196,17 @@ export default function SeanceScreen() {
                 maxLength={4000}
               />
               {notes !== null && notes !== (s.notes ?? '') && (
-                <Btn label="Enregistrer les notes" icon="save-outline" variant="secondary" onPress={onNotes} />
+                <Btn label="Enregistrer les notes" variant="secondary" onPress={onNotes} />
               )}
             </Section>
             <View style={st.danger}>
               {isOff ? (
-                <Btn label="Rétablir la séance" icon="refresh" variant="secondary" onPress={onRestore} />
+                <Btn label="Rétablir la séance" variant="secondary" onPress={onRestore} />
               ) : (
-                <Btn label="Annuler la séance" icon="close-circle-outline" variant="danger" onPress={() => setAnnul(true)} />
+                <Btn label="Annuler la séance" variant="danger" onPress={() => setAnnul(true)} />
               )}
               {s.creneau_id === null && (
-                <Btn label="Supprimer la séance" icon="trash-outline" variant="ghost" onPress={onRemove} />
+                <Btn label="Supprimer la séance" variant="ghost" onPress={onRemove} />
               )}
             </View>
           </>
@@ -252,16 +237,16 @@ export default function SeanceScreen() {
 const coachSub = (e: Effectif) =>
   [motifText(e), e.attendu ? null : 'hors groupe', e.par_encadrement || !e.statut ? null : 'pointé par la famille']
     .filter(Boolean)
-    .join(' · ') || null;
+    .join(', ') || null;
 
-function Info({ icon, text }: { icon: IconName; text: string }) {
-  return (
-    <View style={[gs.row, st.info]}>
-      <Ionicons name={icon} size={18} color={C.textSub} />
-      <Text style={[txt.body, txt.num, gs.fill]}>{text}</Text>
-    </View>
-  );
-}
+const PLURIEL: Record<StatutP, [string, string]> = {
+  present: ['présent', 'présents'],
+  absent_prevenu: ['absent prévenu', 'absents prévenus'],
+  blesse: ['blessé', 'blessés'],
+  absent: ['absent', 'absents'],
+};
+
+const groupLabel = (k: StatutP | null, n: number) => (k ? plural(n, ...PLURIEL[k]) : `${n} sans réponse`);
 
 type AddProps = { exclude: number[]; onPick: (id: number, prenom: string, nom: string) => void };
 
@@ -287,10 +272,8 @@ function AddPlayer({ exclude, onPick }: AddProps) {
 }
 
 const st = StyleSheet.create({
-  body: { padding: sp.lg, gap: sp.xl, paddingBottom: sp.xxl * 2 },
+  body: { paddingHorizontal: sp.lg, gap: sp.xl, paddingBottom: sp.xxl * 2 },
   head: { gap: sp.md },
-  info: { gap: sp.sm },
   acts: { gap: sp.xs },
-  badges: { gap: sp.xs, flexWrap: 'wrap' },
-  danger: { gap: sp.sm, paddingTop: sp.md, borderTopWidth: 1, borderTopColor: C.divider },
+  danger: { gap: sp.sm },
 });

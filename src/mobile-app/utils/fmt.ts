@@ -1,7 +1,9 @@
 import type { PhasePoints, TypeLicence, VD } from '@/types';
 
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const MOIS_LONGS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const JOURS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+const JOURS_LONGS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 
 const pad = (n: number) => n.toString().padStart(2, '0');
 const num = (v?: string) => Number(v ?? 0);
@@ -60,7 +62,7 @@ export function ago(s?: string | null) {
   const d = parseTs(s);
   if (!d) return s ?? '';
   const min = Math.round((Date.now() - d.getTime()) / 60000);
-  if (min < 1) return "À l'instant";
+  if (min < 1) return 'À l’instant';
   if (min < 60) return `Il y a ${min} min`;
   const h = Math.round(min / 60);
   if (h < 24) return `Il y a ${h} h`;
@@ -75,7 +77,24 @@ export function dateLabel(s?: string | null) {
 
 export const dayLabel = (d: Date) => `${JOURS[d.getDay()]} ${d.getDate()} ${MOIS[d.getMonth()]}`;
 
-export const monthShort = (d: Date) => MOIS[d.getMonth()].replace('.', '').toUpperCase();
+export const weekday = (d: Date) => JOURS[d.getDay()];
+
+export const monthShort = (d: Date) => MOIS[d.getMonth()];
+
+export const monthLong = (d: Date) => cap(`${MOIS_LONGS[d.getMonth()]} ${d.getFullYear()}`);
+
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// A team's number stays on the line of its last word.
+export const teamLabel = (nom: string) => nom.replace(/ (\d+)$/, '\u00A0$1');
+
+// « Aujourd’hui », « Demain », else « Samedi 9 janvier ».
+export function dayLong(d: Date, isNear = true) {
+  const n = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  if (isNear && n === 0) return 'Aujourd’hui';
+  if (isNear && n === 1) return 'Demain';
+  return `${cap(JOURS_LONGS[d.getDay()])} ${d.getDate() === 1 ? '1er' : d.getDate()} ${MOIS_LONGS[d.getMonth()]}`;
+}
 
 export function ddmm(s?: string | null) {
   const m = s?.match(/^\d{4}-(\d{2})-(\d{2})/);
@@ -95,7 +114,7 @@ export const stamp = (d: Date) =>
 // Reception time of the FFTT data (ISO, UTC): the FFTT terms ask for the source next to its data.
 export function sourceFFTT(maj?: string | null) {
   const d = maj ? new Date(maj) : null;
-  return d && !Number.isNaN(d.getTime()) ? `Source : FFTT · données du ${stamp(d)}` : 'Source : FFTT';
+  return d && !Number.isNaN(d.getTime()) ? `Source : FFTT, données du ${stamp(d)}` : 'Source : FFTT';
 }
 
 export const ptsLabel = (p?: number | null, unit = false) =>
@@ -116,7 +135,9 @@ export function deltaLabel(d?: number | null) {
   return r > 0 ? `+${r}` : String(r || 0);
 }
 
-export const vdLabel = (x: VD) => `${x.victoires} V · ${x.defaites} D`;
+export const vdLabel = (x: VD) => `${plural(x.victoires, 'victoire')}, ${plural(x.defaites, 'défaite')}`;
+
+export const vdShort = (x: VD) => `${x.victoires}\u00a0V, ${x.defaites}\u00a0D`;
 
 export const saisonLabel = (s: number) => `${s}/${String(s + 1).slice(2)}`;
 
@@ -165,6 +186,12 @@ export const catGroup = (c?: string | null) => {
 
 export const placeLabel = (p: number) => (p === 1 ? '1er' : `${p}e`);
 
+// Place, points and goal-average (GA) of a team, in a few words.
+export const placeSub = (p: { pts: number | null; ga: number | null }) => [
+  p.pts == null ? null : `${p.pts} pts`,
+  p.ga == null ? null : `GA ${deltaLabel(p.ga)}`,
+];
+
 // Critérium: place in the group (null = absent, not ranked); dates of a tour by level.
 export const critPlace = (rang: number | null) => (rang == null ? 'Non classé' : placeLabel(rang));
 
@@ -175,9 +202,9 @@ export const tourDates = (dates: { niveau: string; date: string }[]) =>
       const niveaux = dates.filter(x => x.date === j).map(x => x.niveau.toLowerCase());
       return `${d ? dayLabel(d) : j} (${niveaux.join(', ')})`;
     })
-    .join(' · ');
+    .join(', ');
 
 export function whenLabel(jour?: string | null, heure?: string | null) {
   const d = parseDay(jour);
-  return d ? [dayLabel(d), heure].filter(Boolean).join(' · ') : null;
+  return d ? [dayLabel(d), heure].filter(Boolean).join(', ') : null;
 }

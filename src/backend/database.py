@@ -972,6 +972,22 @@ def _fftt(cursor):
     cursor.execute("DELETE FROM points_historique")
 
 
+def _messages_prives(cursor):
+    """Lot 14 : messages privés entre deux adultes du club. Une conversation est un canal qui n'a que deux membres (code
+    « prive:<id>-<id> ») ; prive : le compte accepte d'en échanger ; blocages : comptes dont on n'en veut plus."""
+    ajouter_colonne(cursor, "canaux", "membre1_id INTEGER REFERENCES utilisateurs(id)")
+    ajouter_colonne(cursor, "canaux", "membre2_id INTEGER REFERENCES utilisateurs(id)")
+    ajouter_colonne(cursor, "utilisateurs", "prive INTEGER DEFAULT 1")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS blocages (
+        utilisateur_id INTEGER NOT NULL REFERENCES utilisateurs(id),
+        bloque_id INTEGER NOT NULL REFERENCES utilisateurs(id),
+        le TEXT NOT NULL,
+        PRIMARY KEY (utilisateur_id, bloque_id)
+    )""")
+    # Le rendez-vous d'un tour se retrouve par son titre (criterium.agenda) : ceux déjà créés suivent le nouveau libellé.
+    cursor.execute("UPDATE evenements SET titre = REPLACE(titre, ' · ', ', ') WHERE type = 'criterium'")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -999,6 +1015,7 @@ MIGRATIONS = [
     (11, "web_push", _web_push),
     (12, "securite", _securite),
     (13, "fftt", _fftt),
+    (14, "messages_prives", _messages_prives),
 ]
 
 

@@ -2,11 +2,11 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LienRow } from '@/components/club/LienRow';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
-import { Group, Row, Section } from '@/components/ui/Group';
+import { Group, List, Row, Section } from '@/components/ui/Group';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
 import { Sheet } from '@/components/ui/Sheet';
 import { Toggle } from '@/components/ui/Toggle';
-import { C, gs, rad, sp, txt } from '@/constants/theme';
+import { C, sp, txt } from '@/constants/theme';
 import type { MdpTmp } from '@/hooks/useAdmin';
 import type { Compte, Role } from '@/types';
 import { ago, dateLabel } from '@/utils/fmt';
@@ -35,30 +35,21 @@ export function MembreSheet({ c, isMe, isBusy, tmp, onRole, onActif, onMdp, onCl
         <View style={s.body}>
           <Section title="Rôle">
             <Segmented opts={opts} value={c.role} onChange={r => onRole(c, r)} />
-            <Text style={[txt.sub, txt.para, s.hint]}>{roleHint[c.role]}</Text>
+            <Text style={[txt.sub, txt.para]}>{roleHint[c.role]}</Text>
           </Section>
 
-          <Card pad={0} style={s.box}>
+          <List isFull>
             <Row
-              icon="power-outline"
-              t={c.actif ? 'success' : 'muted'}
               label="Compte actif"
               sub={etat}
-              right={
-                <Toggle
-                  value={c.actif}
-                  onChange={v => onActif(c, v)}
-                  disabled={isMe || isBusy}
-                  label="Compte actif"
-                />
-              }
+              right={<Toggle value={c.actif} onChange={v => onActif(c, v)} disabled={isMe || isBusy} label="Compte actif" />}
             />
-          </Card>
-
-          <View style={[gs.row, s.dates]}>
-            <Info label="Inscrit le" value={dateLabel(c.cree_le)} />
-            <Info label="Dernière connexion" value={c.derniere_connexion ? ago(c.derniere_connexion) : 'Jamais'} />
-          </View>
+            <Row label="Inscrit le" right={<Text style={[txt.body, txt.num]}>{dateLabel(c.cree_le)}</Text>} />
+            <Row
+              label="Dernière connexion"
+              right={<Text style={[txt.body, txt.num]}>{c.derniere_connexion ? ago(c.derniere_connexion) : 'Jamais'}</Text>}
+            />
+          </List>
 
           {c.joueurs.length ? (
             <Group title="Licenciés rattachés">
@@ -75,8 +66,7 @@ export function MembreSheet({ c, isMe, isBusy, tmp, onRole, onActif, onMdp, onCl
           {!isMe && (
             <Section title="Mot de passe oublié">
               <Btn
-                label="Mot de passe temporaire"
-                icon="key-outline"
+                label="Créer un mot de passe temporaire"
                 variant="secondary"
                 disabled={isBusy}
                 onPress={() => onMdp(c)}
@@ -100,23 +90,8 @@ export function MembreSheet({ c, isMe, isBusy, tmp, onRole, onActif, onMdp, onCl
   );
 }
 
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={[gs.fill, s.info]}>
-      <Text style={txt.caption}>{label}</Text>
-      <Text style={[txt.body, txt.num]} numberOfLines={1}>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
 const s = StyleSheet.create({
   scroll: { flexGrow: 0 },
   body: { gap: sp.xl, paddingBottom: sp.sm },
-  hint: { marginLeft: sp.xs },
-  box: { overflow: 'hidden' },
-  dates: { gap: sp.md },
-  info: { gap: sp.xs, padding: sp.md, borderRadius: rad.md, backgroundColor: C.bgCard },
   tmp: { gap: sp.sm, borderColor: C.primary },
 });

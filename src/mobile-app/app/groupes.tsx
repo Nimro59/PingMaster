@@ -1,18 +1,17 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { CreneauSheet } from '@/components/groupes/CreneauSheet';
 import { FermetureSheet } from '@/components/groupes/FermetureSheet';
 import { JoueursSheet } from '@/components/groupes/JoueursSheet';
 import { NomSheet } from '@/components/groupes/NomSheet';
 import { Btn, IconBtn } from '@/components/ui/Btn';
-import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { Fab } from '@/components/ui/Fab';
+import { List, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Screen } from '@/components/ui/Screen';
 import { Segmented } from '@/components/ui/Segmented';
-import { C, gs, rad, sp, txt } from '@/constants/theme';
+import { gs, sp } from '@/constants/theme';
 import { groupeApi, useEntraineurs, useFermetures, useGroupes } from '@/hooks/useGroupes';
 import { usePlayers } from '@/hooks/usePlayers';
 import { horaire, JOURS } from '@/hooks/useSeances';
@@ -67,7 +66,7 @@ export default function GroupesScreen() {
   if (!isBureau) {
     return (
       <Screen edges={['top', 'bottom']}>
-        <Header back caption="Réglages" title="Groupes et créneaux" />
+        <Header back title="Groupes et créneaux" />
         <Empty icon="lock-closed-outline" title="Réservé au bureau" />
       </Screen>
     );
@@ -75,7 +74,7 @@ export default function GroupesScreen() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption="Entraînements" title="Groupes et créneaux">
+      <Header back title="Groupes et créneaux">
         <Segmented
           opts={[
             { key: 'groupes', label: 'Groupes', count: groupes.length },
@@ -99,37 +98,29 @@ export default function GroupesScreen() {
             />
           ) : (
             groupes.map(g => (
-              <Card key={g.id} style={st.card}>
-                <View style={[gs.row, st.top]}>
-                  <View style={gs.fill}>
-                    <Text style={txt.h2}>{g.nom}</Text>
-                    <Text style={[txt.sub, txt.num]}>{plural(g.nb_joueurs, 'joueur')}</Text>
-                  </View>
-                  <IconBtn icon="create-outline" label="Renommer" onPress={() => setNomFor(g)} />
-                </View>
-                {g.creneaux.map(c => (
-                  <Pressable
-                    key={c.id}
-                    onPress={() => setCren({ g, c })}
-                    style={({ pressed }) => [gs.row, st.cren, pressed && st.pressed]}
-                  >
-                    <Ionicons name="time-outline" size={18} color={C.accent} />
-                    <View style={gs.fill}>
-                      <Text style={[txt.body, txt.num]}>
-                        {JOURS[c.jour_semaine]} · {horaire(c)}
-                      </Text>
-                      {!!(c.lieu || c.entraineur) && (
-                        <Text style={txt.sub}>{[c.lieu, c.entraineur].filter(Boolean).join(' · ')}</Text>
-                      )}
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color={C.textMuted} />
-                  </Pressable>
-                ))}
+              <Section
+                key={g.id}
+                title={g.nom}
+                sub={plural(g.nb_joueurs, 'joueur')}
+                more={{ label: 'Renommer', onPress: () => setNomFor(g) }}
+              >
+                {g.creneaux.length > 0 && (
+                  <List isFull>
+                    {g.creneaux.map(c => (
+                      <Row
+                        key={c.id}
+                        label={`${JOURS[c.jour_semaine]}, ${horaire(c)}`}
+                        sub={[c.lieu, c.entraineur].filter(Boolean).join(', ') || undefined}
+                        onPress={() => setCren({ g, c })}
+                      />
+                    ))}
+                  </List>
+                )}
                 <View style={[gs.row, st.btns]}>
-                  <Btn label="Joueurs" icon="people-outline" size="sm" variant="secondary" onPress={() => setJoueursFor(g)} />
-                  <Btn label="Créneau" icon="add" size="sm" variant="secondary" onPress={() => setCren({ g, c: null })} />
+                  <Btn label="Choisir les joueurs" size="sm" variant="secondary" onPress={() => setJoueursFor(g)} />
+                  <Btn label="Ajouter un créneau" size="sm" variant="secondary" onPress={() => setCren({ g, c: null })} />
                 </View>
-              </Card>
+              </Section>
             ))
           )
         ) : !fermetures.length ? (
@@ -139,17 +130,16 @@ export default function GroupesScreen() {
             sub="Vacances, salle indisponible : ajoute une période pour annuler d’un coup les séances concernées."
           />
         ) : (
-          fermetures.map(f => (
-            <Card key={f.id} style={[gs.row, st.ferm]}>
-              <View style={gs.fill}>
-                <Text style={txt.body}>{f.motif}</Text>
-                <Text style={[txt.sub, txt.num]}>
-                  {f.du === f.au ? `Le ${dmy(f.du)}` : `Du ${dmy(f.du)} au ${dmy(f.au)}`} · {f.groupe ?? 'Tous les groupes'}
-                </Text>
-              </View>
-              <IconBtn icon="trash-outline" label="Supprimer" onPress={() => delFermeture(f.id)} />
-            </Card>
-          ))
+          <List isFull>
+            {fermetures.map(f => (
+              <Row
+                key={f.id}
+                label={f.motif}
+                sub={`${f.du === f.au ? `Le ${dmy(f.du)}` : `Du ${dmy(f.du)} au ${dmy(f.au)}`}, ${(f.groupe ?? 'Tous les groupes').replace(/^Tous/, 'tous')}`}
+                right={<IconBtn icon="trash-outline" label={`Supprimer la fermeture ${f.motif}`} onPress={() => delFermeture(f.id)} />}
+              />
+            ))}
+          </List>
         )}
       </ScrollView>
       <Fab
@@ -199,11 +189,6 @@ export default function GroupesScreen() {
 }
 
 const st = StyleSheet.create({
-  body: { padding: sp.lg, gap: sp.md, paddingBottom: sp.xxl * 3 },
-  card: { gap: sp.md },
-  top: { gap: sp.md },
-  cren: { gap: sp.md, paddingVertical: sp.sm, paddingHorizontal: sp.sm, borderRadius: rad.sm, backgroundColor: C.bgElevated },
-  pressed: { borderColor: C.borderFocus, opacity: 0.85 },
-  btns: { gap: sp.sm },
-  ferm: { gap: sp.md },
+  body: { paddingHorizontal: sp.lg, gap: sp.xl, paddingBottom: sp.xxl * 3 },
+  btns: { gap: sp.sm, flexWrap: 'wrap' },
 });

@@ -3,17 +3,17 @@ import { useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { ImportSheet } from '@/components/admin/ImportSheet';
 import { LicencieSheet } from '@/components/admin/LicencieSheet';
-import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
+import { edge } from '@/components/ui/Group';
 import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
+import { PersonRow } from '@/components/ui/PersonRow';
 import { pull } from '@/components/ui/Pull';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Segmented, type SegOpt } from '@/components/ui/Segmented';
-import { gs, sp, txt, type Tone } from '@/constants/theme';
+import { sp, txt, type Tone } from '@/constants/theme';
 import type { Filtre, useLicencies } from '@/hooks/useLicencies';
 import type { DernierImport, Licencie } from '@/types';
 import { catLabel, dmy, plural, ptsLabel } from '@/utils/fmt';
@@ -99,8 +99,11 @@ export function LicenciesTab(p: Props) {
       <FlatList
         data={rows}
         keyExtractor={l => l.id.toString()}
-        renderItem={({ item }) => <LicRow l={item} onPress={() => openFiche(item.id)} />}
-        ItemSeparatorComponent={Gap}
+        renderItem={({ item, index }) => (
+          <View style={edge(index, rows.length)}>
+            <LicRow l={item} onPress={() => openFiche(item.id)} />
+          </View>
+        )}
         ListHeaderComponent={
           isShown ? (
             <View style={s.head}>
@@ -121,7 +124,7 @@ export function LicenciesTab(p: Props) {
               />
               <Segmented opts={FILTRES} value={filtre} onChange={p.setFiltre} />
               {rows.length > 0 && (
-                <Text style={[txt.caption, txt.num]}>
+                <Text style={[txt.sub, txt.num]}>
                   {isSearch ? plural(rows.length, 'résultat') : plural(rows.length, ...NOUN[filtre])}
                 </Text>
               )}
@@ -158,22 +161,14 @@ type LastProps = { d: DernierImport | null; parFftt: boolean; onImp: () => void;
 function LastImport({ d, parFftt, onImp, onAdd }: LastProps) {
   return (
     <Card style={s.card}>
-      <View style={gs.between}>
-        <Text style={txt.caption}>{parFftt ? 'Dernière mise à jour' : 'Dernier import'}</Text>
-        {!!d && <Text style={[txt.body, txt.num]}>{dmy(d.date)}</Text>}
-      </View>
       {d ? (
-        <>
-          <Text style={txt.sub} numberOfLines={1}>
-            {d.par ? `Par ${d.par}` : parFftt ? 'Par la FFTT' : 'Par un compte supprimé ou la FFTT'}
+        <View style={s.mid}>
+          <Text style={txt.h3}>{`${parFftt ? 'Mise à jour' : 'Dernier import'} du ${dmy(d.date)}`}</Text>
+          <Text style={txt.sub}>{d.par ? `Par ${d.par}` : parFftt ? 'Par la FFTT' : 'Par un compte supprimé ou la FFTT'}</Text>
+          <Text style={[txt.sub, txt.num]}>
+            {[plural(d.lignes, 'ligne'), ...CPTS.filter(([k]) => d[k] > 0).map(([k, one, many]) => plural(d[k], one, many))].join(', ')}
           </Text>
-          <View style={[gs.row, s.badges]}>
-            <Badge label={plural(d.lignes, 'ligne')} tone="muted" />
-            {CPTS.filter(([k]) => d[k] > 0).map(([k, one, many, t]) => (
-              <Badge key={k} label={plural(d[k], one, many)} tone={t} />
-            ))}
-          </View>
-        </>
+        </View>
       ) : (
         <Text style={[txt.sub, txt.para]}>
           Aucun import pour l’instant. Le fichier des licenciés du club (.xlsx ou .csv) remplit la liste ; un aperçu
@@ -185,8 +180,8 @@ function LastImport({ d, parFftt, onImp, onAdd }: LastProps) {
           ? 'La liste suit celle de la FFTT chaque nuit : l’import de fichier est désactivé. Points et classements viennent de la FFTT.'
           : 'Points et classements viennent de la FFTT : ceux du fichier sont ignorés.'}
       </Text>
-      {!parFftt && <Btn label="Importer un fichier" icon="cloud-upload-outline" onPress={onImp} />}
-      <Btn label="Ajouter un non-licencié" icon="person-add-outline" variant="secondary" onPress={onAdd} />
+      {!parFftt && <Btn label="Importer un fichier" onPress={onImp} />}
+      <Btn label="Ajouter un non-licencié" variant="secondary" onPress={onAdd} />
     </Card>
   );
 }
@@ -194,39 +189,14 @@ function LastImport({ d, parFftt, onImp, onAdd }: LastProps) {
 function LicRow({ l, onPress }: { l: Licencie; onPress: () => void }) {
   const name = `${l.nom} ${l.prenom}`;
   const meta = [l.licence ? `N° ${l.licence}` : 'Sans n° de licence', catLabel(l.categorie) ?? 'Sans catégorie'];
-  if (l.type_licence === 'loisir') meta.push('Loisir');
-  return (
-    <Card pad={sp.md} onPress={onPress} style={[gs.row, s.row]}>
-      <View style={!l.actif && s.off}>
-        <Avatar name={name} size={40} />
-      </View>
-      <View style={[gs.fill, s.mid, !l.actif && s.off]}>
-        <Text style={txt.body} numberOfLines={1}>
-          {name}
-        </Text>
-        <Text style={[txt.sub, txt.num]} numberOfLines={1}>
-          {meta.join(' · ')}
-        </Text>
-      </View>
-      <View style={s.side}>
-        <Badge label={ptsLabel(l.points, true)} tone={l.points == null ? 'muted' : 'primary'} style={s.end} />
-        {!l.actif && <Badge label="Inactif" tone="muted" icon="pause-outline" style={s.end} />}
-      </View>
-    </Card>
-  );
+  if (l.type_licence === 'loisir') meta.push('loisir');
+  if (!l.actif) meta.push('inactif');
+  return <PersonRow name={name} sub={meta.join(', ')} right={<Text style={[txt.body, txt.num]}>{ptsLabel(l.points)}</Text>} onPress={onPress} />;
 }
-
-const Gap = () => <View style={s.gap} />;
 
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl },
   head: { gap: sp.md, marginBottom: sp.md },
-  gap: { height: sp.sm },
   card: { gap: sp.md },
-  badges: { flexWrap: 'wrap', gap: sp.xs },
-  row: { gap: sp.md },
   mid: { gap: sp.xxs },
-  side: { gap: sp.xs },
-  end: { alignSelf: 'flex-end' },
-  off: { opacity: 0.5 },
 });

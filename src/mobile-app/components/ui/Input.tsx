@@ -44,7 +44,7 @@ export function Input({ label, hint, icon, right, wrapStyle, style, multiline, o
 }
 
 const s = StyleSheet.create({
-  label: { marginBottom: sp.sm },
+  label: { marginBottom: 6 },
   hint: { marginTop: sp.xs, marginLeft: sp.xs },
   box: {
     flexDirection: 'row',
@@ -52,13 +52,12 @@ const s = StyleSheet.create({
     gap: sp.sm,
     minHeight: 48,
     paddingHorizontal: sp.md,
-    backgroundColor: C.bgCard,
     borderRadius: rad.md,
     borderWidth: 1,
-    borderColor: C.border,
+    borderColor: C.borderInput,
   },
   boxMulti: { alignItems: 'flex-start', paddingVertical: sp.sm },
-  focus: { backgroundColor: C.bgElevated, borderColor: C.borderFocus },
+  focus: { borderColor: C.borderFocus },
   input: { flex: 1, color: C.textMain, fontSize: 15, fontWeight: '500', paddingVertical: sp.md },
   inputMulti: { minHeight: 110, paddingVertical: sp.xs },
 });

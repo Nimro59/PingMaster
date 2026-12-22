@@ -1,20 +1,21 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { BilanEquipe, egaliteTxt } from '@/components/equipes/Bilan';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
-import { C, gs, sp, txt } from '@/constants/theme';
+import { C, gs, sp, tone, txt } from '@/constants/theme';
 import { RESULTAT, rencontreDay, scoreOf } from '@/hooks/useEquipes';
 import type { EquipeVue } from '@/types';
-import { dayLabel, placeLabel } from '@/utils/fmt';
+import { dayLabel } from '@/utils/fmt';
 
 type Props = { e: EquipeVue; onPress: () => void };
 
 export const divLabel = (e: { division: string | null; poule: string | null }) =>
-  [e.division, e.poule ? `poule ${e.poule}` : null].filter(Boolean).join(' · ') || 'Division à préciser';
+  [e.division, e.poule ? `poule ${e.poule}` : null].filter(Boolean).join(', ') || 'Division à préciser';
 
 export function EquipeCard({ e, onPress }: Props) {
   const { bilan: b, prochaine: p, derniere: d } = e;
   const res = d?.resultat ? RESULTAT[d.resultat] : null;
-  const rang = e.fftt?.rang ?? e.rang;
+  const egalite = egaliteTxt(e.fftt);
   return (
     <Card onPress={onPress} style={s.card}>
       <View style={[gs.row, s.top]}>
@@ -26,30 +27,25 @@ export function EquipeCard({ e, onPress }: Props) {
             {divLabel(e)}
           </Text>
         </View>
-        <View style={s.pts}>
-          <Text style={[s.big, txt.num]}>{b.points}</Text>
-          <Text style={[txt.sub, txt.num]}>{rang ? `${placeLabel(rang)} · pts` : 'pts'}</Text>
-        </View>
+        {(e.capitaine_moi || e.mienne) && <Badge label={e.capitaine_moi ? 'Capitaine' : 'Ton équipe'} tone="primary" />}
       </View>
-      <View style={[gs.row, s.chips]}>
-        {e.capitaine_moi && <Badge label="Capitaine" tone="accent" icon="star-outline" />}
-        {e.mienne && <Badge label="Mon équipe" tone="primary" icon="person-outline" />}
-        <Text style={[txt.sub, txt.num]}>
-          {b.joues ? `${b.victoires} V · ${b.nuls} N · ${b.defaites} D` : 'Aucune rencontre jouée'}
-        </Text>
-      </View>
+      {b.joues || e.fftt?.rang ? (
+        <BilanEquipe bilan={b} place={e.fftt} rang={e.rang} />
+      ) : (
+        <Text style={txt.sub}>Aucune rencontre jouée.</Text>
+      )}
+      {!!egalite && <Text style={[txt.sub, txt.num]}>{egalite}</Text>}
       {(!!p || !!res) && (
         <View style={s.foot}>
           {!!res && d && (
             <Text style={[txt.sub, txt.num]} numberOfLines={1}>
-              Dernière : {res.label.toLowerCase()}
+              <Text style={{ color: tone[res.tone].fg }}>{res.label}</Text>
               {scoreOf(d) ? ` ${scoreOf(d)}` : ''} contre {d.adversaire}
             </Text>
           )}
           {!!p && (
             <Text style={[txt.body, txt.num]} numberOfLines={1}>
-              J{p.journee} · {dayLabel(rencontreDay(p))}
-              {p.issue === 'exempt' ? ' · exempt' : ` · ${p.domicile ? 'contre' : 'à'} ${p.adversaire}`}
+              {dayLabel(rencontreDay(p))}, {p.issue === 'exempt' ? 'exempt' : `${p.domicile ? 'contre' : 'à'} ${p.adversaire}`}
             </Text>
           )}
         </View>
@@ -60,9 +56,6 @@ export function EquipeCard({ e, onPress }: Props) {
 
 const s = StyleSheet.create({
   card: { gap: sp.md },
-  top: { gap: sp.md },
-  pts: { alignItems: 'flex-end' },
-  big: { color: C.textMain, fontSize: 24, fontWeight: '800' },
-  chips: { gap: sp.sm, flexWrap: 'wrap' },
+  top: { gap: sp.md, alignItems: 'flex-start' },
   foot: { gap: sp.xxs, paddingTop: sp.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
 });

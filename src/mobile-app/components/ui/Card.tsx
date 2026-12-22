@@ -11,10 +11,11 @@ type Props = {
   pad?: number;
   elevated?: boolean;
   disabled?: boolean;
+  label?: string;
   style?: StyleProp<ViewStyle>;
 };
 
-export function Card({ children, onPress, onLongPress, pad = sp.lg, elevated, disabled, style }: Props) {
+export function Card({ children, onPress, onLongPress, pad = sp.lg, elevated, disabled, label, style }: Props) {
   const press = usePress(0.98);
   const base = [s.card, { padding: pad }, elevated && s.elevated, style];
 
@@ -28,6 +29,8 @@ export function Card({ children, onPress, onLongPress, pad = sp.lg, elevated, di
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
         disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={label}
         style={({ pressed }) => [base, pressed && s.pressed]}
       >
         {children}
@@ -36,13 +39,9 @@ export function Card({ children, onPress, onLongPress, pad = sp.lg, elevated, di
   );
 }
 
+// The border stays, invisible: a card that lights up (chosen, new, hot) never changes size.
 const s = StyleSheet.create({
-  card: {
-    backgroundColor: C.bgCard,
-    borderRadius: rad.lg,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
+  card: { backgroundColor: C.bgCard, borderRadius: rad.lg, borderWidth: 1, borderColor: 'transparent' },
   elevated: { backgroundColor: C.bgElevated },
-  pressed: { borderColor: C.borderFocus },
+  pressed: { borderColor: C.border },
 });

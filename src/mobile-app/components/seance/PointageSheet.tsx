@@ -78,14 +78,13 @@ export function PointageSheet({ visible, who, isCoach, onSave, onClear, onClose 
         {isAbs && <Text style={txt.sub}>Le motif n’est visible que de l’encadrement et de la famille.</Text>}
         <Btn
           label={isCoach ? 'Enregistrer' : 'Prévenir de l’absence'}
-          icon={isCoach ? 'checkmark' : 'mail-outline'}
           size="lg"
           isLoad={isLoad}
           disabled={!isOk}
           onPress={save}
         />
         {!!onClear && !!who.statut && (
-          <Btn label="Effacer le pointage" icon="trash-outline" variant="ghost" onPress={() => run(onClear)} />
+          <Btn label="Effacer le pointage" variant="ghost" onPress={() => run(onClear)} />
         )}
       </View>
     </Sheet>

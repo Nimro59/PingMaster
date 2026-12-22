@@ -53,7 +53,7 @@ export function PlayerPicker({ data, placeholder, onSelect, resetKey, icon = 'se
                   <Text style={[txt.body, s.name]} numberOfLines={1}>
                     {j.nom} {j.prenom}
                   </Text>
-                  <Text style={[s.pts, txt.num]}>{ptsLabel(j.points, true)}</Text>
+                  <Text style={[txt.sub, txt.num]}>{ptsLabel(j.points, true)}</Text>
                 </Pressable>
               ))
             ) : (
@@ -87,6 +87,5 @@ const s = StyleSheet.create({
   },
   pressed: { backgroundColor: C.bgElevated },
   name: { flex: 1 },
-  pts: { color: C.accent, fontSize: 13, fontWeight: '700' },
   none: { padding: sp.md, textAlign: 'center' },
 });

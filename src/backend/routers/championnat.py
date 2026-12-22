@@ -10,6 +10,7 @@ enfants rattachés. Visibilité (RGPD) : disponibilités et commentaires pour le
 joueur et ses parents ; cases étranger et muté pour le bureau et les capitaines ; covoiturage pour les convoqués, leurs
 parents, les conducteurs, le capitaine et le bureau.
 """
+import base64
 import datetime as dt
 import re
 from collections import Counter, defaultdict
@@ -22,6 +23,7 @@ from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 import championnat as champ
 import entrainements as ent
 import equipes_fftt as ef
+import feuille
 import push
 import smartping
 from comptes import joueurs_rattaches
@@ -271,10 +273,12 @@ def _officiel(cursor, club_id: int, ctx: champ.Contexte) -> ef.Officiel:
     return off
 
 
-def _off_rencontre(cursor, club_id: int, r: dict, e: dict) -> Optional[dict]:
+def _off_rencontre(cursor, club_id: int, r: dict, e: dict) -> Tuple[Optional[dict], Optional[dict]]:
+    """(rencontre officielle, équipe FFTT avec sa poule) du cache, pour une seule rencontre."""
     mini = SimpleNamespace(saison=e["saison"], phase=e["phase"], equipes={e["id"]: e},
                            par_journee={(e["id"], r["journee"]): r})
-    return ef.officiel(cursor, club_id, mini).rencontres.get(r["id"])
+    off = ef.officiel(cursor, club_id, mini)
+    return off.rencontres.get(r["id"]), off.equipes.get(e["id"])
 
 
 def _rang(eq: Optional[dict]) -> Optional[dict]:
@@ -282,8 +286,13 @@ def _rang(eq: Optional[dict]) -> Optional[dict]:
     if not eq or not eq["classement"]:
         return None
     ligne = next((c for c in eq["classement"] if eq["idequipe"] and c["idequipe"] == eq["idequipe"]), None)
-    return {"cle": eq["cle"], "rang": ligne["rang"] if ligne else None, "pts": ligne["pts"] if ligne else None,
-            "equipes": len(eq["classement"])}
+    return {"cle": eq["cle"], **ef.place_de(eq["classement"], ligne, eq["egalites"])}
+
+
+def _adverse(eq: Optional[dict], adversaire: str) -> Optional[dict]:
+    """Place de l'adversaire dans la même poule."""
+    ligne = next((c for c in (eq or {}).get("classement") or [] if cle(c["equipe"]) == cle(adversaire)), None)
+    return {k: ligne[k] for k in ("rang", "pts", "ga")} if ligne else None
 
 
 def _statuts(j: dict, saison: str) -> dict:
@@ -331,7 +340,7 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
     le covoiturage si je suis concerné, le juge-arbitre désigné."""
     gere = _gere(u, e)
     proches = joueurs_rattaches(cursor, u["id"])
-    off = _off_rencontre(cursor, u["club_id"], r, e)
+    off, eq = _off_rencontre(cursor, u["club_id"], r, e)
     if off and off["score_pour"] is not None:
         r = {**r, "statut": "jouee", "score_pour": off["score_pour"], "score_contre": off["score_contre"], "officiel": True,
              "issue": "exempt" if r["issue"] == "exempt" else None}
@@ -369,6 +378,7 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
         "gere": gere, "bureau": a_le_role(u, "bureau"), "juge_arbitre": ja,
         "fftt": {"equipe": off["equipe"], "rencontre": off["renc"] if off["score_pour"] is not None else None,
                  "feuille": off["feuille"]} if off else None,
+        "places": {"nous": _rang(eq), "eux": _adverse(eq, r["adversaire"])},
         "compo": [{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "nom": c["nom"], "points": c["points"],
                    "position": c["position"], **({"statut": c["statut"]} if gere or c["joueur_id"] in proches else {})}
                   for c in compo] if publiee or gere else [],
@@ -416,20 +426,25 @@ def vue_championnat(saison: Optional[str] = Query(None, pattern=SAISON), phase: 
         noms = noms_comptes(cursor, [e["capitaine_id"] for e in ctx.equipes.values()])
     finally:
         conn.close()
-    equipes = []
+    cs, cp = champ.phase_courante(jour)
+    return {"saison": s, "phase": p, "courante": {"saison": cs, "phase": cp},
+            "equipes": [{**_equipe_pub(e, noms), "bilan": champ.bilan(rs), "capitaine_moi": e["capitaine_id"] == u["id"], **vue}
+                        for e, rs, vue in _apercu(ctx, off, proches)],
+            "convocations": _convocations(ctx, proches, joueurs), "dispos_a_donner": _a_donner(ctx, proches, joueurs, dispos),
+            "capitaine": any(e["capitaine_id"] == u["id"] for e in ctx.equipes.values()),
+            "journees": [{"journee": k, "date": d} for k, d in ctx.journees().items()]}
+
+
+def _apercu(ctx: champ.Contexte, off: ef.Officiel, proches: set):
+    """(équipe, ses rencontres, place dans la poule, prochaine et dernière rencontre) de chaque équipe de la phase."""
     for e in ctx.equipes.values():
         rs = [r for r in ctx.rencontres.values() if r["equipe_id"] == e["id"]]
         prochaine = next((r for r in sorted(rs, key=lambda x: (x["date"], x["journee"])) if _a_venir(r)), None)
         jouees = [r for r in rs if r["statut"] == "jouee"]
-        equipes.append({**_equipe_pub(e, noms), "bilan": champ.bilan(rs), "mienne": bool(proches & set(ctx.membres[e["id"]])),
-                        "capitaine_moi": e["capitaine_id"] == u["id"], "fftt": _rang(off.equipes.get(e["id"])),
-                        "prochaine": _resume(prochaine) if prochaine else None,
-                        "derniere": _resume(jouees[-1]) if jouees else None})
-    cs, cp = champ.phase_courante(jour)
-    return {"saison": s, "phase": p, "courante": {"saison": cs, "phase": cp}, "equipes": equipes,
-            "convocations": _convocations(ctx, proches, joueurs), "dispos_a_donner": _a_donner(ctx, proches, joueurs, dispos),
-            "capitaine": any(e["capitaine_id"] == u["id"] for e in ctx.equipes.values()),
-            "journees": [{"journee": k, "date": d} for k, d in ctx.journees().items()]}
+        eq = off.equipes.get(e["id"])
+        yield e, rs, {"mienne": bool(proches & set(ctx.membres[e["id"]])), "fftt": _rang(eq),
+                      "prochaine": {**_resume(prochaine), "adverse": _adverse(eq, prochaine["adversaire"])} if prochaine else None,
+                      "derniere": _resume(jouees[-1]) if jouees else None}
 
 
 def _convocations(ctx: champ.Contexte, proches: set, joueurs: Dict[int, dict]) -> List[dict]:
@@ -452,14 +467,21 @@ def _a_donner(ctx: champ.Contexte, proches: set, joueurs: Dict[int, dict], dispo
 
 
 def accueil(cursor, u: dict) -> dict:
-    """Championnat de la phase en cours pour l'accueil : dispos à donner, convocations à confirmer, prochaine
-    convocation, prochaine rencontre des équipes du compte (ses joueurs et leur dispo pour la journée)."""
+    """Championnat de la phase en cours pour l'accueil, d'après le cache seul de la FFTT : équipes du club (place, dernier
+    résultat, prochaine rencontre), dispos à donner, convocations à confirmer, prochaine convocation, prochaine rencontre
+    des équipes du compte (ses joueurs et leur dispo pour la journée)."""
     s, p = champ.phase_courante()
     ctx = champ.Contexte(cursor, u["club_id"], s, p)
+    vide = {"dispos": 0, "convocations": 0, "convocation": None, "rencontre": None, "equipes": []}
+    if not ctx.equipes:
+        return vide
+    off = _officiel(cursor, u["club_id"], ctx)
     proches = joueurs_rattaches(cursor, u["id"])
     capitaine = {e["id"] for e in ctx.equipes.values() if e["capitaine_id"] == u["id"]}
-    vide = {"dispos": 0, "convocations": 0, "convocation": None, "rencontre": None}
-    if not ctx.equipes or not (proches or capitaine):
+    equipes = {e["id"]: {**{k: e[k] for k in ("id", "nom", "numero", "championnat", "division")}, **vue}
+               for e, _, vue in _apercu(ctx, off, proches)}
+    vide["equipes"] = list(equipes.values())
+    if not (proches or capitaine):
         return vide
     joueurs = _joueurs(cursor, u["club_id"])
     dispos = _dispos(cursor, u["club_id"], s, p)
@@ -475,7 +497,7 @@ def accueil(cursor, u: dict) -> dict:
         rencontre = {**_resume(r), "equipe": ctx.equipes[r["equipe_id"]]["nom"], "saison": s, "phase": p,
                      "mes": [{"joueur_id": j, "prenom": joueurs[j]["prenom"],
                               "dispo": (dispos.get((j, r["journee"])) or {}).get("statut")} for j in mes]}
-    return {"dispos": _a_donner(ctx, proches, joueurs, dispos),
+    return {**vide, "dispos": _a_donner(ctx, proches, joueurs, dispos),
             "convocations": sum(1 for c in convocations for m in c["mes"] if m["statut"] == "convoque"),
             "convocation": convocations[0] if convocations else None, "rencontre": rencontre}
 
@@ -502,11 +524,12 @@ def lire_equipe(equipe_id: int, u: dict = Depends(utilisateur_courant)):
                 for j, t in membres.items() if j in joueurs and joueurs[j]["actif"]]
     effectif.sort(key=lambda x: (not x["titulaire"], -(x["points"] or 0), x["nom"].lower(), x["prenom"].lower()))
     rs = [r for r in ctx.rencontres.values() if r["equipe_id"] == e["id"]]
-    poule = [{k: c[k] for k in ("rang", "equipe", "joue", "pts", "vic", "nul", "def")}
-             | {"club": bool(eq["idequipe"]) and c["idequipe"] == eq["idequipe"]} for c in eq["classement"] or []] if eq else []
+    poule = [{k: c[k] for k in ef.POULE} | {"club": bool(eq["idequipe"]) and c["idequipe"] == eq["idequipe"]}
+             for c in eq["classement"] or []] if eq else []
     return {**_equipe_pub(e, noms), "bilan": champ.bilan(rs), "gere": _gere(u, e), "joueurs": effectif,
             "rencontres": [_resume(r) for r in sorted(rs, key=lambda x: (x["journee"], x["date"]))],
-            "fftt": {**_rang(eq), "classement": poule} if eq and eq["classement"] else ({"cle": eq["cle"]} if eq else None)}
+            "fftt": {**_rang(eq), "classement": poule, "egalites": eq["egalites"]} if eq and eq["classement"]
+            else ({"cle": eq["cle"]} if eq else None)}
 
 
 @router.get("/rencontres/{rencontre_id}")
@@ -516,13 +539,35 @@ def lire_rencontre(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
     try:
         r, e = _rencontre(cursor, rencontre_id, u["club_id"])
         d = _detail(cursor, u, r, e)
-        off = _off_rencontre(cursor, u["club_id"], r, e) if not (r["domicile"] or r["lieu"] or r["adresse"]) else None
+        off = _off_rencontre(cursor, u["club_id"], r, e)[0] if not (r["domicile"] or r["lieu"] or r["adresse"]) else None
         numero = smartping.numero_club(cursor, u["club_id"])
     finally:
         conn.close()
     # Salle de l'adversaire (à la demande) : hors connexion, l'appel peut attendre la FFTT
     d["salle"] = ef.salle(off["adversaire"]["club"], off["adversaire"]["equipe"], numero) if off and _a_venir(r) else None
     return d
+
+
+@router.get("/rencontres/{rencontre_id}/feuille")
+def feuille_xlsx(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
+    """Feuille de la rencontre à remplir (.xlsx, en base64) : capitaine et bureau, avec la composition enregistrée. Les
+    numéros de licence, que seul le bureau voit, ne sont écrits que pour lui."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        r, e = _rencontre(cursor, rencontre_id, u["club_id"])
+        _exiger_gere(u, e)
+        cursor.execute("SELECT j.nom, j.prenom, j.licence FROM compositions c JOIN joueurs j ON j.id = c.joueur_id "
+                       "WHERE c.rencontre_id = ? AND c.statut <> 'decline' ORDER BY c.position", (r["id"],))
+        joueurs = rows(cursor)
+        ctx = SimpleNamespace(saison=e["saison"], phase=e["phase"], equipes={e["id"]: e}, par_journee={})
+        eq = ef.officiel(cursor, u["club_id"], ctx).equipes.get(e["id"])
+    finally:
+        conn.close()
+    if not a_le_role(u, "bureau"):
+        joueurs = [{**j, "licence": None} for j in joueurs]
+    contenu = feuille.classeur(r, e, joueurs, eq["parties"] if eq else None)
+    return {"nom": f"feuille-j{r['journee']}-{cle(e['nom'])}.xlsx", "contenu": base64.b64encode(contenu).decode()}
 
 
 # ---------------------------------------------------------------------------
@@ -742,9 +787,9 @@ def composer(rencontre_id: int, data: CompoModel, taches: BackgroundTasks, u: di
             lieu = "domicile" if r["domicile"] else "extérieur"
             ajoutes = [j for j in data.joueurs if not deja or j not in avant]
             retires = [j for j in avant if j not in data.joueurs and avant[j]["statut"] != "decline"] if deja else []
-            _prevenir(taches, cursor, u, r, ajoutes, f"Convocation · {e['nom']}",
+            _prevenir(taches, cursor, u, r, ajoutes, f"Convocation : {e['nom']}",
                       f"J{r['journee']} contre {r['adversaire']} ({lieu}), {_quand(r)}. Confirme dans l'app.")
-            _prevenir(taches, cursor, u, r, retires, f"Composition modifiée · {e['nom']}",
+            _prevenir(taches, cursor, u, r, retires, f"Composition modifiée : {e['nom']}",
                       f"J{r['journee']} contre {r['adversaire']} : plus dans la composition.")
         return {**_detail(cursor, u, r, e), "alertes": _controle(cursor, u, r, e, [j for j in data.joueurs
                 if (avant.get(j) or {}).get("statut") != "decline"])}
@@ -773,7 +818,7 @@ def repondre(rencontre_id: int, data: ReponseModel, taches: BackgroundTasks, u: 
         conn.commit()
         cap = e["capitaine_id"]
         if data.statut == "decline" and c["statut"] != "decline" and cap and cap != u["id"]:
-            push.notifier(taches, u["club_id"], "championnat", f"Refus · {e['nom']}",
+            push.notifier(taches, u["club_id"], "championnat", f"Refus : {e['nom']}",
                           f"{push.nom_court(c['prenom'], c['nom'])} ne pourra pas jouer la J{r['journee']} contre "
                           f"{r['adversaire']}.", f"/rencontre/{r['id']}", comptes=[cap], tag=f"rencontre-{r['id']}")
     finally:
@@ -1065,12 +1110,12 @@ def modifier_rencontre(rencontre_id: int, data: RencontreModif, taches: Backgrou
             cursor.execute("SELECT joueur_id FROM compositions WHERE rencontre_id = ? AND statut <> 'decline'", (r["id"],))
             alignes = [x[0] for x in cursor.fetchall()]
             if apres["statut"] == "reportee":
-                _prevenir(taches, cursor, u, apres, alignes, f"Rencontre reportée · {e['nom']}",
+                _prevenir(taches, cursor, u, apres, alignes, f"Rencontre reportée : {e['nom']}",
                           f"J{apres['journee']} contre {apres['adversaire']} : nouvelle date à venir.")
             else:
-                _prevenir(taches, cursor, u, apres, alignes, f"Rencontre modifiée · {e['nom']}",
+                _prevenir(taches, cursor, u, apres, alignes, f"Rencontre modifiée : {e['nom']}",
                           f"J{apres['journee']} contre {apres['adversaire']}, {_quand(apres)}"
-                          + (f" · {apres['lieu']}" if apres["lieu"] else "") + ".")
+                          + (f", {apres['lieu']}" if apres["lieu"] else "") + ".")
         return _detail(cursor, u, apres, e)
     except INTEGRITY_ERRORS:
         conn.rollback()

@@ -60,7 +60,7 @@ export function CreneauSheet({ visible, groupe, creneau, entraineurs, onSave, on
       visible={visible}
       onClose={onClose}
       title={creneau ? 'Modifier le créneau' : 'Nouveau créneau'}
-      sub={`${groupe.nom} · séances créées 8 semaines à l’avance`}
+      sub={`${groupe.nom}, séances créées 8 semaines à l’avance`}
     >
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" bounces={false}>
         <View>
@@ -108,8 +108,8 @@ export function CreneauSheet({ visible, groupe, creneau, entraineurs, onSave, on
           </Text>
         )}
         {!!err && <Notice text={err} tone="live" />}
-        <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
-        {!!onDelete && <Btn label="Supprimer le créneau" icon="trash-outline" variant="ghost" onPress={onDelete} />}
+        <Btn label="Enregistrer" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
+        {!!onDelete && <Btn label="Supprimer le créneau" variant="ghost" onPress={onDelete} />}
       </ScrollView>
     </Sheet>
   );

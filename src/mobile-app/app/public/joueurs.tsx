@@ -1,10 +1,10 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Keyboard, ListRenderItemInfo, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Keyboard, ListRenderItemInfo, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LiensFFTT, PartageBtn } from '@/components/fftt/Liens';
-import { Avatar } from '@/components/ui/Avatar';
-import { Card } from '@/components/ui/Card';
+import { Source } from '@/components/fftt/Source';
 import { Empty } from '@/components/ui/Empty';
+import { edge } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { pull } from '@/components/ui/Pull';
@@ -15,7 +15,7 @@ import { C, gs, sp, tone, txt } from '@/constants/theme';
 import { useJoueursFFTT } from '@/hooks/useFiche';
 import { ECARTS, progTone, type Ecart } from '@/hooks/useStats';
 import type { JoueurFFTT } from '@/types';
-import { catLabel, cltLabel, deltaLabel, plural, ptsLabel, search, sourceFFTT } from '@/utils/fmt';
+import { catLabel, cltLabel, deltaLabel, plural, ptsLabel, search } from '@/utils/fmt';
 
 type Tri = 'points' | Ecart;
 type Ligne = JoueurFFTT & { rang: number | null };
@@ -57,20 +57,15 @@ export default function JoueursPublics() {
   );
 
   const renderRow = useCallback(
-    ({ item }: ListRenderItemInfo<Ligne>) => <JoueurRow p={item} tri={tri} onPress={open} />,
-    [open, tri],
+    ({ item, index }: ListRenderItemInfo<Ligne>) => <JoueurRow p={item} tri={tri} i={index} n={list.length} onPress={open} />,
+    [open, tri, list.length],
   );
 
   const head = liste ? (
     <View style={s.head}>
-      <Text style={[txt.sub, txt.para]}>
-        Licenciés du club cette saison, par points ou par progression. Touche un joueur pour sa fiche : parcours, saison et
-        parties.
-      </Text>
       <LiensFFTT sauf="joueurs" />
-      <SearchInput placeholder="Rechercher un joueur" value={q} onChangeText={setQ} />
       <Segmented opts={TRIS} value={tri} onChange={setTri} />
-      <Text style={[txt.caption, txt.num]}>{plural(list.length, 'joueur')}</Text>
+      <SearchInput placeholder="Rechercher un joueur" value={q} onChangeText={setQ} />
     </View>
   ) : null;
 
@@ -87,8 +82,8 @@ export default function JoueursPublics() {
   return (
     <Screen edges={['top', 'bottom']}>
       <Header
-        back={router.canGoBack()}
-        caption={liste?.club ?? 'Club'}
+        back
+        sub={liste ? `${liste.club}, ${plural(liste.joueurs.length, 'licencié')}` : undefined}
         title={TITRE}
         right={<PartageBtn path="/public/joueurs" title={TITRE} />}
       />
@@ -98,8 +93,8 @@ export default function JoueursPublics() {
         renderItem={renderRow}
         ListHeaderComponent={head}
         ListEmptyComponent={empty}
-        ListFooterComponent={liste ? <Text style={[txt.sub, txt.num, s.foot]}>{sourceFFTT(liste.maj)}</Text> : null}
-        ItemSeparatorComponent={Gap}
+        ListFooterComponent={liste ? <Source maj={liste.maj} /> : null}
+        ListFooterComponentStyle={s.foot}
         contentContainerStyle={s.list}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -109,43 +104,47 @@ export default function JoueursPublics() {
   );
 }
 
-function JoueurRow({ p, tri, onPress }: { p: Ligne; tri: Tri; onPress: (p: JoueurFFTT) => void }) {
+type RowProps = { p: Ligne; tri: Tri; i: number; n: number; onPress: (p: JoueurFFTT) => void };
+
+function JoueurRow({ p, tri, i, n, onPress }: RowProps) {
   const name = `${p.prenom} ${p.nom}`;
-  const meta = [catLabel(p.categorie) ?? 'Catégorie inconnue', p.classe ? `Clt ${cltLabel(p.clt)}` : 'Non classé'];
+  const meta = [catLabel(p.categorie) ?? 'Catégorie inconnue', p.classe ? `classé ${cltLabel(p.clt)}` : 'non classé'];
   const isPts = tri === 'points';
   const ecart = isPts ? p.progression : p[tri];
   const gain = ecart != null && (
-    <Text style={[isPts ? txt.sub : txt.body, txt.num, { color: tone[progTone(ecart)].fg }]}>{deltaLabel(ecart)}</Text>
+    <Text style={[isPts ? txt.sub : txt.h3, txt.num, { color: tone[progTone(ecart)].fg }]}>{deltaLabel(ecart)}</Text>
   );
   return (
-    <Card pad={sp.md} onPress={() => onPress(p)} style={[gs.row, s.row]}>
-      <Text style={[txt.body, txt.num, s.rang]}>{p.rang ?? '–'}</Text>
-      <Avatar name={name} size={36} />
+    <Pressable
+      onPress={() => onPress(p)}
+      accessibilityRole="button"
+      style={({ pressed }) => [edge(i, n), gs.row, s.row, pressed && s.pressed]}
+    >
+      <Text style={[txt.h3, txt.num, s.rang, p.rang != null && p.rang <= 3 && s.top]}>{p.rang ?? '–'}</Text>
       <View style={gs.fill}>
         <Text style={txt.body} numberOfLines={1}>
           {name}
         </Text>
         <Text style={txt.sub} numberOfLines={1}>
-          {meta.join(' · ')}
+          {meta.join(', ')}
         </Text>
       </View>
       <View style={s.end}>
         {!isPts && gain}
-        <Text style={[isPts ? txt.body : txt.sub, txt.num]}>{ptsLabel(p.points, !isPts)}</Text>
+        <Text style={[isPts ? txt.h3 : txt.sub, txt.num]}>{ptsLabel(p.points, !isPts)}</Text>
         {isPts && gain}
       </View>
-    </Card>
+    </Pressable>
   );
 }
-
-const Gap = () => <View style={s.gap} />;
 
 const s = StyleSheet.create({
   list: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl },
   head: { gap: sp.md, paddingBottom: sp.md },
-  row: { gap: sp.md },
-  rang: { width: 28, textAlign: 'center', color: C.textMuted },
+  row: { gap: sp.md, minHeight: 60, paddingHorizontal: sp.lg, paddingVertical: sp.sm },
+  pressed: { backgroundColor: C.bgElevated },
+  rang: { width: 28, color: C.textSub },
+  top: { color: C.live },
   end: { alignItems: 'flex-end' },
-  gap: { height: sp.sm },
-  foot: { textAlign: 'center', paddingTop: sp.lg },
+  foot: { paddingTop: sp.lg },
 });

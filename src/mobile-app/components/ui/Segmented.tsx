@@ -13,7 +13,7 @@ type Props<K extends string> = {
   style?: StyleProp<ViewStyle>;
 };
 
-const PAD = 4;
+const PAD = 3;
 
 export function Segmented<K extends string>({ opts, value, onChange, style }: Props<K>) {
   const [w, setW] = useState(0);
@@ -30,7 +30,7 @@ export function Segmented<K extends string>({ opts, value, onChange, style }: Pr
 
   const ind = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
 
-  const onLayout = (e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width - PAD * 2);
+  const onLayout = (e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width - PAD * 2 - 2);
 
   return (
     <View style={[s.track, style]} onLayout={onLayout}>
@@ -80,14 +80,12 @@ const s = StyleSheet.create({
     top: PAD,
     bottom: PAD,
     left: PAD,
-    backgroundColor: C.bgElevated,
+    backgroundColor: C.border,
     borderRadius: rad.sm,
-    borderWidth: 1,
-    borderColor: C.border,
   },
-  seg: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  label: { color: C.textSub, fontSize: 13, fontWeight: '600' },
-  on: { color: C.textMain, fontWeight: '700' },
+  seg: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 2 },
+  label: { color: C.textSub, fontSize: 14, fontWeight: '500' },
+  on: { color: C.textMain, fontWeight: '600' },
   off: { color: C.textMuted, opacity: 0.6 },
   count: {
     minWidth: 20,
@@ -99,6 +97,6 @@ const s = StyleSheet.create({
     backgroundColor: C.bgElevated,
   },
   countOn: { backgroundColor: C.primaryMuted },
-  countTxt: { color: C.textSub, fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  countTxt: { color: C.textSub, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
   countTxtOn: { color: C.primary },
 });

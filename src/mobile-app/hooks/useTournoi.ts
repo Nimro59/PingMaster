@@ -99,14 +99,25 @@ export function blocs(tb: Tableau): Bloc[] {
     const cols: Col[] = [];
     for (let s = size; s >= 2; s /= 2) {
       const matchs = (by.get(`${p}-${s}`) ?? []).sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0));
-      if (matchs.length) cols.push({ key: `${p}-${s}`, title: matchs[0].tour, matchs });
+      if (matchs.length) cols.push({ key: `${p}-${s}`, title: tourLabel(matchs[0].tour, matchs.length > 1), matchs });
     }
     return { key: `${p}-${size}`, place: p, size, cols };
   });
 }
 
+const TOURS: Record<string, string> = { '1/2': 'Demi-finale', '1/4': 'Quart de finale', '1/8': 'Huitième', '1/16': 'Seizième' };
+
+function tourLabel(tour: string, isMany = false) {
+  const label = TOURS[tour] ?? tour;
+  return isMany && TOURS[tour] ? label.replace(/^(Demi-finale|\p{L}+)/u, '$1s') : label;
+}
+
 export const context = (m: Match) =>
-  m.poule === 'Tableau' ? m.tour : m.poule === 'Consolante' ? `Consolante · ${m.tour}` : `Poule ${m.poule} · tour ${m.tour}`;
+  m.poule === 'Tableau'
+    ? tourLabel(m.tour)
+    : m.poule === 'Consolante'
+      ? `Consolante, ${tourLabel(m.tour).toLowerCase()}`
+      : `Poule ${m.poule}, tour ${m.tour}`;
 
 export function freePlayers(list: Joueur[], parts: Participant[]) {
   const taken = new Set(parts.flatMap(p => [p.joueur_id, p.joueur2_id]));
@@ -124,7 +135,7 @@ export function formatLabel(t: Tournoi) {
     t.handicap_pas ? 'handicap' : null,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 }
 
 // Score of a broadcast match: the games' detail when it matches the sets won, else the sets only.

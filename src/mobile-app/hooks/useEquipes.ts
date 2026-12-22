@@ -54,9 +54,6 @@ export const RESULTAT: Record<Resultat, { label: string; tone: Tone }> = {
 export const scoreOf = (r: Pick<Rencontre, 'score_pour' | 'score_contre'>) =>
   r.score_pour == null || r.score_contre == null ? null : `${r.score_pour}-${r.score_contre}`;
 
-export const lieuLabel = (r: Pick<Rencontre, 'domicile' | 'issue'>) =>
-  r.issue === 'exempt' ? 'Exempt' : r.domicile ? 'Domicile' : 'Extérieur';
-
 export const rencontreDay = (r: Pick<Rencontre, 'date' | 'heure'>) => parseDay(r.date, r.heure) ?? new Date();
 
 // Maps app on Android, browser tab on web: no native module needed.
@@ -277,6 +274,7 @@ export const champApi = {
       () => api.send<ImportCal>(`/championnat/import?saison=${saison}&phase=${phase}&simulation=${simulation}`, toForm(a)),
       'Import impossible',
     ),
+  sheet: (id: number) => act(() => api.get<{ nom: string; contenu: string }>(`/rencontres/${id}/feuille`), 'Feuille indisponible'),
   suggest: (id: number) => act(() => api.get<Suggestion>(`/rencontres/${id}/suggestion`), 'Proposition impossible'),
   syncFFTT: (simulation: boolean) =>
     act(() => api.post<SyncFFTT>(`/championnat/fftt?simulation=${simulation}`), 'Mise à jour impossible'),

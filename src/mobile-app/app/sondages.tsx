@@ -24,14 +24,14 @@ const Gap = () => <View style={s.gap} />;
 const NEW: SondageForm = { question: '', options: ['', ''], multiple: false, anonyme: false, cloture: null, prevenir: false };
 
 export default function SondagesScreen() {
-  const { club, can } = useSession();
+  const { can } = useSession();
   const { sondages, isReady, err, reload, busy, vote, create, close, remove } = useSondages();
   const { isRefresh, refresh } = useRefresh(() => reload(true));
   const [isNew, setNew] = useState(false);
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back caption={club?.nom ?? 'Club'} title="Sondages" />
+      <Header back title="Sondages" />
       <FlatList
         data={sondages}
         keyExtractor={x => String(x.id)}
@@ -47,8 +47,8 @@ export default function SondagesScreen() {
           ) : (
             <Empty
               icon={err ? 'cloud-offline-outline' : 'stats-chart-outline'}
-              title={err ? 'Chargement impossible' : 'Aucun sondage pour l’instant.'}
-              sub={err ?? (can('entraineur') ? 'Lance un sondage avec le bouton + (date d’un repas, choix d’un créneau…).' : undefined)}
+              title={err ? 'Chargement impossible' : 'Aucun sondage'}
+              sub={err ?? (can('entraineur') ? 'Demande au club la date d’un repas ou le choix d’un créneau avec le bouton +.' : undefined)}
             />
           )
         }
@@ -77,16 +77,12 @@ function SondageCard({ s: p, isBusy, onVote, onClose, onDelete }: CardProps) {
         <View style={gs.fill}>
           <Text style={txt.h2}>{p.question}</Text>
           <Text style={txt.sub}>
-            {p.auteur} · {plural(p.votants, 'votant')}
-            {quand && p.ouvert ? ` · ${quand}` : ''}
+            {[p.auteur, plural(p.votants, 'votant'), p.ouvert && quand, p.anonyme && 'vote anonyme'].filter(Boolean).join(', ')}
           </Text>
         </View>
         {!p.ouvert && <Badge label="Clos" tone="muted" />}
       </View>
-      <View style={[gs.row, s.tags]}>
-        {p.multiple && <Badge label="Plusieurs choix" tone="accent" />}
-        {p.anonyme && <Badge label="Anonyme" tone="muted" icon="eye-off-outline" />}
-      </View>
+      {p.multiple && p.ouvert && <Text style={txt.sub}>Tu peux cocher plusieurs choix.</Text>}
       {p.options.map(o => (
         <Pressable
           key={o.id}
@@ -111,8 +107,8 @@ function SondageCard({ s: p, isBusy, onVote, onClose, onDelete }: CardProps) {
       ))}
       {p.gerer && (
         <View style={[gs.row, s.acts]}>
-          {p.ouvert && <Btn label="Clore" icon="lock-closed-outline" variant="secondary" size="sm" onPress={onClose} />}
-          <Btn label="Supprimer" icon="trash-outline" variant="ghost" size="sm" onPress={onDelete} />
+          <Btn label="Supprimer" variant="ghost" size="sm" onPress={onDelete} />
+          {p.ouvert && <Btn label="Clore" variant="secondary" size="sm" onPress={onClose} />}
         </View>
       )}
     </Card>
@@ -161,30 +157,28 @@ function NewSheet({ visible, onClose, onCreate }: NewProps) {
             </View>
           ))}
           {f.options.length < 10 && (
-            <Btn label="Ajouter un choix" icon="add" variant="ghost" size="sm" onPress={() => set({ options: [...f.options, ''] })} />
+            <Btn label="Ajouter un choix" variant="ghost" size="sm" onPress={() => set({ options: [...f.options, ''] })} />
           )}
           <View style={[gs.row, s.pair]}>
             <Input label="Clôture (facultatif)" icon="calendar-outline" placeholder="JJ-MM-AAAA" value={jour} onChangeText={setJour} keyboardType="numbers-and-punctuation" maxLength={10} wrapStyle={gs.fill} />
             <Input label="Heure" icon="time-outline" placeholder="HH:MM" value={heure} onChangeText={setHeure} keyboardType="numbers-and-punctuation" maxLength={5} wrapStyle={gs.fill} />
           </View>
           <Group title="Options">
-            <Row icon="checkbox-outline" t="accent" label="Plusieurs choix possibles" right={<Toggle value={f.multiple} label="Plusieurs choix" onChange={multiple => set({ multiple })} />} />
+            <Row icon="checkbox-outline" label="Plusieurs choix possibles" right={<Toggle value={f.multiple} label="Plusieurs choix" onChange={multiple => set({ multiple })} />} />
             <Row
               icon="eye-off-outline"
-              t="muted"
               label="Vote anonyme"
               sub="Seulement les totaux, pour tout le monde (toi compris)."
               right={<Toggle value={f.anonyme} label="Vote anonyme" onChange={anonyme => set({ anonyme })} />}
             />
             <Row
               icon="notifications-outline"
-              t="primary"
               label="Prévenir les membres"
               sub="Notification « Sondages » à tout le club."
               right={<Toggle value={f.prevenir} label="Prévenir les membres" onChange={prevenir => set({ prevenir })} />}
             />
           </Group>
-          <Btn label="Lancer le sondage" icon="paper-plane" size="lg" disabled={!isOk} onPress={submit} />
+          <Btn label="Lancer le sondage" size="lg" disabled={!isOk} onPress={submit} />
         </ScrollView>
       </KeyboardAvoidingView>
     </Sheet>
@@ -197,7 +191,6 @@ const s = StyleSheet.create({
   card: { gap: sp.md },
   closed: { opacity: 0.85 },
   top: { gap: sp.md, alignItems: 'flex-start' },
-  tags: { gap: sp.xs },
   opt: { borderRadius: rad.md, borderWidth: 1, borderColor: C.border, overflow: 'hidden' },
   optOn: { borderColor: C.primary },
   pressed: { opacity: 0.85 },

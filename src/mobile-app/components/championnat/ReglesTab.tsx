@@ -37,44 +37,38 @@ export function ReglesTab() {
 
   return (
     <View style={s.wrap}>
-      <Group title="Contrôles">
+      <Group title="Contrôles" isFull>
         {toggles.map(r => (
           <Row
             key={r.code}
-            icon="shield-checkmark-outline"
-            t={r.valeur ? 'success' : 'muted'}
             label={r.libelle}
             sub={r.article || undefined}
             right={<Toggle value={!!r.valeur} onChange={v => flip(r, v)} label={r.libelle} />}
           />
         ))}
       </Group>
-      <Group title="Limites">
+      <Group title="Limites" isFull>
         {nombres.map(r => (
           <Row
             key={r.code}
-            icon="options-outline"
-            t="primary"
             label={r.libelle}
-            sub={`${r.article} · FFTT : ${valLabel(r.defaut)}`}
+            sub={`${r.article}, règle de la FFTT : ${valLabel(r.defaut)}`}
             right={<Text style={[txt.body, txt.num]}>{valLabel(r.valeur)}</Text>}
             onPress={() => setEdit({ r, division: null })}
           />
         ))}
       </Group>
       {divs.map(r => (
-        <Group key={r.code} title={`${r.libelle} par division`}>
+        <Group key={r.code} title={`${r.libelle} par division`} isFull>
           {(r.divisions ?? []).map(d => (
             <Row
               key={d.division}
-              icon="podium-outline"
-              t="accent"
               label={d.division || 'Toutes divisions'}
               sub={`${valLabel(d.valeur)} points`}
               right={<IconBtn icon="trash-outline" size={32} label="Retirer" onPress={() => drop(r, d.division)} />}
             />
           ))}
-          <Row icon="add" t="muted" label="Ajouter une division" onPress={() => setEdit({ r, division: '' })} />
+          <Row icon="add" label="Ajouter une division" onPress={() => setEdit({ r, division: '' })} />
         </Group>
       ))}
       <Text style={txt.sub}>
@@ -136,7 +130,7 @@ function RegleSheet({ edit, onSave, onClose }: SheetProps) {
           maxLength={4}
         />
         {!!err && <Notice text={err} tone="live" />}
-        <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
+        <Btn label="Enregistrer" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
       </View>
     </Sheet>
   );

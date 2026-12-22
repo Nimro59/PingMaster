@@ -3,14 +3,14 @@ Les champs renvoyés suivent comptes.Regard (licences, assiduité des mineurs, j
 progression viennent de la FFTT (smartping.py), d'après le numéro de licence ; fftt_id ouvre la fiche FFTT publique."""
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import entrainements as ent
 import smartping
 from comptes import horodatage, regard
 from database import INTEGRITY_ERRORS, get_db_connection, one, rows, verrou_club
-from fftt import Phase, clt, est_classe, phase_de
+from fftt import IDENT, Phase, clt, est_classe, phase_de
 from import_licencies import cle_licence
 from routers import licencies
 from securite import exiger, utilisateur_courant
@@ -143,7 +143,7 @@ def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
             ORDER BY t.date DESC, t.id DESC
         """, (joueur_id, joueur_id, club_id))
         tournois = [{**t, "date": horodatage(t["date"])} for t in rows(cursor)]
-        assiduite = ent.assiduites(cursor, club_id, joueur_id).get(joueur_id)
+        assiduite, presences = ent.assiduite_de(cursor, club_id, joueur_id)
         equipes = _equipes(cursor, club_id, joueur_id)
     finally:
         conn.close()
@@ -153,9 +153,42 @@ def get_fiche(joueur_id: int, u: dict = Depends(utilisateur_courant)):
         "phase": phase_json(phase),
         "maj": maj,
         "assiduite": assiduite,
+        "presences": presences,
         "tournois": tournois,
         "equipes": equipes,
     })
+
+
+@router.get("/face-a-face")
+def parties_internes(a: str = Query(pattern=IDENT), b: str = Query(pattern=IDENT), u: dict = Depends(utilisateur_courant)):
+    """Parties de deux joueurs du club l'un contre l'autre dans ses tournois internes (simples, hors forfaits), vues du
+    premier : complément, réservé aux membres, de la page publique /public/duel (mêmes identifiants FFTT)."""
+    club_id = u["club_id"]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        par_licence, _ = smartping.officiels(cursor, club_id)
+        licences = {o["id"]: k for k, o in par_licence.items() if o["id"] in (a, b)}
+        cursor.execute("SELECT id, licence FROM joueurs WHERE club_id = ? AND actif = 1 AND licence IS NOT NULL", (club_id,))
+        joueurs = {cle_licence(r[1]): r[0] for r in cursor.fetchall()}
+        ja, jb = (joueurs.get(licences.get(x)) for x in (a, b))
+        if ja is None or jb is None or ja == jb:
+            return {"parties": []}
+        cursor.execute("""SELECT t.nom, t.jour, t.date, m.score1, m.score2, p1.joueur_id FROM matchs_tournoi m
+            JOIN tournois t ON t.id = m.tournoi_id JOIN participants_tournoi p1 ON p1.id = m.joueur1_id
+            JOIN participants_tournoi p2 ON p2.id = m.joueur2_id
+            WHERE t.club_id = ? AND COALESCE(t.double, 0) = 0 AND m.termine = ? AND COALESCE(m.forfait, 0) = 0
+              AND ((p1.joueur_id = ? AND p2.joueur_id = ?) OR (p1.joueur_id = ? AND p2.joueur_id = ?))
+            ORDER BY t.date DESC, m.id DESC""", (club_id, True, ja, jb, jb, ja))
+        parties = rows(cursor)
+    finally:
+        conn.close()
+
+    def vue(m: dict) -> dict:
+        score = [m["score1"], m["score2"]] if m["joueur_id"] == ja else [m["score2"], m["score1"]]
+        return {"tournoi": m["nom"], "date": m["jour"] or horodatage(m["date"])[:10], "score": score,
+                "victoire": score[0] > score[1]}
+    return {"parties": [vue(m) for m in parties]}
 
 
 def _equipes(cursor, club_id: int, joueur_id: int) -> List[dict]:

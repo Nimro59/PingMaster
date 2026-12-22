@@ -5,24 +5,24 @@ import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AccordBox } from '@/components/club/AccordBox';
 import { AddPhotosBtn, PhotoGrid } from '@/components/club/PhotoGrid';
 import { CovoitSheet } from '@/components/equipes/CovoitSheet';
+import { campOf, quand } from '@/components/equipes/MatchHero';
 import { RencontreSheet } from '@/components/equipes/RencontreSheet';
+import { ConvocReponses } from '@/components/equipes/Reponses';
 import { ResultatSheet } from '@/components/equipes/ResultatSheet';
-import { PersonRow } from '@/components/seance/PersonRow';
-import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Card } from '@/components/ui/Card';
 import { Empty, Loader } from '@/components/ui/Empty';
-import { Group, Section } from '@/components/ui/Group';
+import { Group, List, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
+import { MatchTable } from '@/components/ui/MatchTable';
 import { Notice } from '@/components/ui/Notice';
 import { Screen } from '@/components/ui/Screen';
 import { Sheet } from '@/components/ui/Sheet';
-import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
+import { C, gs, sp, tone, txt } from '@/constants/theme';
 import {
   champApi,
   CONVOC,
   gpsUrl,
-  lieuLabel,
   rencontreDay,
   RESULTAT,
   routeUrl,
@@ -31,13 +31,14 @@ import {
   useOfficiels,
   useRencontre,
 } from '@/hooks/useEquipes';
+import { errMsg } from '@/hooks/useApi';
 import { pickPhotos, sendPhotos } from '@/hooks/usePhotos';
 import { useSession } from '@/hooks/useSession';
-import type { Covoit, IconName, MaConvoc } from '@/types';
+import type { Covoit, RencontreDetail } from '@/types';
 import { addToCalendar } from '@/utils/agenda';
 import { ask, tell } from '@/utils/ask';
-import { dropFile, type Fichier } from '@/utils/fichier';
-import { dayLabel, plural, ptsLabel } from '@/utils/fmt';
+import { dropFile, saveXlsx, type Fichier } from '@/utils/fichier';
+import { plural, ptsLabel } from '@/utils/fmt';
 
 export default function RencontreScreen() {
   const router = useRouter();
@@ -53,18 +54,17 @@ export default function RencontreScreen() {
   const [choix, setChoix] = useState<Fichier[]>([]);
   const [accord, setAccord] = useState(false);
   const [envoi, setEnvoi] = useState(0);
+  const [isSheet, setSheet] = useState(false);
 
   if (!r) {
     return (
       <Screen edges={['top', 'bottom']}>
-        <Header back caption="Championnat" title="Rencontre" />
+        <Header back title="Rencontre" />
         {!isReady ? <Loader /> : <Empty icon="people-circle-outline" title="Rencontre introuvable" sub={err ?? undefined} />}
       </Screen>
     );
   }
 
-  const d = rencontreDay(r);
-  const res = r.resultat ? RESULTAT[r.resultat] : null;
   const isPlayed = r.statut === 'jouee';
   const isExempt = r.issue === 'exempt';
   // Away, with no place given: the opponent's hall as declared to the FFTT.
@@ -133,6 +133,18 @@ export default function RencontreScreen() {
     reload(true);
   };
 
+  // The club's own sheet to fill in at the table, with the saved line-up.
+  const onSheet = async () => {
+    setSheet(true);
+    const f = await champApi.sheet(rid);
+    try {
+      if (f && (await saveXlsx(f.nom, f.contenu))) tell('Feuille de rencontre', `« ${f.nom} » est enregistrée.`);
+    } catch (e) {
+      tell('Feuille de rencontre', errMsg(e));
+    }
+    setSheet(false);
+  };
+
   const onDropCar = async (c: Covoit) => {
     if (!(await ask('Retirer ta voiture ?', 'Ses passagers devront trouver une autre place.', 'Retirer', true))) return;
     run(champApi.dropCar(c.id));
@@ -142,8 +154,8 @@ export default function RencontreScreen() {
     <Screen edges={['top', 'bottom']}>
       <Header
         back
-        caption={`${r.equipe.nom} · J${r.journee}`}
-        title={r.adversaire}
+        sub={`Journée ${r.journee}, ${r.domicile ? 'à domicile' : 'à l’extérieur'}`}
+        title={isExempt ? 'Exempt' : r.adversaire}
         right={
           !isPlayed && !isExempt ? (
             <IconBtn
@@ -156,82 +168,74 @@ export default function RencontreScreen() {
       />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
         <Card style={s.head}>
-          <Info icon="calendar-outline" text={`${dayLabel(d)}${r.heure ? ` à ${r.heure}` : ''}`} />
-          <Info icon={r.domicile ? 'home-outline' : 'car-outline'} text={`${lieuLabel(r)}${r.lieu ? ` · ${r.lieu}` : ''}`} />
-          {!!r.adresse && <Info icon="location-outline" text={r.adresse} />}
-          {!!salle && <Info icon="location-outline" text={`${salle} (salle déclarée à la FFTT)`} />}
-          {chezEux?.km != null && <Info icon="speedometer-outline" text={`Environ ${chezEux.km} km à vol d’oiseau`} />}
-          {!!r.juge_arbitre && <Info icon="ribbon-outline" text={`Juge-arbitre : ${r.juge_arbitre.nom}`} />}
-          {r.statut === 'reportee' && <Notice text="Rencontre reportée : nouvelle date à venir." tone="live" icon="time-outline" />}
-          {isExempt && <Notice text="Équipe exempte pour cette journée." tone="muted" icon="pause-circle-outline" />}
-          {!isExempt && (!!where || !!gps || isToCome) && (
-            <View style={[gs.row, s.acts]}>
-              {(!!where || !!gps) && (
-                <Btn label="Itinéraire" icon="navigate-outline" variant="secondary" size="sm" onPress={openRoute} />
-              )}
-              {isToCome && <Btn label="Mon agenda" icon="calendar-outline" variant="secondary" size="sm" onPress={toCalendar} />}
-            </View>
+          {isExempt ? <Text style={txt.h3}>{r.equipe.nom} ne joue pas cette journée.</Text> : <Tableau r={r} />}
+          {isToCome && !!r.mes.length && (
+            <ConvocReponses mes={r.mes} busy={busy} onAnswer={(jid, st) => answer(rid, jid, st)} />
           )}
+          {r.statut === 'reportee' && <Notice text="Rencontre reportée : nouvelle date à venir." tone="live" icon="time-outline" />}
+          {!!r.compte_rendu && <Text style={[txt.body, s.para]}>{r.compte_rendu}</Text>}
         </Card>
 
-        {!!res && (
-          <Card style={[s.result, { borderColor: tone[res.tone].fg }]}>
-            <Text style={[s.score, txt.num, { color: tone[res.tone].fg }]}>{scoreOf(r) ?? res.label}</Text>
-            {!!scoreOf(r) && <Text style={[txt.body, { color: tone[res.tone].fg }]}>{res.label}</Text>}
-            {!!r.officiel && (
-              <View>
-                <Badge label="Résultat officiel FFTT" tone="primary" icon="checkmark-done-outline" />
-              </View>
+        {!isExempt && (
+          <Group title="Infos pratiques">
+            {(!!where || !!gps) && (
+              <Row
+                icon="navigate-outline"
+                label={(chezEux ? chezEux.nom : r.lieu) || 'Itinéraire'}
+                sub={[
+                  r.adresse ?? chezEux?.adresse,
+                  chezEux?.km == null ? null : `Environ ${chezEux.km} km à vol d’oiseau`,
+                  chezEux ? 'Salle déclarée à la FFTT' : null,
+                ]
+                  .filter(Boolean)
+                  .join('. ')}
+                onPress={openRoute}
+              />
             )}
-            {!!r.compte_rendu && <Text style={[txt.sub, txt.para, s.cr]}>{r.compte_rendu}</Text>}
-          </Card>
-        )}
-        {!!feuille && (
-          <Btn
-            label="Feuille de match (FFTT)"
-            icon="document-text-outline"
-            variant="secondary"
-            onPress={() => router.push({ pathname: '/public/rencontre/[id]', params: feuille })}
-          />
-        )}
-        {!!r.fftt && !feuille && isToCome && (
-          <Btn
-            label="Voir l’adversaire (FFTT)"
-            icon="podium-outline"
-            variant="secondary"
-            onPress={() =>
-              router.push({
-                pathname: '/public/adversaire/[id]',
-                params: { id: r.fftt?.equipe ?? '', j: String(r.journee), nom: r.adversaire },
-              })
-            }
-          />
-        )}
-
-        {!!r.mes.length && !isPlayed && (
-          <Group title={r.mes.length > 1 ? 'Convocations de ta famille' : 'Ma convocation'}>
-            {r.mes.map(m => (
-              <Convoque key={m.joueur_id} m={m} isBusy={busy === m.joueur_id} onAnswer={st => answer(rid, m.joueur_id, st)} />
-            ))}
+            {isToCome && <Row icon="calendar-outline" label="Ajouter à mon agenda" onPress={toCalendar} />}
+            {!!feuille && (
+              <Row
+                icon="document-text-outline"
+                label="Feuille de match"
+                sub="Joueurs, parties et manches (FFTT)"
+                onPress={() => router.push({ pathname: '/public/rencontre/[id]', params: feuille })}
+              />
+            )}
+            {!!r.fftt && !feuille && isToCome && (
+              <Row
+                icon="podium-outline"
+                label="L’adversaire"
+                sub="Sa place et ses résultats dans la poule (FFTT)"
+                onPress={() =>
+                  router.push({
+                    pathname: '/public/adversaire/[id]',
+                    params: { id: r.fftt?.equipe ?? '', j: String(r.journee), nom: r.adversaire },
+                  })
+                }
+              />
+            )}
+            {!!r.juge_arbitre && <Row icon="ribbon-outline" label={r.juge_arbitre.nom} sub="Juge-arbitre" />}
           </Group>
         )}
 
-        <Section title={`Composition${r.compo.length ? ` · ${r.compo.length}/${r.equipe.nb_joueurs}` : ''}`}>
+        <Section title="Composition" sub={r.compo.length ? `${r.compo.length} sur ${r.equipe.nb_joueurs}` : undefined}>
           {r.compo.length ? (
-            <Card pad={0} style={s.box}>
-              {r.compo.map((c, i) => (
-                <View key={c.joueur_id} style={[gs.row, s.line, i > 0 && s.sep]}>
-                  <Text style={[s.pos, txt.num]}>{c.position}</Text>
+            <List isFull>
+              {r.compo.map(c => (
+                <View key={c.joueur_id} style={[gs.row, s.line]}>
+                  <Text style={[txt.h3, txt.num, s.pos]}>{c.position}</Text>
                   <View style={gs.fill}>
                     <Text style={txt.body} numberOfLines={1}>
                       {c.prenom} {c.nom}
                     </Text>
                     <Text style={[txt.sub, txt.num]}>{ptsLabel(c.points, true)}</Text>
                   </View>
-                  {!!c.statut && <Badge label={CONVOC[c.statut].label} tone={CONVOC[c.statut].tone} />}
+                  {!!c.statut && (
+                    <Text style={[txt.sub, { color: tone[CONVOC[c.statut].tone].fg }]}>{CONVOC[c.statut].label}</Text>
+                  )}
                 </View>
               ))}
-            </Card>
+            </List>
           ) : (
             <Text style={txt.sub}>{isExempt ? 'Feuille de l’exempt : à saisir dans la composition.' : 'Pas encore publiée.'}</Text>
           )}
@@ -241,7 +245,7 @@ export default function RencontreScreen() {
           {r.gere && !isPlayed && (
             <Btn
               label={r.compo.length ? 'Modifier la composition' : 'Composer l’équipe'}
-              icon="people-outline"
+              variant={r.compo.length ? 'secondary' : 'primary'}
               onPress={() => router.push({ pathname: '/compo/[id]', params: { id: String(rid) } })}
             />
           )}
@@ -252,15 +256,13 @@ export default function RencontreScreen() {
             {r.covoiturages.map(c => (
               <Card key={c.id} style={s.car}>
                 <View style={[gs.row, s.carTop]}>
-                  <View style={[gs.center, s.tile]}>
-                    <Ionicons name="car-outline" size={18} color={tone.accent.fg} />
-                  </View>
+                  <Ionicons name="car-outline" size={22} color={C.textSub} />
                   <View style={gs.fill}>
                     <Text style={txt.body}>{c.moi ? 'Ma voiture' : `Voiture de ${c.conducteur}`}</Text>
                     <Text style={[txt.sub, txt.num]}>
-                      {[c.depart_heure ? `départ ${c.depart_heure}` : null, c.depart_lieu, plural(c.libres, 'place libre', 'places libres')]
+                      {[c.depart_heure ? `Départ ${c.depart_heure}` : null, c.depart_lieu, plural(c.libres, 'place libre', 'places libres')]
                         .filter(Boolean)
-                        .join(' · ')}
+                        .join(', ')}
                     </Text>
                   </View>
                   {!c.moi && !!c.telephone && (
@@ -280,7 +282,7 @@ export default function RencontreScreen() {
                       .map(m => (
                         <Btn
                           key={m.joueur_id}
-                          label={mine.length > 1 ? `Monter · ${m.prenom}` : 'Monter'}
+                          label={mine.length > 1 ? `Monter (${m.prenom})` : 'Monter'}
                           size="sm"
                           onPress={() => run(champApi.board(c.id, m.joueur_id))}
                         />
@@ -290,7 +292,7 @@ export default function RencontreScreen() {
                     .map(p => (
                       <Btn
                         key={p.joueur_id}
-                        label={c.passagers.filter(x => x.mien).length > 1 ? `Descendre · ${p.nom}` : 'Descendre'}
+                        label={c.passagers.filter(x => x.mien).length > 1 ? `Descendre (${p.nom})` : 'Descendre'}
                         size="sm"
                         variant="secondary"
                         onPress={() => run(champApi.leave(c.id, p.joueur_id))}
@@ -301,13 +303,13 @@ export default function RencontreScreen() {
               </Card>
             ))}
             {!r.covoiturages.some(c => c.moi) && (
-              <Btn label="Je propose ma voiture" icon="car-outline" variant="secondary" onPress={() => setCar(true)} />
+              <Btn label="Je propose ma voiture" variant="secondary" onPress={() => setCar(true)} />
             )}
           </Section>
         )}
 
         {(r.photos.length > 0 || r.photos_ajout) && (
-          <Section title={`Photos${r.photos.length ? ` · ${r.photos.length}` : ''}`}>
+          <Section title="Photos">
             <PhotoGrid photos={r.photos} onRemoved={() => reload(true)} />
             {r.photos_ajout && r.photos.length < 30 && (
               <AddPhotosBtn label={r.photos.length ? 'Ajouter des photos' : 'Ajouter les photos de l’équipe'} onPress={addPhotos} />
@@ -316,18 +318,20 @@ export default function RencontreScreen() {
         )}
 
         {r.gere && (
-          <View style={s.manage}>
+          <Section title="Gérer la rencontre">
             {!isExempt && r.statut !== 'reportee' && (
               <Btn
-                label={r.officiel ? 'Compte rendu' : isPlayed ? 'Corriger le résultat' : 'Saisir le résultat'}
-                icon="create-outline"
-                variant={isPlayed ? 'secondary' : 'primary'}
+                label={r.officiel ? 'Écrire le compte rendu' : isPlayed ? 'Corriger le résultat' : 'Saisir le résultat'}
+                variant={isPlayed || rencontreDay(r) > new Date() ? 'secondary' : 'primary'}
                 onPress={() => setRes(true)}
               />
             )}
+            {!isExempt && (
+              <Btn label="Télécharger la feuille à remplir" icon="download-outline" variant="secondary" isLoad={isSheet} onPress={onSheet} />
+            )}
             <Btn label="Modifier la rencontre" icon="calendar-outline" variant="secondary" onPress={() => setEdit(true)} />
-            {isPlayed && !r.officiel && <Btn label="Effacer le résultat" icon="refresh" variant="ghost" onPress={onClear} />}
-          </View>
+            {isPlayed && !r.officiel && <Btn label="Effacer le résultat" variant="ghost" onPress={onClear} />}
+          </Section>
         )}
       </ScrollView>
 
@@ -359,13 +363,12 @@ export default function RencontreScreen() {
         visible={choix.length > 0}
         onClose={envoi ? () => {} : closePhotos}
         title={choix.length > 1 ? `${choix.length} photos à envoyer` : '1 photo à envoyer'}
-        sub={`${r.equipe.nom} · J${r.journee} contre ${r.adversaire}`}
+        sub={`${r.equipe.nom} contre ${r.adversaire}, journée ${r.journee}`}
       >
         <View style={s.send}>
           <AccordBox value={accord} onChange={setAccord} sansAccord={r.sans_accord ?? []} />
           <Btn
             label={envoi ? `Envoi de la photo ${envoi}/${choix.length}…` : 'Envoyer'}
-            icon="cloud-upload-outline"
             isLoad={envoi > 0}
             disabled={!accord}
             onPress={onSend}
@@ -385,48 +388,47 @@ export default function RencontreScreen() {
   );
 }
 
-type ConvProps = { m: MaConvoc; isBusy: boolean; onAnswer: (st: 'confirme' | 'decline') => void };
-
-function Convoque({ m, isBusy, onAnswer }: ConvProps) {
-  const st = CONVOC[m.statut];
+// The two teams on the table: places before the match, score once played.
+function Tableau({ r }: { r: RencontreDetail }) {
+  const res = r.resultat ? RESULTAT[r.resultat] : null;
+  const score = scoreOf(r);
+  const nous = campOf(r.equipe.nom, res ? null : r.places.nous, true);
+  const eux = campOf(r.adversaire, res ? null : r.places.eux);
+  if (score) {
+    nous.big = String(r.score_pour);
+    eux.big = String(r.score_contre);
+  }
+  const [a, b] = r.domicile ? [nous, eux] : [eux, nous];
+  const [moi, autre] = r.domicile ? (['a', 'b'] as const) : (['b', 'a'] as const);
+  const isTodo = r.mes.some(m => m.statut === 'convoque');
+  const jour = quand(r);
   return (
-    <PersonRow
-      name={m.prenom}
-      sub={st.label}
-      right={
-        <View style={[gs.row, s.acts]}>
-          {m.statut !== 'confirme' && <Btn label="Je serai là" size="sm" isLoad={isBusy} onPress={() => onAnswer('confirme')} />}
-          {m.statut !== 'decline' && <Btn label="Absent" size="sm" variant="secondary" onPress={() => onAnswer('decline')} />}
-        </View>
-      }
-    />
-  );
-}
-
-function Info({ icon, text }: { icon: IconName; text: string }) {
-  return (
-    <View style={[gs.row, s.info]}>
-      <Ionicons name={icon} size={18} color={C.textSub} />
-      <Text style={[txt.body, txt.num, gs.fill]}>{text}</Text>
-    </View>
+    <>
+      <MatchTable
+        a={a}
+        b={b}
+        isScore={!!score}
+        ball={!res && r.mes.length ? (isTodo ? moi : autre) : null}
+        label={`${a.nom} ${a.big ?? ''} contre ${b.nom} ${b.big ?? ''}. ${jour}${res ? `. ${res.label}` : ''}`}
+      />
+      <View>
+        {!!res && <Text style={[txt.h2, { color: tone[res.tone].fg }]}>{res.label}</Text>}
+        <Text style={res ? txt.sub : txt.h3}>{jour}</Text>
+        {!!r.officiel && <Text style={txt.sub}>Résultat officiel, source : FFTT</Text>}
+        {!res && !!r.places.nous?.rang && <Text style={txt.sub}>Places et goal-average (GA) dans la poule, source : FFTT</Text>}
+      </View>
+    </>
   );
 }
 
 const s = StyleSheet.create({
   send: { gap: sp.md },
-  body: { padding: sp.lg, gap: sp.xl, paddingBottom: sp.xxl * 2 },
-  head: { gap: sp.md },
-  info: { gap: sp.sm },
-  result: { alignItems: 'center', gap: sp.xs, borderWidth: 1 },
-  score: { fontSize: 40, fontWeight: '800' },
-  cr: { marginTop: sp.sm, textAlign: 'center' },
-  box: { overflow: 'hidden' },
-  line: { gap: sp.md, paddingHorizontal: sp.lg, paddingVertical: sp.md },
-  sep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
-  pos: { width: 22, color: C.textMuted, fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, gap: sp.xl, paddingBottom: sp.xxl * 2 },
+  head: { gap: sp.md, padding: sp.md },
+  para: { lineHeight: 22, fontWeight: '400' },
+  line: { gap: sp.md, minHeight: 56, paddingHorizontal: sp.lg, paddingVertical: sp.sm },
+  pos: { width: 20, color: C.primary, textAlign: 'center' },
   car: { gap: sp.md },
   carTop: { gap: sp.md },
-  tile: { width: 36, height: 36, borderRadius: rad.sm, backgroundColor: tone.accent.bg },
-  acts: { gap: sp.xs, flexWrap: 'wrap' },
-  manage: { gap: sp.sm, paddingTop: sp.md, borderTopWidth: 1, borderTopColor: C.divider },
+  acts: { gap: sp.sm, flexWrap: 'wrap' },
 });

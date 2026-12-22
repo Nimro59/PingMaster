@@ -221,8 +221,20 @@ export type Fiche = Sportif & {
   phase: Phase;
   maj: string | null;
   assiduite?: Assid | null;
+  presences?: PresencesJoueur | null;
   tournois: FicheTournoi[];
   equipes: FicheEquipe[];
+};
+
+// Season attendance of one player: the coaches, the player and the parents only (absent key for the others).
+export type PresencesJoueur = {
+  present: number;
+  absent: number;
+  absent_prevenu: number;
+  blesse: number;
+  sans_reponse: number;
+  mois: (TauxPeriode & { mois: string })[];
+  motifs: Partial<Record<Motif, number>>;
 };
 
 // Public FFTT pages (no account): club players by points, and each one's FFTT card. id = FFTT id, never the licence.
@@ -280,17 +292,38 @@ export type PartieFFTT = {
   points: number | null;
   coefficient: number | null;
   perf: 'perf' | 'contre' | null;
+  niveau: Niveau | null;
 };
 
 export type VD = { victoires: number; defaites: number };
 
+// Opponents ranked above, at the same level or below the player.
+export type Niveau = 'mieux' | 'egal' | 'moins';
+
+export type ParNiveau = (VD & { niveau: Niveau })[];
+
+// The last matches, oldest first; ecart: result against what the points of both players announced.
+export type FormeFFTT = VD & {
+  parties: boolean[];
+  suite: { victoires: boolean; nombre: number };
+  ecart: number | null;
+  niveau: 'hausse' | 'stable' | 'baisse';
+};
+
+export type Rival = VD & { nom: string; clt: number | null };
+
 // attente: matches played since the last monthly situation (null when the validated ones are unavailable).
+// bete, favori: opponent met several times who mostly wins, or mostly loses.
 export type AnalyseFFTT = {
+  forme: FormeFFTT | null;
+  bete: Rival | null;
+  favori: Rival | null;
+  niveaux: ParNiveau;
   perfs: number;
   contres: number;
   belle: { date: string | null; adversaire: string; clt: number; epreuve: string } | null;
   attente: (VD & { parties: number }) | null;
-  adversaires: (VD & { nom: string; clt: number | null })[];
+  adversaires: Rival[];
   epreuves: (VD & { epreuve: string })[];
   mois: (VD & { mois: string; points: number | null })[];
 };
@@ -313,6 +346,39 @@ export type FicheFFTT = JoueurFFTT & {
   phase: Phase;
   criterium: CritTour[] | null;
 };
+
+// Comparison of two club players, or of one with a number of points. chances: estimate in % for a, worked out for the
+// display only; facteurs: what moved it, in points.
+export type DuelJoueur = {
+  id: string;
+  nom: string;
+  prenom: string;
+  points: number | null;
+  clt: number | null;
+  categorie: string | null;
+  bilan: VD;
+  forme: FormeFFTT | null;
+  perfs: number;
+  contres: number;
+  niveaux: ParNiveau;
+};
+
+export type Duel = {
+  club: string;
+  source: 'FFTT';
+  maj: string;
+  incomplet: boolean;
+  a: DuelJoueur;
+  b: DuelJoueur | null;
+  points: number | null;
+  chances: number | null;
+  facteurs: { points: number | null; forme: number; directs: number };
+  directs: { date: string | null; epreuve: string; victoire: boolean }[];
+  communs: { nom: string; clt: number | null; a: VD; b: VD }[];
+};
+
+// Internal matches between two members (tournaments of the club), account only.
+export type FaceAFace = { parties: { tournoi: string; date: string | null; score: [number, number]; victoire: boolean }[] };
 
 // Guest of an internal tournament, found from the licence number the organiser typed (never kept).
 export type InviteFFTT = { nom: string; club: string; points: number | null; source: 'FFTT' };
@@ -355,12 +421,22 @@ export type MatchFFTT = {
   score_contre: number | null;
 };
 
-export type EquipeFFTT = EquipeFFTTBase & {
-  championnat: Championnat | null;
+// ga: goal-average (parties won minus lost), what separates teams on the same points; egalite: teams on these points.
+// egalite: other teams with as many points; regle: what decides between them.
+export type Place = {
   rang: number | null;
   pts: number | null;
-  rencontres: MatchFFTT[];
+  ga: number | null;
+  egalite: number;
+  regle: Egalite['regle'];
+  equipes: number;
 };
+
+export type EquipeFFTT = EquipeFFTTBase &
+  Place & {
+    championnat: Championnat | null;
+    rencontres: MatchFFTT[];
+  };
 
 export type EquipesFFTT = { club: string; source: 'FFTT'; maj: string; equipes: EquipeFFTT[] };
 
@@ -372,8 +448,15 @@ export type LignePoule = {
   vic: number | null;
   nul: number | null;
   def: number | null;
+  pf: number | null;
+  pg: number | null;
+  pp: number | null;
+  ga: number | null;
   club: boolean;
 };
+
+// Teams on the same points and the FFTT rule that explains their order: general goal-average, head-to-head, or unknown.
+export type Egalite = { pts: number; equipes: string[]; regle: 'parties' | 'directe' | null };
 
 export type RencontreFFTT = {
   id: string | null;
@@ -392,6 +475,7 @@ export type PouleFFTT = EquipeFFTTBase & {
   source: 'FFTT';
   maj: string;
   classement: LignePoule[];
+  egalites: Egalite[];
   rencontres: RencontreFFTT[];
 };
 
@@ -402,7 +486,8 @@ export type AdversaireFFTT = MatchFFTT & {
   maj: string;
   equipe: EquipeFFTTBase;
   equipes: number;
-  rang: (Omit<LignePoule, 'club'> & { pf: number | null; pg: number | null; pp: number | null }) | null;
+  rang: Omit<LignePoule, 'club'> | null;
+  nous: Pick<Place, 'rang' | 'pts' | 'ga'> | null;
   resultats: MatchFFTT[];
   joueurs: { nom: string; points: number | null; rencontres: number }[] | null;
   incomplet: boolean;
@@ -663,7 +748,7 @@ export type Message = {
   epingle?: boolean;
 };
 
-export type CanalType = 'general' | 'equipe' | 'parents' | 'entraineurs' | 'bureau';
+export type CanalType = 'general' | 'equipe' | 'parents' | 'entraineurs' | 'bureau' | 'prive';
 
 export type Canal = {
   id: number;
@@ -676,8 +761,26 @@ export type Canal = {
   dernier: { auteur: string; contenu: string; date: string } | null;
 };
 
+// Private conversation: autre = the other member's account; ouvert false: one of the two left, or no longer allowed.
+export type Prive = Omit<Canal, 'dernier'> & {
+  dernier: { id: number; auteur: string; contenu: string; date: string } | null;
+  autre: number;
+  ouvert: boolean;
+  bloque: boolean;
+};
+
+// disponible: private messages are for adults; actif: switched on in this account.
+export type Prives = { disponible: boolean; actif: boolean; conversations: Prive[] };
+
+export type ContactPrive = Membre & { role: Role };
+
 export type CanalVue = {
-  canal: Pick<Canal, 'id' | 'code' | 'type' | 'nom' | 'suivi' | 'epingler'> & { moderer: boolean };
+  canal: Pick<Canal, 'id' | 'code' | 'type' | 'nom' | 'suivi' | 'epingler'> & {
+    moderer: boolean;
+    autre?: number | null;
+    ouvert?: boolean;
+    bloque?: boolean;
+  };
   messages: Message[];
   epingles: Message[];
   plus: boolean;
@@ -730,6 +833,7 @@ export type Moi = {
   telephone: string | null;
   annuaire: boolean;
   doit_changer_mdp: boolean;
+  prive: boolean;
   club: ClubInfo;
   joueurs: Lien[];
   equipes: Equipe[];
@@ -905,7 +1009,13 @@ export type EquipeVue = EquipeBase & {
 };
 
 // Place in the poule, from the FFTT classement (cache).
-export type RangFFTT = { cle: string; rang: number | null; pts: number | null; equipes: number };
+export type RangFFTT = Place & { cle: string };
+
+// Home: each club team, its place, its last result and its next match (with the opponent's place).
+export type EquipeAccueil = Pick<EquipeVue, 'id' | 'nom' | 'numero' | 'championnat' | 'division' | 'mienne' | 'derniere'> & {
+  fftt: RangFFTT | null;
+  prochaine: (Rencontre & { adverse: Pick<Place, 'rang' | 'pts' | 'ga'> | null }) | null;
+};
 
 export type Convocation = Rencontre & { equipe: string; mes: MaConvoc[] };
 
@@ -938,7 +1048,7 @@ export type EquipeDetail = EquipeBase & {
   gere: boolean;
   joueurs: MembreEquipe[];
   rencontres: Rencontre[];
-  fftt?: (Partial<RangFFTT> & { cle: string; classement?: LignePoule[] }) | null;
+  fftt?: (Partial<RangFFTT> & { cle: string; classement?: LignePoule[]; egalites?: Egalite[] }) | null;
 };
 
 export type Aligne = { joueur_id: number; prenom: string; nom: string; points: number | null; position: number; statut?: Convoc };
@@ -976,6 +1086,7 @@ export type RencontreDetail = Rencontre & {
   sans_accord?: string[];
   alertes?: Alerte[];
   fftt?: { equipe: string; rencontre: string | null; feuille: boolean } | null;
+  places: { nous: RangFFTT | null; eux: Pick<Place, 'rang' | 'pts' | 'ga'> | null };
   salle?: { nom: string | null; adresse: string | null; lat: number | null; lon: number | null; km: number | null } | null;
 };
 
@@ -1119,6 +1230,7 @@ export type Accueil = {
   salle: { etat: SalleEtat | null; annoncer: boolean };
   criterium: CritAccueil | null;
   points?: MesPoints[];
+  equipes: EquipeAccueil[];
 };
 
 export type SalleEtat = { statut: 'ouverte' | 'fermee'; message: string | null; le: string; par: string };
@@ -1195,6 +1307,9 @@ export type TenueModele = {
 };
 
 export type Tenue = { id: number; nom: string; periode: string | null; actuelle: boolean; modele: TenueModele };
+
+// A member's own design, kept on the device only.
+export type Creation = { id: string; nom: string; modele: TenueModele };
 
 export type SondageOption = { id: number; libelle: string; votes: number; moi: boolean; noms?: string[] };
 

@@ -102,7 +102,6 @@ export function RencontreSheet({ visible, r, equipe, isBureau, journee = 1, offi
         <View style={[gs.row, s.pair]}>
           <Input
             label="Date"
-            icon="calendar-outline"
             placeholder="JJ-MM-AAAA"
             value={date}
             onChangeText={setDate}
@@ -126,12 +125,11 @@ export function RencontreSheet({ visible, r, equipe, isBureau, journee = 1, offi
             <Chip label="Extérieur" isDot={false} isOn={!dom} onPress={() => setDom(false)} />
           </Chips>
         )}
-        <Input label="Salle" icon="location-outline" placeholder="Nom de la salle" value={lieu} onChangeText={setLieu} maxLength={120} />
+        <Input label="Salle" placeholder="Nom de la salle" value={lieu} onChangeText={setLieu} maxLength={120} />
         <Input label="Adresse" placeholder="Pour l’itinéraire" value={adresse} onChangeText={setAdresse} maxLength={200} />
         {!isNew && (
           <Row
             icon="time-outline"
-            t="live"
             label="Rencontre reportée"
             sub="Nouvelle date à venir"
             right={<Toggle value={isReport} onChange={setReport} label="Rencontre reportée" />}
@@ -146,7 +144,7 @@ export function RencontreSheet({ visible, r, equipe, isBureau, journee = 1, offi
                 {jas.map(o => (
                   <Chip
                     key={`${o.joueur_id}-${o.grade}`}
-                    label={`${o.prenom} ${o.nom} · ${o.grade}`}
+                    label={`${o.prenom} ${o.nom}, ${o.grade}`}
                     isDot={false}
                     isOn={ja === o.joueur_id}
                     onPress={() => setJa(o.joueur_id)}
@@ -154,14 +152,14 @@ export function RencontreSheet({ visible, r, equipe, isBureau, journee = 1, offi
                 ))}
               </Chips>
             ) : (
-              <Text style={txt.sub}>Ajoute les JA du club dans « Gérer le championnat » → Officiels.</Text>
+              <Text style={txt.sub}>Ajoute les juges-arbitres du club dans « Championnat », onglet « Officiels ».</Text>
             )}
           </View>
         )}
         {!isNew && <Text style={txt.sub}>Composition publiée : les convoqués sont prévenus du changement.</Text>}
         {!!err && <Notice text={err} tone="live" />}
-        <Btn label="Enregistrer" icon="checkmark" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
-        {!!onDelete && <Btn label="Supprimer la rencontre" icon="trash-outline" variant="ghost" onPress={onDelete} />}
+        <Btn label="Enregistrer" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
+        {!!onDelete && <Btn label="Supprimer la rencontre" variant="ghost" onPress={onDelete} />}
       </ScrollView>
     </Sheet>
   );

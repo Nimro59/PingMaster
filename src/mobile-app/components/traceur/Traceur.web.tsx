@@ -1,4 +1,3 @@
-import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Btn, IconBtn } from '@/components/ui/Btn';
@@ -32,7 +31,6 @@ const duree = (sec: number) => (sec < 90 ? `${Math.max(10, Math.round(sec / 5) *
 
 // Web: the analysis itself. The video never leaves the device: frames are read in the browser.
 export function Traceur() {
-  const router = useRouter();
   const t = useTraceur();
   const { vid, video, res, cam, coins, filet } = t;
   const inp = useRef<HTMLInputElement>(null);
@@ -116,24 +114,24 @@ export function Traceur() {
 
   const consigne =
     coins.length < 4
-      ? `Touche les 4 coins du plateau de la table, dans l’ordre que tu veux (${coins.length}/4). Fais glisser un point pour l’ajuster.`
+      ? `Touche les 4 coins du plateau de la table, dans l’ordre que tu veux (${coins.length} sur 4). Fais glisser un point pour l’ajuster.`
       : modeFilet
         ? 'Touche le bord supérieur du filet, à n’importe quel endroit.'
-        : 'Vérifie que le cadre bleu suit le bord de la table et que le trait cyan tombe sur le filet.';
+        : 'Vérifie que le cadre bleu clair suit le bord de la table et que le trait cyan tombe sur le filet.';
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back={router.canGoBack()} caption="Outil du club" title="Analyse vidéo" />
+      <Header back title="Analyse vidéo" />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
         <Scene vid={vid} video={video} dessiner={dessiner} onDown={t.etape === 'calage' ? onDown : undefined} onMove={p => prise && setPrise({ ...prise, p })} onUp={onUp} />
 
         {t.etape === 'choix' && (
           <>
             <Text style={[txt.sub, txt.para]}>
-              La vitesse de chaque coup, l’effet estimé et les rebonds sur la table, à partir d’une vidéo filmée au ralenti.
-              Tout se calcule sur cet appareil : la vidéo n’est ni envoyée ni enregistrée.
+              La vitesse de chaque coup, son effet, les rebonds et la fin probable du point, à partir d’une vidéo filmée au
+              ralenti. Tout se calcule sur cet appareil : la vidéo n’est ni envoyée ni enregistrée.
             </Text>
-            <Btn label="Choisir une vidéo" icon="film-outline" isLoad={t.isLoad} onPress={() => inp.current?.click()} />
+            <Btn label="Choisir une vidéo" isLoad={t.isLoad} onPress={() => inp.current?.click()} />
             <input
               ref={inp}
               type="file"
@@ -168,7 +166,6 @@ export function Traceur() {
               {coins.length > 0 && (
                 <Btn
                   label="Effacer les points"
-                  icon="refresh"
                   variant="secondary"
                   size="sm"
                   onPress={() => {
@@ -180,7 +177,6 @@ export function Traceur() {
               {coins.length === 4 && (
                 <Btn
                   label={filet ? 'Replacer le filet' : 'Haut du filet (plus précis)'}
-                  icon="git-commit-outline"
                   variant={modeFilet ? 'primary' : 'secondary'}
                   size="sm"
                   onPress={() => setModeFilet(m => !m)}
@@ -215,12 +211,12 @@ export function Traceur() {
                   ' Si c’est un ralenti enregistré à vitesse normale (iPhone, certains Android), choisis la cadence du ralenti : souvent 240.'}
               </Text>
             </View>
-            <Btn label="Lancer l’analyse" icon="analytics-outline" disabled={!cam} onPress={t.lancer} />
-            <Text style={s.foot}>
+            <Btn label="Lancer l’analyse" disabled={!cam} onPress={t.lancer} />
+            <Text style={txt.sub}>
               Environ {duree((video.duree * video.fpsFichier) / 22)} d’analyse : la vidéo défile au ralenti pendant que la
               balle est repérée image par image.
             </Text>
-            <Btn label="Changer de vidéo" icon="film-outline" variant="ghost" onPress={t.recommencer} />
+            <Btn label="Changer de vidéo" variant="ghost" onPress={t.recommencer} />
           </>
         )}
 
@@ -233,7 +229,7 @@ export function Traceur() {
               </View>
               <Text style={[txt.sub, txt.para]}>Garde l’écran allumé et cette page ouverte jusqu’à la fin.</Text>
             </View>
-            <Btn label="Arrêter" icon="stop-circle-outline" variant="secondary" onPress={t.annuler} />
+            <Btn label="Arrêter" variant="secondary" onPress={t.annuler} />
           </>
         )}
 
@@ -242,14 +238,14 @@ export function Traceur() {
             <View style={[gs.between, s.ctrl]}>
               <View style={[gs.row, s.btns]}>
                 <IconBtn icon="chevron-back" label="Image précédente" onPress={() => pas(-1)} />
-                <IconBtn icon={joue ? 'pause' : 'play'} label={joue ? 'Pause' : 'Lecture'} size={48} bg={C.primary} border={C.primary} onPress={lecture} />
+                <IconBtn icon={joue ? 'pause' : 'play'} label={joue ? 'Pause' : 'Lecture'} size={48} bg={C.action} border={C.action} onPress={lecture} />
                 <IconBtn icon="chevron-forward" label="Image suivante" onPress={() => pas(1)} />
               </View>
               <Segmented opts={RALENTIS} value={ralenti} onChange={setRalenti} style={s.ral} />
             </View>
             <Resultats a={res} sel={sel} onSel={voir} />
-            <Btn label="Refaire le calage" icon="scan-outline" variant="secondary" onPress={() => t.setEtape('calage')} />
-            <Btn label="Analyser une autre vidéo" icon="film-outline" variant="ghost" onPress={t.recommencer} />
+            <Btn label="Refaire le calage" variant="secondary" onPress={() => t.setEtape('calage')} />
+            <Btn label="Analyser une autre vidéo" variant="ghost" onPress={t.recommencer} />
           </>
         )}
       </ScrollView>
@@ -264,6 +260,5 @@ const s = StyleSheet.create({
   ctrl: { gap: sp.md, flexWrap: 'wrap' },
   ral: { flex: 1, minWidth: 220 },
   barre: { height: 6, borderRadius: rad.full, backgroundColor: C.bgElevated, overflow: 'hidden' },
-  plein: { height: 6, borderRadius: rad.full, backgroundColor: C.accent },
-  foot: { color: C.textMuted, fontSize: 12, lineHeight: 18, textAlign: 'center' },
+  plein: { height: 6, borderRadius: rad.full, backgroundColor: C.primary },
 });

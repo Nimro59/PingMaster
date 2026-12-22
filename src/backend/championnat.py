@@ -455,7 +455,7 @@ def annoncer_resultats(cursor, club_id: int, saison: str, phase: int, journee: i
     cle_post = f"resultats:{club_id}:{saison}:{phase}:{journee}"
     cursor.execute("INSERT INTO posts (club_id, auteur, titre, contenu, type, important, cle) VALUES (?, ?, ?, ?, "
                    "'resultats', 0, ?) ON CONFLICT (cle) DO UPDATE SET titre = excluded.titre, contenu = excluded.contenu",
-                   (club_id, (club[0] if club else "") or "Championnat", f"Résultats du week-end · J{journee}", contenu,
+                   (club_id, (club[0] if club else "") or "Championnat", f"Résultats du week-end, J{journee}", contenu,
                     cle_post))
     cursor.execute("SELECT id FROM posts WHERE cle = ?", (cle_post,))
     return cursor.fetchone()[0]
@@ -532,7 +532,7 @@ def rappels() -> dict:
             conn.commit()
             if comptes:
                 q = push.quand(date.fromisoformat(r["date"]), r["heure"], r["lieu"])
-                push.diffuser(r["club"], "championnat", f"Demain · {r['equipe']}",
+                push.diffuser(r["club"], "championnat", f"Demain : {r['equipe']}",
                               f"Contre {r['adversaire']}, {q}." + (" Covoiturage dans l'app." if covoit else ""),
                               f"/rencontre/{r['id']}", sorted(comptes), (), f"rencontre-{r['id']}")
                 envoyes["rappels_veille"] += 1

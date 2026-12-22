@@ -5,7 +5,7 @@ import { Chip, Chips } from '@/components/ui/Chip';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
 import { Sheet } from '@/components/ui/Sheet';
-import { gs, sp, txt } from '@/constants/theme';
+import { font, gs, sp, txt } from '@/constants/theme';
 import type { ResultatForm } from '@/hooks/useEquipes';
 import type { RencontreDetail } from '@/types';
 
@@ -59,7 +59,7 @@ export function ResultatSheet({ visible, r, onSave, onClose }: Props) {
   };
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="Résultat" sub={`${r.equipe.nom} – ${r.adversaire} · J${r.journee}`}>
+    <Sheet visible={visible} onClose={onClose} title="Résultat" sub={`${r.equipe.nom} contre ${r.adversaire}, journée ${r.journee}`}>
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" bounces={false}>
         <Chips>
           {MODES.map(m => (
@@ -100,7 +100,7 @@ export function ResultatSheet({ visible, r, onSave, onClose }: Props) {
         />
         <Text style={txt.sub}>Quand toutes les équipes de la journée ont leur résultat, l’annonce part dans le fil du club.</Text>
         {!!err && <Notice text={err} tone="live" />}
-        <Btn label="Enregistrer le résultat" icon="checkmark" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
+        <Btn label="Enregistrer le résultat" size="lg" isLoad={isLoad} disabled={!!err} onPress={save} />
       </ScrollView>
     </Sheet>
   );
@@ -110,5 +110,5 @@ const s = StyleSheet.create({
   body: { gap: sp.lg },
   pair: { gap: sp.md, alignItems: 'flex-end' },
   dash: { paddingBottom: sp.md },
-  score: { fontSize: 22, fontWeight: '800', textAlign: 'center' },
+  score: { fontFamily: font.bold, fontSize: 24, textAlign: 'center' },
 });

@@ -2,7 +2,8 @@
 // sidespin, bounce with friction), drawn frame by frame as a phone would film it from the side, then analysed.
 // The measures are compared with the truth. Run from src/mobile-app, with <tmp> a temporary folder outside Git:
 //   npx tsc --outDir <tmp> --module commonjs --target es2020 --skipLibCheck scripts/traceur-essai.ts
-//   node <tmp>/scripts/traceur-essai.js [graine] [images/s] [neon] [t0-t1]
+//   node <tmp>/scripts/traceur-essai.js [graine] [images/s] [neon] [t0-t1] [coups=9] [fin=gagnant|filet|dehors]
+// fin: how the rally ends (left hanging when absent), compared with the opinion given by utils/traceur/echanges.
 // neon: lights flickering at 100 Hz. t0-t1 (seconds): candidates and tracks of that stretch, to debug the tracking.
 import { add, cross, dot, mul, norm, sub, unit, type V3 } from '../utils/traceur/algebre';
 import { analyser } from '../utils/traceur/analyse';
@@ -16,6 +17,9 @@ const GRAINE = Number(args[0] ?? 7);
 const FPS = Number(args[1] ?? 240);
 const NEON = args.includes('neon');
 const DEBUG = args.find(a => /^[\d.]+-[\d.]+$/.test(a));
+const option = (k: string) => args.find(a => a.startsWith(`${k}=`))?.slice(k.length + 1);
+const COUPS = Number(option('coups') ?? 9);
+const FIN = option('fin');
 const VW = 960;
 const VH = 540;
 const { L, W, r: R } = TABLE;
@@ -80,6 +84,7 @@ function echange(n: number) {
   let pos: V3 = [-0.3, 0.6, 0.3];
   let t = 0.15;
   let dir = 1;
+  let reste: { v: V3; om: V3 } | null = null;
   for (let s = 0; s < n; s++) {
     let ok = false;
     for (let essai = 0; essai < 30 && !ok; essai++) {
@@ -123,11 +128,49 @@ function echange(n: number) {
       );
       pos = apres.p;
       t = apres.t;
+      reste = { v: apres.v, om: b.om };
     }
     if (!ok) break;
     dir = -dir;
   }
-  return { traj, vraies, fin: t };
+  if (!FIN || !reste) return { traj, vraies, fin: t, gagnant: null };
+  const sol = (p: V3) => p[2] < -0.65;
+  let { v, om } = reste;
+  const t0 = t;
+  if (FIN !== 'gagnant') {
+    // The last stroke: in the net, or landing past the end line.
+    const dedans = FIN === 'filet';
+    const vise = dedans ? 0.04 + 0.07 * rng() : R;
+    const xt = dedans ? L / 2 : L / 2 + dir * (L / 2 + 0.25 + 0.5 * rng());
+    const vh = dedans ? 7 + 5 * rng() : 10 + 5 * rng();
+    const h = unit([xt - pos[0], (W / 2 - pos[1]) * 0.5, 0]);
+    om = mul(cross([0, 0, 1], h), 30 * 2 * Math.PI);
+    const la = (vz: number) => voler(pos, [h[0] * vh, h[1] * vh, vz], om, t, p => dir * (p[0] - xt) >= 0 || p[2] < -2).p[2];
+    let lo = -4;
+    let hi = 6;
+    for (let k = 0; k < 40; k++) {
+      const m = (lo + hi) / 2;
+      if (la(m) < vise) lo = m;
+      else hi = m;
+    }
+    v = [h[0] * vh, h[1] * vh, (lo + hi) / 2];
+    if (dedans) {
+      const f = voler(pos, v, om, t, p => dir * (p[0] - L / 2) >= -R, traj);
+      pos = f.p;
+      t = f.t;
+      v = [-0.12 * f.v[0], 0.2 * f.v[1], 0.3 * f.v[2]];
+      om = [0, 0, 0];
+    }
+  }
+  for (let k = 0; k < 4 && t < t0 + 1.5; k++) {
+    const f = voler(pos, v, om, t, (p, w) => touche(p, w) || sol(p) || Math.abs(p[0] - L / 2) > 3.2, traj);
+    t = f.t;
+    if (!touche(f.p, f.v)) break;
+    pos = f.p;
+    ({ v, om } = rebond(f.v, om));
+  }
+  const dernier = FIN === 'gagnant' ? -dir : dir;
+  return { traj, vraies, fin: t + 0.7, gagnant: (FIN === 'gagnant') === dernier > 0 ? 'g' : 'd' };
 }
 
 function regarder(C: V3, cible: V3, f: number): Cam {
@@ -283,7 +326,7 @@ function image(cam: Cam, traj: Echant[], vraies: Verite[], t: number, bruit: Int
 
 function main() {
   const vraiCam = regarder([L / 2 + 0.25, -3.1, 0.95], [L / 2, W / 2, 0.15], 0.75 * VW);
-  const { traj, vraies, fin } = echange(9);
+  const { traj, vraies, fin, gagnant } = echange(COUPS);
   decor(vraiCam);
   const coins = COINS.map(c => {
     const p = proj(vraiCam, c)!;
@@ -377,6 +420,12 @@ function main() {
   console.log(
     `\nRetrouvés ${ev.n}/${vraies.length} ; vitesse : écart moyen ${(moy(ev.v) * 100).toFixed(1)} % ; effet : écart moyen ${moy(ev.tr).toFixed(1)} tr/s, bon sens ${ev.sens}/${ev.tr.length} ; rebond : ${(moy(ev.rb) * 100).toFixed(1)} cm ; filet : ${(moy(ev.fi) * 100).toFixed(1)} cm`
   );
+  for (const e of res.echanges)
+    console.log(
+      `Échange ${e.n} : ${e.coups.length} coups, rebonds ${e.rebonds.map(r => `${r.cote} ${r.x.toFixed(2)},${r.y.toFixed(2)}`).join(' | ')} ; ${e.fin}, point ${e.gagnant ?? '?'}${e.doute ? ` (doute : ${e.doute})` : ''}`
+    );
+  const der = res.echanges[res.echanges.length - 1];
+  if (FIN) console.log(`AVIS ${der?.gagnant === gagnant ? 'JUSTE' : der?.gagnant ? 'FAUX' : 'SANS'} : attendu ${FIN} ${gagnant}, lu ${der?.fin} ${der?.gagnant ?? '?'}`);
 }
 
 main();
