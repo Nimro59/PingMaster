@@ -1,5 +1,8 @@
 # PingMaster — Mettre en service le lot 1 (et finir la remise en ordre)
 
+> **Terminé** : l'API et l'APK du lot 1 sont en service depuis longtemps, remplacés par ceux des lots suivants, et l'historique Git
+> est purgé (vérifié le 22/12/2026). Guide gardé pour mémoire ; ce qui reste à faire : `02-specs-jso-tt.md`, §7.
+
 Guide à suivre **dans l'ordre**, une seule fois. Toutes les commandes sont pour **PowerShell** (terminal de VS Code).
 Durée : environ 1 h 30, dont 20 à 60 min d'attente pendant la fabrication de l'APK.
 

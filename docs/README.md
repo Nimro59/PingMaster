@@ -1,6 +1,6 @@
 # Documentation de PingMaster
 
-Index des documents du projet. Dernière mise à jour : 22 décembre 2026 (API 1.17.2, application 1.2.0 mise à jour par `eas update` ; lots 10 à 14 : données de la FFTT, refonte visuelle, analyse des matchs, messages privés).
+Index des documents du projet. Dernière mise à jour : 22 décembre 2026 (API 1.17.3, application 1.2.0 mise à jour par `eas update` ; lots 10 à 14 : données de la FFTT, refonte visuelle, analyse des matchs, messages privés).
 
 ## Présentation du projet (grand public)
 

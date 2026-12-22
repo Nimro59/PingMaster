@@ -3,7 +3,7 @@
 | | |
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux et messages privés : membres, droits, non-lus), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.17.2 |
+| **Version** | 1.17.3 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
 | **Dernière mise à jour** | 22 décembre 2026 (lot 14) |
@@ -103,7 +103,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.17.2", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.17.3", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 

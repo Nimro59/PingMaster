@@ -6,7 +6,7 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 
 | | |
 | :--- | :--- |
-| **Version** | API 1.17.2, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
+| **Version** | API 1.17.3, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
 | **Plateformes** | Android (APK) · iPhone et ordinateur par la version web installable |
 | **Statut** | En production pour le J.S. Ouroux TT depuis novembre 2026 |
 

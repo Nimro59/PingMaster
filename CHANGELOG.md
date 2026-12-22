@@ -2,6 +2,27 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.17.3] — Montée de version du serveur, analyse vidéo réglée sur de vrais matchs — 2026-12-22
+
+**Pas de nouvel APK, pas de migration.**
+
+### Serveur
+- FastAPI 0.124.4 → 0.168.1 et Starlette 0.50.0 → 1.10.0, montée annoncée dans le dossier envoyé à la FFTT ; uvicorn,
+  Pydantic et leurs dépendances suivent. Starlette 0.50 avait cinq failles publiées : deux étaient déjà neutralisées dans le
+  code, les trois autres touchaient des fonctions que l'API n'utilise pas.
+- Nouvelle dépendance, exigée par FastAPI : `opentelemetry-api`. Elle n'envoie rien tant qu'aucun export n'est réglé.
+- Une adresse qui se termine par un saut de ligne (`/photos%0A`) est refusée (`404`). Elle atteignait la route sans passer par
+  les limites propres à son chemin (débit, envoi de fichiers) ; la session et les droits, eux, restaient vérifiés.
+- Plafond des messages : le même, quelle que soit l'écriture du numéro dans l'adresse (« 1 », « +1 », « 1.0 »).
+
+### Analyse vidéo (page web, rien à mettre à jour sur Android)
+- Réglée sur sept vrais matchs filmés à 120 images par seconde. Sur des matchs jamais regardés, l'avis sur la fin du point est
+  juste dans environ 85 % des cas et faux dans 10 % ; avant, un sur trois était juste. Mesures : `docs/plan/12-plan-lot9.md`, §6.
+- Coups mieux comptés : mains, balle qui bute sur le filet et balle renvoyée entre deux points ne faussent plus l'échange.
+- Pas d'avis sous 50 images par seconde : un sur trois était faux.
+- Le choix « Depuis un bout » disparaît, ses vitesses étaient fausses. La page reconnaît cette vue et demande de filmer de côté.
+- Calcul trois fois plus rapide.
+
 ## [1.17.2] — Usages internes de la FFTT, conformes au dossier — 2026-12-22
 
 **Pas de nouvel APK, pas de migration.**

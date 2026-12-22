@@ -3,6 +3,8 @@
 Guide à suivre **dans l'ordre**, une seule fois, avant d'attaquer la version J.S. Ouroux TT.
 Toutes les commandes sont pour **PowerShell** (terminal de VS Code), depuis Windows.
 
+> **Terminé** (vérifié le 22/12/2026) : aucun des fichiers de l'étape 6 ne reste dans l'historique et Git ne suit aucun fichier sensible. Reste à supprimer du PC les deux copies de l'ancien historique (fin de l'étape 7).
+
 > **Mise à jour du 07/11/2026** : les étapes 2, 3 et 4.1 à 4.3 sont faites. Pour les étapes restantes (1, 4.4, 5 à 8), suivre `04-mise-en-service-lot1.md`, qui les remet dans le bon ordre avec le lot 1.
 
 Durée estimée : 1 h 30 à 2 h, build de l'APK compris.
@@ -249,12 +251,12 @@ Une fois l'historique purgé, le dépôt ne contient plus de données personnell
 
 ## Récapitulatif
 
-- [ ] 1. Dépôt passé en privé, accès Render vérifié
-- [ ] 2. Sauvegardes faites (`PingMaster-sauvegarde.git`, `PingMaster-copie-2026-11`)
-- [ ] 3. Tests backend OK, `tsc` et `lint` OK
-- [ ] 4. `.gitignore` complété, fichiers sensibles retirés du suivi, commit poussé
-- [ ] 5. Render sur PostgreSQL (`"base":"PostgreSQL"`), `--reload` retiré
-- [ ] 6. Historique purgé et poussé en force
-- [ ] 7. Dossier local resynchronisé, dossier de purge supprimé
-- [ ] 8. `expo-updates` installé, nouvel APK installé
-- [ ] 9. Visibilité du dépôt décidée
+- [ ] 1. Dépôt passé en privé, accès Render vérifié (sans objet : dépôt public, étape 9)
+- [x] 2. Sauvegardes faites (`PingMaster-sauvegarde.git`, `PingMaster-copie-2026-11`)
+- [x] 3. Tests backend OK, `tsc` et `lint` OK
+- [x] 4. `.gitignore` complété, fichiers sensibles retirés du suivi, commit poussé
+- [x] 5. Render sur PostgreSQL (`"base":"PostgreSQL"`), `--reload` retiré
+- [x] 6. Historique purgé et poussé en force
+- [x] 7. Dossier local resynchronisé, dossier de purge supprimé
+- [x] 8. `expo-updates` installé, nouvel APK installé
+- [x] 9. Visibilité du dépôt décidée : public

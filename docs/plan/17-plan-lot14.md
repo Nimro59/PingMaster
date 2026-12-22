@@ -124,7 +124,8 @@ Faits le 22/12/2026 :
   sauvegarde ; migration 14 rejouée sans effet).
 - `npx tsc --noEmit` et `npm run lint` : ni erreur ni avertissement ; construction web réussie.
 - Tous les écrans regardés un par un, au format d'un téléphone, sur des données inventées.
-- Analyse vidéo : 27 fins de point sur 27 reconnues sur des échanges **simulés**. **Jamais essayée sur une vraie vidéo.**
+- Analyse vidéo : 27 fins de point sur 27 reconnues sur des échanges **simulés**, puis réglage sur sept vrais matchs : environ
+  85 % d'avis justes sur une vidéo nouvelle (`12-plan-lot9.md`, §6). Pas encore essayée sur une vidéo du club.
 - PostgreSQL 16 : 8 307 vérifications. Mise à jour essayée sur une base remplie par la version en production (API 1.15.0,
   50 tables, 9 128 lignes) : migration 14 en moins d'une seconde, aucune ligne perdue, 812 lectures sans erreur.
 - Téléphone Android : pas encore.

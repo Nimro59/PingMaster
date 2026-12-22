@@ -127,11 +127,13 @@ Limiter les tentatives de connexion (par exemple 10 par quart d'heure et par adr
 
 **Critères d'acceptation**
 
-- [ ] Sans jeton, toute route (sauf `/`, `/auth/*`) répond 401 ; un membre qui tente de publier une annonce reçoit 403.
-- [ ] Un mauvais code club est refusé ; le code peut être changé par l'admin.
-- [ ] Un parent rattaché à deux enfants peut pointer et donner des dispos pour chacun.
-- [ ] Plus aucune donnée de rôle ou de club dans `AsyncStorage`.
-- [ ] Tests : inscription, connexion, droits par rôle, rattachement, suppression de compte.
+- [x] Sans jeton, toute route (sauf `/`, `/auth/*`) répond 401 ; un membre qui tente de publier une annonce reçoit 403. Depuis, les pages de la FFTT sans compte (`/public/*`) se sont ajoutées aux exceptions : liste `PUBLIQUES` de `tests/test_api.py`.
+- [x] Un mauvais code club est refusé ; le code peut être changé par l'admin.
+- [x] Un parent rattaché à deux enfants peut pointer et donner des dispos pour chacun.
+- [x] Plus aucune donnée de rôle ou de club dans `AsyncStorage`.
+- [x] Tests : inscription, connexion, droits par rôle, rattachement, suppression de compte.
+
+Critères relus un par un dans le code et les tests le 22/12/2026.
 
 ---
 
@@ -313,7 +315,7 @@ Réalisé le 13/11/2026 : version web sur Render (site statique, `render.yaml`),
 - **Données** : rien n'est envoyé ni enregistré ; rappel du droit à l'image avant de filmer (pour un mineur, accord des parents).
 - Plus tard : geste du joueur (pose détectée sur l'appareil), effet latéral, analyse gardée dans la fiche du joueur avec son accord.
 
-Réalisé le 12/12/2026 : vitesse, effet estimé et rebonds, calage sur les coins de la table, rejeu avec la trace ; validé sur des vidéos de synthèse, à régler sur de vraies vidéos du club ; décisions, conseils de tournage, essais et limites : `docs/plan/12-plan-lot9.md`.
+Réalisé le 12/12/2026 : vitesse, effet estimé et rebonds, calage sur les coins de la table, rejeu avec la trace ; validé sur des vidéos de synthèse, puis réglé le 22/12/2026 sur sept vrais matchs filmés à 120 images par seconde ; reste à essayer sur une vidéo du club ; décisions, conseils de tournage, essais et limites : `docs/plan/12-plan-lot9.md`.
 
 ---
 
@@ -423,6 +425,9 @@ Ce qui reste à voir avant de tenir la version du club pour finie. À compléter
 
 - [x] Noms des joueurs en « Prénom NOM » sur toutes les pages de la FFTT (22/12/2026, API 1.17.1).
 - [ ] Essais des lots 10 à 14 sur un téléphone Android : liste dans `17-plan-lot14.md`, §6.
-- [ ] Analyse vidéo sur de vraies vidéos d'échanges : vitesse, effet, fin du point.
+- [x] Analyse vidéo réglée sur de vrais matchs, un jeu de données public : coups, rebonds, fin du point ; environ 85 % d'avis
+  justes sur une vidéo nouvelle (22/12/2026, `12-plan-lot9.md`, §6).
+- [ ] Analyse vidéo sur 2 ou 3 échanges filmés au club avec un téléphone, au ralenti et de côté.
 - [ ] Première sauvegarde du club (Menu › Administration › Club), puis une par mois.
-- [ ] Montée de version du serveur (FastAPI et Starlette), annoncée dans le dossier de demande à la FFTT.
+- [x] Montée de version du serveur (FastAPI 0.168, Starlette 1.10), annoncée dans le dossier de demande à la FFTT
+  (22/12/2026, API 1.17.3).
