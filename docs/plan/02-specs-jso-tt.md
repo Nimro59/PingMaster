@@ -70,6 +70,7 @@ Premier admin : le compte inscrit avec l'e-mail défini dans la variable Render 
 | 12 | Données FFTT : critérium fédéral | Non |
 | 13 | Données FFTT : tout le reste de l'API | Non |
 | 14 | Refonte visuelle, analyse des matchs, messages privés | Non |
+| Fin | Rattrapage des corrections relevées à l'usage (§7) | Non |
 
 ---
 
@@ -278,12 +279,12 @@ Priorités proposées : **P1** = à faire dans ce lot, **P2** = ensuite, **P3** 
 | P1 | Annonces améliorées | Catégories (bureau, sportif, jeunes), épinglage, « importante » = push |
 | P1 | Confidentialité et droit à l'image | Consentements, en particulier pour les photos de mineurs |
 | P1 | Anonymisation des joueurs inactifs (RGPD) | Fiche d'un joueur sans licence depuis **3 saisons** anonymisée (décision de Gabriel du 09/11/2026) ; les joueurs ne sont jamais supprimés (présences, tournois) |
-| P2 | Calculateur de points FFTT | « Si je bats X / si je perds contre Y » avec le barème déjà codé ; remplace la route `POST /match` (match libre qui modifiait les points), dont le bouton est retiré de l'app depuis le lot 2 |
 | P2 | Scoreboard du club | Lives enregistrés en base (plus en mémoire), liés à une rencontre ou un tournoi ; suppression des matchs WTT simulés |
 | P2 | Annuaire des membres | Sur consentement : téléphone visible, pour le covoiturage |
 | P2 | Documents du club | Règlement intérieur, horaires, tarifs, formulaires de licence, questionnaire de santé, autorisation parentale (liens ou PDF) |
 | P2 | Suivi administratif (bureau) | Licence renouvelée, cotisation réglée, dossier complet ; rappels. Uniquement des statuts, aucun document médical stocké |
 | P2 | Photos dans les annonces | Stockage externe gratuit à choisir (par exemple Cloudinary ou Supabase Storage) |
+| P2 | Photos des équipes lors des rencontres de championnat | Sur la page de la rencontre, envoyées par ses joueurs, le capitaine ou le bureau, avec le contrôle du droit à l'image. → Fait à la fin du lot 7 |
 | P3 | Tenue du club | Catalogue, tailles, flocage, récapitulatif de commande pour le bureau ; le créateur de maillot actuel sert d'aperçu |
 | P3 | Salle et matériel | Créneaux libres, prêt de matériel, signalement (table abîmée, balles) |
 | P3 | Sondages rapides | Date d'un repas, choix d'un créneau |
@@ -397,18 +398,31 @@ Réalisé le 22/12/2026 ; audit des demandes d'origine, règles à confirmer, mi
 
 ## 6. Points à trancher par Gabriel
 
-- [ ] Rattachement d'un compte à un licencié : validé par le bureau (proposé) ou automatique ?
+- [x] Rattachement d'un compte à un licencié : validé par le bureau (proposé) ou automatique ? → Validé par le bureau, en service depuis le lot 1.
 - [ ] Qui est bureau, entraîneur, capitaine au démarrage ?
 - [x] Quel export de licenciés est disponible (SPID, tableur du secrétaire) ? → Tableur du club rempli à la main (09/11/2026) ; un export SPID sera demandé plus tard au club ou à la ligue.
 - [x] Règles de brûlage, mutés et étrangers applicables aux divisions des équipes du club en 2026-2027 → validées par Gabriel (JA1) le 12/11/2026 : `docs/plan/08-plan-lot5.md`, §1.
 - [ ] Groupes et créneaux d'entraînement réels du club.
 - [x] Photos dans l'app dès le lot 7 ou plus tard ? → Plus tard, dans un lot à part (12/11/2026) ; le droit à l'image est recueilli dès le lot 7.
 - [x] Hébergeur de la version web. → Render, site statique (13/11/2026) : `render.yaml`.
-- [ ] Données FFTT (si l'API est accordée) : les CGU excluent les « espaces réservés » ; décider si ces écrans restent visibles sans compte, ou faire valider le fonctionnement par la FFTT.
-- [ ] Accord écrit de la FFTT sur le registre minimal des licenciés et les usages internes (mutation, étranger, grades), demandé le 16/12/2026 : à l'accord, `FFTT_REGISTRE=1` (lot 10) et `FFTT_INTERNE=1` (lot 11, usages internes) sur Render.
+- [x] Données FFTT (si l'API est accordée) : les CGU excluent les « espaces réservés » ; décider si ces écrans restent visibles sans compte, ou faire valider le fonctionnement par la FFTT. → Décision de Gabriel du 12/12/2026 : **tous les écrans affichant des données FFTT seront consultables sans compte** (pages publiques de la version web), limités au club ; statuts muté et étranger et qualifications d'officiel réservés aux outils internes, sous réserve de l'accord de la FFTT ; demande portant sur 14 flux (licenciés et fiches, championnat par équipes, critérium fédéral) : `docs/demande-api-fftt-2026/` (hors Git).
+- [ ] Accord écrit de la FFTT sur le registre minimal des licenciés et les usages internes (mutation, étranger, grades), demandé le 16/12/2026, pas encore reçu. → Décision de Gabriel du 22/12/2026 : les mettre en service sans attendre, avec `FFTT_REGISTRE=1` (lot 10) et `FFTT_INTERNE=1` (lot 11) sur Render ; à signaler à la FFTT comme toute mise en service (`17-plan-lot14.md`, §5).
 - [x] Type de licence `A` renvoyé par la FFTT (ni `T` ni `P`) : sens à confirmer. → Licence Dirigeant (président, trésorier, secrétaire), qui permet la compétition : classée, lue comme type inconnu (Gabriel, 16/12/2026).
 - [x] Points des compositions (R10) et des têtes de série : situation mensuelle (`pointm`) ou points officiels de la phase (`point`) ? → Situation mensuelle (Gabriel, 16/12/2026).
 - [x] Lecture du championnat de la FFTT (lot 11) : nationalité `E` = étranger hors UE, `C` (UE) non compté ; mutation de mai ou juin = saison suivante ; l'équipe A du calendrier reçoit ; formule d'une équipe créée déduite des feuilles de sa poule. → Confirmé par Gabriel (JA1), 16/12/2026.
 - [x] Lecture du critérium fédéral de la FFTT (lot 12) : rang 999 = non classé ; points « 50E » = 50 ; joueur du club = colonne club égale au nom du club à la FFTT ; zone 05 pour la ligue 02 ; pas de rappel avant le tour 1. → Confirmé par Gabriel, 16/12/2026.
-- [ ] Règles de lecture du lot 13 (`16-plan-lot13.md`, §4) et règles du lot 14 (`17-plan-lot14.md`, §3 : ex æquo, forme, bête noire, chances de gagner, messages privés) : à confirmer.
+- [x] Messages privés (lot 14) : entre adultes seulement, illisibles par le bureau et l'admin, effacés après un an. → Confirmé par Gabriel, 22/12/2026.
+- [ ] Règles de lecture du lot 13 (`16-plan-lot13.md`, §4) et règles du lot 14 (`17-plan-lot14.md`, §3 : ex æquo, forme, bête noire, chances de gagner) : à confirmer.
 - [ ] Joueurs déjà alignés par le prochain adversaire (`FFTT_ADVERSAIRES=1`) : à annoncer un mois avant à la FFTT.
+
+---
+
+## 7. Lot de fin — Rattrapage des corrections à effectuer
+
+Ce qui reste à voir avant de tenir la version du club pour finie. À compléter au fil des essais.
+
+- [x] Noms des joueurs en « Prénom NOM » sur toutes les pages de la FFTT (22/12/2026, API 1.17.1).
+- [ ] Essais des lots 10 à 14 sur un téléphone Android : liste dans `17-plan-lot14.md`, §6.
+- [ ] Analyse vidéo sur de vraies vidéos d'échanges : vitesse, effet, fin du point.
+- [ ] Première sauvegarde du club (Menu › Administration › Club), puis une par mois.
+- [ ] Montée de version du serveur (FastAPI et Starlette), annoncée dans le dossier de demande à la FFTT.

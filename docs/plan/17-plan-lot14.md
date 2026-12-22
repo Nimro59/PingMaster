@@ -15,9 +15,8 @@ ensemble en production.
 
 ### Audit des demandes d'origine
 
-D'après le document « PingMaster — Synthèse de la discussion Gemini » et le Word d'origine. Le document « Etat pingmaster »
-n'a pas été retrouvé (ni dans Claude, ni sur ce poste, ni dans l'historique Git, ni sur Drive) : la synthèse ne fait que le
-citer. S'il contient autre chose, il reste à relire.
+D'après le document « PingMaster — Synthèse de la discussion Gemini » et le Word d'origine. « Etat pingmaster » est un fichier
+Markdown qui décrit l'avancement de l'application : rien à y reprendre (Gabriel, 22/12/2026).
 
 | Module | Demandé | État après ce lot |
 | :--- | :--- | :--- |
@@ -75,7 +74,7 @@ citer. S'il contient autre chose, il reste à relire.
    qu'attendu (forme), 30 points par victoire d'écart entre les deux joueurs, 60 points au plus pour chacune.
 4. C'est une **estimation affichée**, jamais enregistrée. Aucun point à gagner ni à perdre n'est annoncé.
 
-### Messages privés
+### Messages privés (confirmé par Gabriel le 22/12/2026)
 
 1. Entre **adultes** seulement : licence d'adulte à son nom ; à défaut, parent rattaché d'un licencié, ou encadrement. Un
    jeune, ou un compte dont l'âge n'est pas établi, écrit dans les canaux.
@@ -107,8 +106,9 @@ feuille de rencontre lisent le cache seul.
    nouvelles routes, pages publiques avec les vraies données, aucun numéro de licence. Puis `eas update` pour Android
    (runtime 1.2.0), relue comme la reçoit un téléphone. Aucune route n'a disparu : une application pas encore mise à jour
    continue de marcher.
-2. Rien à configurer sur Render. À poser seulement à l'accord écrit de la FFTT : `FFTT_REGISTRE=1`, `FFTT_INTERNE=1` ; un mois
-   après l'avoir annoncé : `FFTT_ADVERSAIRES=1`.
+2. Gabriel, sur Render (service `pingmaster-api`, Environment) : `FFTT_REGISTRE=1` et `FFTT_INTERNE=1`. Ces deux usages ont été
+   soumis à la FFTT le 16/12/2026 ; sans réponse le 22/12, Gabriel décide de les mettre en service. À signaler à la FFTT,
+   comme toute mise en service ; retirer une variable arrête l'usage. `FFTT_ADVERSAIRES=1` : un mois après l'avoir annoncé.
 3. Gabriel : informer la FFTT des nouveaux usages (texte prêt dans `docs/demande-api-fftt-2026/`, hors du dépôt) ;
    télécharger une première **sauvegarde** (Menu › Administration › Club), puis une par mois.
 

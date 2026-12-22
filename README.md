@@ -1,31 +1,31 @@
 # 🏓 PingMaster
 
-**PingMaster** est une application mobile gratuite qui réunit, dans un seul outil, la vie quotidienne d'un club de tennis de table : annonces et agenda, pointage des présences, classement interne, organisation de tournois internes, scores en direct et messagerie.
+**PingMaster** est une application gratuite qui réunit, dans un seul outil, la vie quotidienne d'un club de tennis de table : entraînements et présences, championnat par équipes, tournois internes, annonces, agenda, discussion et scores en direct.
 
-Projet personnel conçu et développé par un joueur licencié et juge-arbitre, à partir des besoins concrets d'un club amateur.
+Projet personnel conçu et développé par un joueur licencié, arbitre régional et juge-arbitre, d'abord pour le club **J.S. Ouroux TT** (Ouroux-sur-Saône). Les points affichés sont les **points officiels** des licenciés : PingMaster ne calcule aucun classement.
 
 | | |
 | :--- | :--- |
-| **Version** | API 1.4.0, application 1.2.0 mise à jour par `eas update` (novembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
-| **Plateformes** | Android (build EAS) · iOS et web via Expo |
-| **Statut** | Version fonctionnelle, en développement actif |
+| **Version** | API 1.17.1, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
+| **Plateformes** | Android (APK) · iPhone et ordinateur par la version web installable |
+| **Statut** | En production pour le J.S. Ouroux TT depuis novembre 2026 |
 
 ---
 
 ## Fonctionnalités
 
-| Domaine | Fonctionnalités | Statut |
-| :--- | :--- | :--- |
-| **Comptes et rôles** | Inscription avec le code du club, connexion, rôles membre / entraîneur / bureau / admin, rattachement du compte à son licencié et à ceux de ses enfants (validé par le bureau), administration des membres, suppression du compte | Disponible |
-| **Vie du club** | Fil d'annonces (« vestiaire »), agenda des entraînements, matchs et réunions | Disponible |
-| **Présences** | Pointage « Je suis là » par le joueur, appel manuel par l'encadrement, taux d'assiduité | Disponible |
-| **Licenciés** | Import du fichier des licenciés du club par le bureau (.xlsx ou CSV, aperçu avant toute modification), ajout des non-licenciés, joueurs absents du fichier passés inactifs sans être supprimés, historique des points | Disponible |
-| **Classement du club** | Classement par points du dernier import, progression de la phase, assiduité, filtres sexe et catégorie ; fiche joueur avec graphique des points par phase ; numéros de licence et assiduité des mineurs visibles seulement des personnes concernées | Disponible |
-| **Tournois internes** | Inscriptions (membres et invités), poules de 3-4 par serpentin, rencontres round-robin, classement de poule selon les règles FFTT, tableau final avec têtes de série et exempts, qualification automatique jusqu'à la finale | Disponible |
-| **Direct** | Diffusion du score d'un match (points, sets, service) suivie en temps réel par les autres membres | Disponible |
-| **Messagerie** | Salon de discussion du club | Disponible |
-| **Studio maillot** | Personnalisation visuelle d'un maillot (couleurs, nom, numéro) | Prototype |
-| **Données FFTT** | Récupération automatique des classements et résultats officiels via l'API fédérale Smartping | En attente d'accès |
+| Domaine | Fonctionnalités |
+| :--- | :--- |
+| **Comptes et rôles** | Inscription avec le code du club, rôles membre / entraîneur / bureau / admin, rattachement des parents à leurs enfants validé par le bureau, suppression du compte |
+| **Licenciés et classement** | Effectif importé par le bureau depuis le fichier du club (aperçu avant toute modification), classement du club par points officiels, fiche joueur (points, progression, forme, bête noire, assiduité, équipes, tournois) |
+| **Entraînements** | Groupes et créneaux, séances générées, « je suis là » et absences prévenues, vue de l'entraîneur, statistiques d'assiduité, export |
+| **Championnat par équipes** | Équipes, calendrier, résultats et classements repris de la FFTT (goal-average, règle qui départage les ex æquo), disponibilités, compositions avec contrôles réglementaires, tableau du brûlage, convocations, covoiturage, feuille de rencontre à remplir (.xlsx) |
+| **Tournois internes** | Poules, tableaux à places, consolante, simple ou double, handicap, appel des matchs et attribution des tables, palmarès |
+| **Vie du club** | Accueil qui montre d'abord ce qui attend une réponse, annonces par catégorie, agenda avec réponses, discussion par canaux, messages privés entre adultes, photos, sondages, documents, droit à l'image, suivi administratif, tenues du club, signalements, salle ouverte |
+| **Notifications** | Android et navigateur (iPhone compris), par catégorie |
+| **Direct et analyse vidéo** | Scores en direct ; analyse d'une vidéo dans le navigateur : vitesse et effet de la balle, rebonds, fin probable du point |
+| **Données FFTT** | Pages publiques, sans compte et limitées au club : joueurs et fiches, équipes et feuilles de match, critérium fédéral, club en chiffres, « Prévoir un match ». API fédérale Smartping 2.0, accès accordé au club du 15/12/2026 au 15/12/2028 |
+| **Administration** | Membres et rôles, rattachements, licenciés, réglages du club, état et interrupteur des données FFTT, sauvegarde à télécharger, journal de sécurité |
 
 ---
 
@@ -33,9 +33,10 @@ Projet personnel conçu et développé par un joueur licencié et juge-arbitre, 
 
 | Couche | Technologies | Hébergement |
 | :--- | :--- | :--- |
-| **Application mobile** | React Native 0.81, Expo SDK 54, Expo Router, TypeScript | Build Android via **EAS Build** |
-| **API REST** | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt, openpyxl (avec defusedxml) | Service web **Render** |
-| **Base de données** | PostgreSQL (production) / SQLite (développement) | **Neon.tech** |
+| **Application** | React Native 0.81, Expo SDK 54, Expo Router, TypeScript | APK Android via **EAS Build**, mises à jour `eas update` ; version web en site statique **Render** |
+| **API REST** | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt | Service web **Render** |
+| **Base de données** | PostgreSQL (production) / SQLite (développement) | **Neon** |
+| **Services** | Notifications Expo et Web Push, photos Cloudinary, données de la FFTT (Smartping 2.0), GitHub Actions : tâche quotidienne et tests à chaque push | |
 
 Le moteur de base de données est choisi automatiquement : PostgreSQL si la variable `DATABASE_URL` est définie, SQLite (`src/backend/pingpong.db`) sinon.
 
@@ -43,26 +44,34 @@ Le moteur de base de données est choisi automatiquement : PostgreSQL si la vari
 PingMaster/
 ├── README.md
 ├── CHANGELOG.md               Journal des modifications, par lot
+├── CLAUDE.md                  Consignes de développement avec Claude Code
+├── render.yaml                Version web (site statique Render)
+├── .github/workflows/         Tâche quotidienne et tests automatiques
 ├── docs/                      Documentation (voir docs/README.md)
 └── src/
     ├── backend/               API Python
     │   ├── api.py             Point d'entrée FastAPI : assemble les routeurs
-    │   ├── routers/           Routes par domaine (auth, club, joueurs, licencies, presences,
-    │   │                      vestiaire, evenements, tournois, chat, lives)
+    │   ├── routers/           Routes par domaine (auth, club, licenciés, séances, championnat,
+    │   │                      tournois, chat, notifications, photos, données de la FFTT…)
     │   ├── securite.py        Mots de passe, jetons JWT, rôles, limitation des tentatives
+    │   ├── protections.py     En-têtes de sécurité, CORS, débit et taille des requêtes
     │   ├── comptes.py         Profil « Moi », club, rattachements, visibilité des fiches des joueurs
-    │   ├── fftt.py            Barème FFTT des points, catégories, types de licence, phases
+    │   ├── championnat.py     Règles du championnat : brûlage, contrôles des compositions, rappels
+    │   ├── smartping.py       Accès à l'API de la FFTT : signature, cache de 24 h au plus, plafond d'appels
+    │   ├── fftt.py            Catégories, types de licence, phases, fiche FFTT et analyse d'un joueur
+    │   ├── equipes_fftt.py    Équipes, poules et feuilles de match de la FFTT ; criterium.py : critérium fédéral
     │   ├── import_licencies.py  Lecture du fichier des licenciés (xlsx, CSV) et aperçu de l'import
+    │   ├── sauvegarde.py      Sauvegarde du club et sa remise en place
     │   ├── database.py        Connexion SQLite / PostgreSQL, schéma et migrations versionnées
     │   ├── tests/             Scénario de test de l'API
     │   └── requirements.txt   Dépendances Python
     └── mobile-app/            Application React Native (Expo)
         ├── app/               Écrans (Expo Router)
-        ├── components/        Composants d'interface (ui/, tournoi/, club/, admin/)
+        ├── components/        Composants d'interface
         ├── constants/         Design system (theme.ts) et configuration (config.ts)
         ├── hooks/             Logique et appels à l'API
         ├── types/             Types TypeScript partagés
-        └── utils/             Formatage, retour haptique, stockage du jeton, rôles
+        └── utils/             Formatage, stockage du jeton, rôles, analyse vidéo (traceur/)
 ```
 
 ---
@@ -71,12 +80,13 @@ PingMaster/
 
 | Document | Contenu |
 | :--- | :--- |
-| [Architecture et base de données](docs/architecture_bdd.md) | Connexion hybride SQLite / PostgreSQL, migrations, schéma des tables, données personnelles, limites connues |
-| [Algorithmes de tournoi](docs/algorithme_tournoi.md) | Nombre de poules, serpentin, round-robin, classement de poule, tableau final et exempts |
-| [Référence de l'API REST](docs/api_endpoints.md) | Toutes les routes, formats de requête et de réponse, barème de points |
-| [Design system et application mobile](docs/ui_design_system.md) | Écrans, couleurs, typographie, composants, build EAS |
+| [Index de la documentation](docs/README.md) | Tous les documents, dont la présentation grand public et le plan de travail par lots |
+| [Architecture et base de données](docs/architecture_bdd.md) | Connexion SQLite / PostgreSQL, migrations, schéma des tables, comptes et sécurité, données personnelles |
+| [Algorithmes de tournoi](docs/algorithme_tournoi.md) | Poules, serpentin, round-robin, classement de poule, tableaux et exempts |
+| [Référence de l'API REST](docs/api_endpoints.md) | Routes, rôles requis, formats de requête et de réponse |
+| [Design system et application](docs/ui_design_system.md) | Écrans, couleurs, typographie, composants, build EAS |
 
-La documentation interactive de l'API est aussi disponible sur la route `/docs` du serveur.
+La documentation interactive de l'API (route `/docs`) est ouverte en développement seulement, fermée en production.
 
 ---
 
@@ -84,9 +94,9 @@ La documentation interactive de l'API est aussi disponible sur la route `/docs` 
 
 ### Prérequis
 
-* Python 3.10 ou plus
-* Node.js 18 ou plus et npm
-* L'application **Expo Go** sur un téléphone, ou un émulateur Android
+* Python 3.14 (version des tests automatiques)
+* Node.js 22 (version des tests automatiques ; 20.19.4 au minimum) et npm
+* L'application **Expo Go** sur un téléphone (sans les notifications), un émulateur Android ou un navigateur (`npx expo start --web`)
 
 ### 1. Démarrer l'API
 
@@ -107,9 +117,15 @@ Variables d'environnement (en production : réglages du service Render ; jamais 
 | Variable | Rôle |
 | :--- | :--- |
 | `DATABASE_URL` | Base PostgreSQL (absente : SQLite local) |
-| `JWT_SECRET` | Clé de signature des jetons de connexion, longue chaîne aléatoire. Absente : clé aléatoire à chaque démarrage, toutes les sessions sont perdues au redémarrage. |
-| `ADMIN_EMAIL` | E-mail du premier administrateur : ce compte s'inscrit sans code club et devient admin tant que le club n'a aucun admin actif. Il définit ensuite le code club dans Réglages → Administration. |
+| `JWT_SECRET` | Clé de signature des jetons de connexion, longue chaîne aléatoire (32 caractères au moins). Obligatoire en production : sans elle, l'API refuse de démarrer. En développement, absente : clé aléatoire à chaque démarrage, toutes les sessions sont perdues. |
+| `ADMIN_EMAIL` | E-mail du premier administrateur : ce compte s'inscrit sans code club et devient admin tant que le club n'a aucun admin actif. Il définit ensuite le code club dans Menu › Administration › Club. |
 | `BCRYPT_ROUNDS` | Coût du hachage des mots de passe (facultatif, 12 par défaut) |
+| `TASKS_TOKEN` | Secret partagé avec la tâche quotidienne de GitHub Actions |
+| `VAPID_PRIVE`, `EXPO_ACCESS_TOKEN` | Notifications du navigateur et d'Android |
+| `CLOUDINARY_URL` | Stockage des photos |
+| `FFTT_ID`, `FFTT_MDP`, `FFTT_SERIE` | Accès à l'API de la FFTT ; autres réglages dans la [référence de l'API](docs/api_endpoints.md), §15 |
+
+Sans les variables des quatre dernières lignes, l'API fonctionne : seules les fonctions concernées sont éteintes.
 
 ### 2. Démarrer l'application mobile
 
@@ -124,7 +140,7 @@ L'application utilise l'API de production (`src/mobile-app/constants/config.ts`)
 ### 3. Vérifications
 
 ```bash
-# API : scénario de test complet (près de 2 000 vérifications), sur une base NEUVE
+# API : scénario de test complet (plus de 8 300 vérifications), sur une base NEUVE
 cd src/backend
 pip install httpx
 python tests/test_api.py           # SQLite : base temporaire créée pour l'occasion
@@ -137,8 +153,10 @@ DATABASE_URL=postgresql://postgres:motdepasse@localhost:5432/pingmaster_test pyt
 # Application mobile : typage et lint
 cd ../mobile-app
 npx tsc --noEmit
-npx expo lint
+npm run lint
 ```
+
+GitHub Actions relance ces vérifications à chaque push : serveur sur SQLite et sur PostgreSQL, application (`.github/workflows/verifications.yml`).
 
 ---
 
