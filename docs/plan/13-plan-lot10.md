@@ -62,7 +62,7 @@ Détail des routes, des champs et des messages : `docs/api_endpoints.md`, §15 ;
 2. Claude, après accord : `git push` (la migration 13 efface les points enregistrés, que la FFTT redonne), contrôle de
    la version en ligne (`GET /` puis `/public/joueurs`), `eas update`.
 3. Gabriel : envoyer le mail de confirmation à la FFTT (§5), puis faire les essais du §6 sur son téléphone.
-4. À l'accord écrit de la FFTT : `FFTT_REGISTRE=1` sur Render ; informer la FFTT de chaque mise en service (dossier §11).
+4. À l'accord écrit de la FFTT (décision du 22/12/2026 : `17-plan-lot14.md`, §5) : `FFTT_REGISTRE=1` sur Render ; informer la FFTT de chaque mise en service (dossier §11).
 
 ## 5. Mail à la FFTT
 

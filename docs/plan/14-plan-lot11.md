@@ -69,7 +69,7 @@ Points 1 à 4 confirmés par Gabriel ; points 5 et 6 : fonctionnement retenu.
    l'équipe avant d'appliquer), rencontres nouvelles et modifiées. Puis « Appliquer ». La tâche du soir (18 h 07) fera
    de même chaque jour.
 3. Équipes créées : vérifier le nom, la formule et le capitaine.
-4. À l'accord écrit de la FFTT sur les usages internes : `FFTT_INTERNE=1` sur Render (avec `FFTT_REGISTRE=1` si le
+4. À l'accord écrit de la FFTT sur les usages internes (décision du 22/12/2026 : `17-plan-lot14.md`, §5) : `FFTT_INTERNE=1` sur Render (avec `FFTT_REGISTRE=1` si le
    registre est accordé aussi), puis informer la FFTT de la mise en service (dossier §11).
 
 ## 5. Essais

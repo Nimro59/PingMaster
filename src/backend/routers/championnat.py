@@ -1358,7 +1358,8 @@ def modifier_statut(joueur_id: int, data: StatutModel, u: dict = Depends(exiger(
 
 
 @router.get("/officiels")
-def lire_officiels(u: dict = Depends(utilisateur_courant)):
+def lire_officiels(u: dict = Depends(exiger("bureau"))):
+    """Réservée au bureau : usage interne des grades déclaré à la FFTT (dossier de demande, §6)."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:

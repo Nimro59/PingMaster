@@ -8,9 +8,8 @@ ce qui a plus de 6 h (renouveler), les pages ne relisent qu'après 23 h ; purgé
 panne, plus d'appel pendant une minute (REPOS).
 
 Variables d'environnement : FFTT_ID, FFTT_MDP, FFTT_SERIE (identifiants : jamais dans le code ni dans les journaux),
-FFTT_ACTIF=0 (tout couper), FFTT_REGISTRE=1 (registre des licenciés tenu par l'API, une fois l'accord écrit de la FFTT
-obtenu), FFTT_INTERNE=1 (usages internes, non publiés, de la nationalité, de la mutation et des grades, à l'accord de la
-FFTT), FFTT_ADVERSAIRES=1 (feuilles des autres rencontres des poules, à la demande : à annoncer un mois avant à la FFTT, le
+FFTT_ACTIF=0 (tout couper), FFTT_REGISTRE=1 (registre des licenciés tenu par l'API), FFTT_INTERNE=1 (usages internes, non
+publiés, de la nationalité, de la mutation et des grades) : deux usages soumis à la FFTT le 16/12/2026 ; FFTT_ADVERSAIRES=1 (feuilles des autres rencontres des poules, à la demande : à annoncer un mois avant à la FFTT, le
 dossier ne prévoit que celles du club), FFTT_URL (adresse de l'API), FFTT_MAX_JOUR (appels par jour au plus), FFTT_FIN (fin
 de l'habilitation, AAAA-MM-JJ).
 """

@@ -564,7 +564,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.17.1", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.17.2", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -4620,8 +4620,8 @@ with TestClient(api.app) as anon:
     O5 = r.json()["id"]
     ok(post("/officiels", tok("bur"), json={"joueur_id": A[2], "grade": "JA1"}).status_code == 409, "même grade deux fois")
     post("/officiels", tok("bur"), json={"joueur_id": A[3], "grade": "AR"})
-    ok([(o["joueur_id"], o["grade"]) for o in get("/officiels", tok("mem")).json()] == [(A[3], "AR"), (A[2], "JA1")],
-       "liste des officiels")
+    ok([(o["joueur_id"], o["grade"]) for o in get("/officiels", tok("bur")).json()] == [(A[3], "AR"), (A[2], "JA1")]
+       and all(get("/officiels", tok(c)).status_code == 403 for c in ("mem", "ca5")), "liste des officiels : bureau")
     ok(patch(f"/rencontres/{R14}", tok("bur"), json={"juge_arbitre_id": A[3]}).status_code == 400, "désignation : un JA")
     ok(patch(f"/rencontres/{R14}", tok("ca5"), json={"juge_arbitre_id": A[2]}).status_code == 403, "désignation : bureau")
     r = patch(f"/rencontres/{R14}", tok("bur"), json={"juge_arbitre_id": A[2], "prevenir": False})
@@ -6204,7 +6204,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.17.1", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.17.2", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -8455,9 +8455,10 @@ with TestClient(api.app) as anon:
            "étranger et muté tenus par la FFTT ; mutation exceptionnelle toujours du bureau")
         r = post(f"/rencontres/{rid23}/controle", tok("bur"), json={"joueurs": [P[5], P[7], P[8], P[4]]})
         ok(("etrangers", None) in codes_api(r), "deux étrangers d'après la FFTT : alerte")
-        of_ = get("/officiels", tok("mem")).json()
+        of_ = get("/officiels", tok("bur")).json()
         ok({(o["joueur_id"], o["grade"], o["fftt"], o["id"]) for o in of_ if o["joueur_id"] == P[6]}
-           == {(P[6], "AR", True, None), (P[6], "JA1", True, None)}, "officiels : grades de la FFTT")
+           == {(P[6], "AR", True, None), (P[6], "JA1", True, None)} and get("/officiels", tok("mem")).status_code == 403,
+           "officiels : grades de la FFTT, pour le bureau seulement")
         ok(req("PATCH", f"/rencontres/{renc11(1, 3)}", tok("bur"), json={"juge_arbitre_id": P[6], "prevenir": False}).status_code == 200,
            "juge-arbitre désigné d'après son grade FFTT")
         for chemin in ("/public/joueurs", "/public/equipes", "/public/equipes/101-7001/rencontres/5003"):

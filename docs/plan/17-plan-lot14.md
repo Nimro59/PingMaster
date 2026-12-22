@@ -106,11 +106,14 @@ feuille de rencontre lisent le cache seul.
    nouvelles routes, pages publiques avec les vraies données, aucun numéro de licence. Puis `eas update` pour Android
    (runtime 1.2.0), relue comme la reçoit un téléphone. Aucune route n'a disparu : une application pas encore mise à jour
    continue de marcher.
-2. Gabriel, sur Render (service `pingmaster-api`, Environment) : `FFTT_REGISTRE=1` et `FFTT_INTERNE=1`. Ces deux usages ont été
-   soumis à la FFTT le 16/12/2026 ; sans réponse le 22/12, Gabriel décide de les mettre en service. À signaler à la FFTT,
-   comme toute mise en service ; retirer une variable arrête l'usage. `FFTT_ADVERSAIRES=1` : un mois après l'avoir annoncé.
-3. Gabriel : informer la FFTT des nouveaux usages (texte prêt dans `docs/demande-api-fftt-2026/`, hors du dépôt) ;
-   télécharger une première **sauvegarde** (Menu › Administration › Club), puis une par mois.
+2. **Registre et usages internes** (`FFTT_REGISTRE=1`, `FFTT_INTERNE=1`), soumis à la FFTT le 16/12/2026, sans réponse le
+   22/12 : Gabriel décide de les mettre en service. Dans l'ordre :
+   - mettre en ligne la page de confidentialité corrigée (API 1.17.2, puis `eas update`) ;
+   - envoyer à la FFTT le texte de `docs/demande-api-fftt-2026/` (hors du dépôt), qui l'annonce et redemande un accord écrit
+     (CGU, art. 4.2) ;
+   - télécharger une première **sauvegarde** (Menu › Administration › Club), puis une par mois ;
+   - poser les deux variables sur Render (service `pingmaster-api`, Environment). Les retirer arrête ces usages.
+3. `FFTT_ADVERSAIRES=1` : un mois après l'avoir annoncé (même texte).
 
 ## 6. Essais
 

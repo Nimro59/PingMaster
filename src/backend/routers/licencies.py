@@ -1,6 +1,6 @@
 """Licenciés (bureau) : import du fichier du club en deux temps (aperçu, application), liste,
 ajout et modification à la main. Le fichier envoyé n'est ni écrit sur disque ni conservé. Les points viennent de la
-FFTT (smartping.py), jamais du fichier. Avec FFTT_REGISTRE=1 (accord écrit de la FFTT), la liste est tenue par l'API :
+FFTT (smartping.py), jamais du fichier. Avec FFTT_REGISTRE=1, la liste est tenue par l'API :
 synchronisation quotidienne, import de fichier désactivé."""
 from datetime import date, datetime, timezone
 from typing import Annotated, Callable, List, Optional

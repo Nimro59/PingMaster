@@ -2,6 +2,18 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.17.2] — Usages internes de la FFTT, conformes au dossier — 2026-12-22
+
+**Pas de nouvel APK, pas de migration.**
+
+### Serveur
+- `GET /officiels` est réservé au bureau, comme l'annonce le dossier envoyé à la FFTT. Avec `FFTT_INTERNE=1`, tout membre
+  connecté aurait pu lire les grades d'arbitrage de la FFTT. Aucun écran ne change : seuls ceux du bureau s'en servaient.
+
+### Application
+- Page « Confidentialité » : la liste des licenciés peut être tenue d'après la FFTT ; à quoi servent la nationalité, la mutation
+  et les grades d'arbitrage ; qui voit la liste des arbitres.
+
 ## [1.17.1] — Noms des joueurs dans l'ordre de l'application — 2026-12-22
 
 **Pas de nouvel APK, pas de migration.** Les noms viennent du serveur : les téléphones les affichent dès le déploiement.
