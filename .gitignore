@@ -35,6 +35,7 @@ pingpong.db
 *.pdf
 ~$*
 /*.png
+docs/*.png
 /*.jpg
 
 # --- SYSTÈME & IDE ---

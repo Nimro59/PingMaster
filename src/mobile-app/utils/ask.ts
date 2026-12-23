@@ -31,3 +31,13 @@ export async function shareLink(title: string, url: string) {
     tell(title, url);
   }
 }
+
+// Web only: the address, ready to paste in another browser.
+export async function copyLink(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+    tell('Adresse copiée', url);
+  } catch {
+    tell('Adresse à recopier', url);
+  }
+}

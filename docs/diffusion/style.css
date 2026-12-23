@@ -1,0 +1,162 @@
+/* Affiche et guide d'installation : mêmes couleurs, mêmes titres et même balle que l'application (constants/theme.ts). */
+@page {
+  size: A4;
+  margin: 0;
+}
+* {
+  box-sizing: border-box;
+}
+:root {
+  --nuit: #07102b;
+  --table: #2a59a3;
+  --action: #2f66dc;
+  --gris: #4a5877;
+  --trait: #cdd8ee;
+  --fond: #f3f6fc;
+  --balle: #f3c64e;
+  --cerne: #b98300;
+}
+html,
+body {
+  margin: 0;
+  width: 210mm;
+  font-family: Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  color: var(--nuit);
+  background: #fff;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+h1,
+h2,
+h3,
+.num,
+.club {
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-weight: 700;
+  margin: 0;
+}
+p {
+  margin: 0;
+}
+.page {
+  position: relative;
+  width: 210mm;
+  height: 297mm;
+  overflow: hidden;
+  break-after: page;
+}
+.page:last-child {
+  break-after: auto;
+}
+.ion {
+  font-family: Ionicons;
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+}
+
+/* La table, vue de dessus : le filet sépare ce que c'est de ce qu'il y a à faire. */
+.table {
+  position: relative;
+  background: var(--table);
+  color: #fff;
+}
+.table::before {
+  content: '';
+  position: absolute;
+  inset: 5mm;
+  border: 1.1mm solid #fff;
+}
+.table::after {
+  content: '';
+  position: absolute;
+  top: 2mm;
+  bottom: 2mm;
+  width: 1.4mm;
+  background: #fff;
+}
+.balle {
+  border-radius: 50%;
+  background: var(--balle);
+  border: 0.4mm solid #fff;
+  box-shadow: 0 0 0 0.25mm var(--cerne);
+}
+
+/* Ce que montre le téléphone à cette étape ; la balle est posée sur ce qu'il faut toucher. */
+.ecran {
+  border: 0.35mm solid var(--trait);
+  border-radius: 2.4mm;
+  background: #fff;
+}
+.ecran .titre {
+  font-weight: 700;
+}
+.ecran .texte {
+  color: var(--gris);
+}
+.rang {
+  display: flex;
+  align-items: center;
+}
+.choix {
+  justify-content: flex-end;
+}
+.non {
+  color: #7b88a8;
+}
+.oui {
+  font-weight: 700;
+}
+.ici {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 0.55mm solid var(--balle);
+  border-radius: 1.6mm;
+}
+.ici::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  background: var(--balle);
+  border: 0.35mm solid #fff;
+  box-shadow: 0 0 0 0.2mm var(--cerne);
+}
+.barre {
+  justify-content: space-between;
+}
+.ecran-entete .texte {
+  display: none;
+}
+.plein {
+  flex: 1;
+}
+.piste {
+  border-radius: 9mm;
+  background: var(--action);
+  display: flex;
+  justify-content: flex-end;
+}
+.piste i {
+  border-radius: 50%;
+  background: #fff;
+}
+.apps {
+  justify-content: center;
+  align-items: flex-start;
+}
+.app {
+  display: block;
+  background: #dfe6f5;
+}
+.appli {
+  position: relative;
+  text-align: center;
+}
+.appli .autre {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--action);
+  color: #fff;
+}

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<!-- Image affichée par WhatsApp quand on colle un lien de PingMaster (og:image de src/mobile-app/public/index.html), dessinée
+     par affiche.js dans src/mobile-app/public/apercu.png. -->
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      /* STYLE */
+      html,
+      body {
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+      }
+      .table {
+        height: 630px;
+      }
+      .table::before {
+        inset: 30px;
+        border-width: 8px;
+      }
+      .table::after {
+        left: 800px;
+        top: 8px;
+        bottom: 8px;
+        width: 11px;
+      }
+      .quoi {
+        position: absolute;
+        left: 82px;
+        top: 96px;
+        width: 700px;
+      }
+      .club {
+        font-size: 44px;
+        letter-spacing: 0.05em;
+        color: #dbe6fb;
+      }
+      h1 {
+        margin-top: 6px;
+        font-size: 158px;
+        line-height: 1;
+      }
+      h2 {
+        margin-top: 14px;
+        font-size: 66px;
+        line-height: 1;
+      }
+      p {
+        margin-top: 30px;
+        font-size: 34px;
+        line-height: 1.35;
+        color: #eaf0fd;
+      }
+      .logo {
+        position: absolute;
+        left: 858px;
+        top: 180px;
+        width: 264px;
+        height: 264px;
+        border-radius: 60px;
+      }
+      .balle {
+        position: absolute;
+        left: 1084px;
+        top: 150px;
+        width: 72px;
+        height: 72px;
+        border-width: 7px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="table">
+      <div class="quoi">
+        <div class="club">CLUB</div>
+        <h1>PingMaster</h1>
+        <h2>L’application du club</h2>
+        <p>Matchs, disponibilités, entraînements, résultats et messages.</p>
+      </div>
+      <img class="logo" src="LOGO" alt="" />
+      <i class="balle"></i>
+    </div>
+  </body>
+</html>

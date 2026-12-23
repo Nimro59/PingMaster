@@ -1,201 +1,266 @@
 <!DOCTYPE html>
-<!-- Affiche A4 « Installer PingMaster » pour la salle. Le QR code et l'adresse (QR_CODE, ADRESSE) sont insérés par
-     docs/diffusion/affiche.js, qui produit aussi le PDF (voir docs/plan/11-plan-lot8.md). Aucun code club ici :
-     le bureau le donne à chaque membre. -->
+<!-- Affiche A4 « Installer PingMaster » pour la salle, remplie et imprimée par affiche.js. Aucun code du club ici : le bureau
+     le donne à chaque membre. -->
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
     <title>Installer PingMaster</title>
     <style>
-      @page {
-        size: A4;
-        margin: 0;
+      /* STYLE */
+      .table {
+        height: 84mm;
       }
-      * {
-        box-sizing: border-box;
+      .table::after {
+        left: 122mm;
       }
-      html,
-      body {
-        margin: 0;
-        width: 210mm;
-        height: 297mm;
-        font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
-        color: #0f172a;
-        background: #ffffff;
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
-      }
-      .page {
-        height: 297mm;
-        padding: 16mm 16mm 12mm;
-        display: flex;
-        flex-direction: column;
-      }
-      header {
-        display: flex;
-        align-items: center;
-        gap: 6mm;
-      }
-      header img {
-        width: 30mm;
-        height: 30mm;
-        border-radius: 7mm;
+      .quoi {
+        position: absolute;
+        left: 13mm;
+        top: 11mm;
+        width: 104mm;
       }
       .club {
-        font-size: 13pt;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: #3b82f6;
+        font-size: 15pt;
+        letter-spacing: 0.05em;
+        color: #dbe6fb;
       }
       h1 {
-        margin: 1mm 0 0;
-        font-size: 34pt;
+        margin-top: 1mm;
+        font-size: 60pt;
+        line-height: 1;
+      }
+      .quoi h2 {
+        margin-top: 2.5mm;
+        font-size: 25pt;
         line-height: 1.05;
-        letter-spacing: -0.02em;
       }
-      .tag {
-        margin: 7mm 0 0;
-        font-size: 14pt;
-        line-height: 1.4;
-        color: #334155;
-      }
-      .scan {
-        margin: 9mm 0 0;
-        display: flex;
-        align-items: center;
-        gap: 9mm;
-        padding: 7mm;
-        border: 0.6mm solid #e2e8f0;
-        border-radius: 6mm;
-      }
-      .scan svg {
-        width: 74mm;
-        height: 74mm;
-        flex: none;
-      }
-      .scan h2 {
-        margin: 0;
-        font-size: 19pt;
-      }
-      .scan p {
-        margin: 3mm 0 0;
+      .quoi p {
+        margin-top: 3.5mm;
         font-size: 12.5pt;
         line-height: 1.45;
-        color: #334155;
+        color: #eaf0fd;
       }
-      .url {
-        display: inline-block;
-        margin-top: 4mm;
-        padding: 1.5mm 3mm;
-        border-radius: 2mm;
-        background: #eff6ff;
-        color: #1d4ed8;
-        font-weight: 700;
-        font-size: 11pt;
+      .scan {
+        position: absolute;
+        left: 128mm;
+        top: 9mm;
+        width: 70mm;
+        text-align: center;
+      }
+      .scan svg {
+        display: block;
+        width: 53mm;
+        height: 53mm;
+        margin: 0 auto;
+      }
+      .scan .balle {
+        position: absolute;
+        left: 4.5mm;
+        top: -3.6mm;
+        width: 7mm;
+        height: 7mm;
+        border-width: 0.8mm;
+      }
+      .scan h3 {
+        margin-top: 2mm;
+        font-size: 16pt;
+        line-height: 1.1;
+      }
+      .scan p {
+        margin-top: 1mm;
+        font-size: 8.4pt;
+        font-weight: 600;
         white-space: nowrap;
       }
+      .corps {
+        padding: 4.5mm 10mm 0;
+      }
+      .guide {
+        font-size: 12pt;
+        font-weight: 600;
+        text-align: center;
+      }
       .cols {
-        margin: 8mm 0 0;
+        margin-top: 3mm;
         display: grid;
-        grid-template-columns: 1fr 1fr 1fr;
+        grid-template-columns: 1fr 1fr;
+        gap: 6mm;
+      }
+      .col h2 {
+        padding-bottom: 1.5mm;
+        border-bottom: 0.8mm solid var(--table);
+        font-size: 21pt;
+        line-height: 1;
+      }
+      .col h2 small {
+        font-size: 12pt;
+        font-weight: 600;
+        color: var(--gris);
+      }
+      .etape {
+        display: grid;
+        grid-template-columns: 6.5mm 1fr 38mm;
+        column-gap: 1.5mm;
+        align-items: center;
+        height: 23.8mm;
+        border-bottom: 0.25mm solid var(--trait);
+      }
+      .num {
+        font-size: 23pt;
+        line-height: 1;
+        color: var(--action);
+      }
+      .etape h3 {
+        font-size: 13pt;
+        line-height: 1.08;
+      }
+      .etape p {
+        margin-top: 0.7mm;
+        font-size: 8.4pt;
+        line-height: 1.32;
+        color: #26334f;
+      }
+      .ecran {
+        padding: 1.7mm 2mm;
+        font-size: 7pt;
+        line-height: 1.3;
+      }
+      .ecran .titre {
+        font-size: 6.8pt;
+        white-space: nowrap;
+        letter-spacing: -0.015em;
+      }
+      .choix {
+        margin-top: 1.2mm;
+        gap: 1.6mm;
+      }
+      .ici {
+        padding: 0.7mm 1.4mm;
+        gap: 1mm;
+      }
+      .ici::after {
+        width: 3mm;
+        height: 3mm;
+        top: -1.8mm;
+        right: -1.8mm;
+      }
+      .ecran .ion {
+        font-size: 11pt;
+      }
+      .ligne {
+        padding: 0.8mm 1.9mm;
+      }
+      .piste {
+        width: 8mm;
+        padding: 0.5mm;
+      }
+      .piste i {
+        width: 3.6mm;
+        height: 3.6mm;
+      }
+      .apps {
+        gap: 2mm;
+      }
+      .app {
+        width: 7mm;
+        height: 7mm;
+        border-radius: 1.7mm;
+      }
+      .appli .app {
+        width: 9.5mm;
+        height: 9.5mm;
+        margin: 0 auto;
+        border-radius: 2.2mm;
+      }
+      .appli .ion {
+        font-size: 17pt;
+      }
+      .appli .balle {
+        position: absolute;
+        top: -1.2mm;
+        right: 1mm;
+        width: 3mm;
+        height: 3mm;
+      }
+      .suite {
+        margin: 4mm 10mm 0;
+        padding: 3mm 5mm 3.5mm;
+        border-radius: 3mm;
+        background: var(--nuit);
+        color: #fff;
+      }
+      .suite h2 {
+        font-size: 16pt;
+      }
+      .trois {
+        margin-top: 1mm;
+        display: grid;
+        grid-template-columns: 1.12fr 1.12fr 1fr;
         gap: 5mm;
       }
-      .col {
-        padding: 5mm;
-        border-radius: 4mm;
-        background: #f8fafc;
-      }
-      .col h3 {
-        margin: 0 0 3mm;
-        font-size: 14pt;
-      }
-      .col ol {
-        margin: 0;
-        padding-left: 5mm;
-        font-size: 11.5pt;
-        line-height: 1.45;
-        color: #334155;
-      }
-      .col li + li {
-        margin-top: 1.5mm;
-      }
-      .code {
-        margin: 7mm 0 6mm;
-        padding: 5mm 6mm;
-        border-radius: 4mm;
-        background: #0f172a;
-        color: #ffffff;
+      .trois h3 {
         font-size: 13pt;
+        color: #a9c3ff;
+      }
+      .trois p {
+        margin-top: 0.6mm;
+        font-size: 8.8pt;
+        line-height: 1.35;
+      }
+      .bloque {
+        margin: 3mm 10mm 0;
+        font-size: 8.6pt;
         line-height: 1.4;
       }
-      .code b {
-        color: #93c5fd;
+      .bloque b {
+        color: var(--table);
       }
       footer {
-        margin-top: auto;
-        font-size: 10pt;
-        color: #64748b;
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 4.5mm;
         text-align: center;
+        font-size: 8.4pt;
+        color: var(--gris);
       }
     </style>
   </head>
   <body>
     <div class="page">
-      <header>
-        <img src="../../src/mobile-app/assets/icon.png" alt="" />
-        <div>
-          <div class="club">J.S. Ouroux TT</div>
-          <h1>PingMaster,<br />l'application du club</h1>
+      <header class="table">
+        <div class="quoi">
+          <div class="club">CLUB</div>
+          <h1>PingMaster</h1>
+          <h2>L’application du club</h2>
+          <p>Matchs, disponibilités, entraînements, résultats et messages du club : tout au même endroit, sur ton téléphone.</p>
+        </div>
+        <div class="scan">
+          QR_CODE
+          <i class="balle"></i>
+          <h3>Scanne avec l’appareil photo</h3>
+          <p>ADRESSE</p>
         </div>
       </header>
-
-      <p class="tag">
-        Séances et présences, championnat par équipes, tournois internes, annonces, discussion et agenda du club :
-        tout au même endroit, avec les notifications.
-      </p>
-
-      <section class="scan">
-        QR_CODE
-        <div>
-          <h2>Scanne avec l'appareil photo</h2>
-          <p>La page t'indique les étapes pour ton téléphone : Android, iPhone ou ordinateur.</p>
-          <span class="url">ADRESSE</span>
+      <div class="corps">
+        <p class="guide">La page s’ouvre : suis les étapes de ton téléphone. La balle jaune montre où toucher.</p>
+        <div class="cols">
+          <section class="col">
+            <h2>Android <small>Samsung, Xiaomi, Google…</small></h2>
+            ETAPES_ANDROID
+          </section>
+          <section class="col">
+            <h2>iPhone</h2>
+            ETAPES_IPHONE
+          </section>
         </div>
+      </div>
+      <section class="suite">
+        <h2>Ensuite, dans PingMaster</h2>
+        <div class="trois">COMPTE</div>
       </section>
-
-      <section class="cols">
-        <div class="col">
-          <h3>Android</h3>
-          <ol>
-            <li>Télécharge l'application depuis la page.</li>
-            <li>Autorise l'installation quand Android le demande.</li>
-            <li>Ouvre PingMaster et crée ton compte.</li>
-          </ol>
-        </div>
-        <div class="col">
-          <h3>iPhone</h3>
-          <ol>
-            <li>Ouvre la page dans Safari.</li>
-            <li>Partager → « Sur l'écran d'accueil ».</li>
-            <li>Ouvre l'icône et crée ton compte.</li>
-          </ol>
-        </div>
-        <div class="col">
-          <h3>Ordinateur</h3>
-          <ol>
-            <li>Ouvre l'adresse dans ton navigateur.</li>
-            <li>Connecte-toi ou crée ton compte.</li>
-          </ol>
-        </div>
-      </section>
-
-      <p class="code">
-        Pour créer ton compte, il faut le <b>code club</b> : demande-le au bureau ou à ton entraîneur. Choisis ensuite
-        ta fiche licencié (ou celle de ton enfant) : le bureau valide le rattachement.
-      </p>
-
-      <footer>Gratuit, sans publicité. Tes données restent au club : voir « Confidentialité » dans l'application.</footer>
+      <p class="bloque">AIDE</p>
+      <footer>Gratuit, sans publicité. Sur ordinateur : la même adresse, rien à installer. Tes données restent au club.</footer>
     </div>
   </body>
 </html>

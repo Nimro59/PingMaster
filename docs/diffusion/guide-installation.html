@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<!-- Guide « PingMaster pas à pas », quatre pages A4 à imprimer ou à envoyer, rempli et imprimé par affiche.js. Aucun code du
+     club ici. -->
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>PingMaster pas à pas</title>
+    <style>
+      /* STYLE */
+      .page {
+        padding: 0 16mm;
+      }
+      .table {
+        margin: 0 -16mm;
+      }
+      .une .table {
+        height: 112mm;
+      }
+      .une .table::after {
+        left: 118mm;
+      }
+      .quoi {
+        position: absolute;
+        left: 14mm;
+        top: 16mm;
+        width: 98mm;
+      }
+      .club {
+        font-size: 16pt;
+        letter-spacing: 0.05em;
+        color: #dbe6fb;
+      }
+      h1 {
+        margin-top: 2mm;
+        font-size: 58pt;
+        line-height: 1;
+      }
+      .quoi h2 {
+        margin-top: 3mm;
+        font-size: 28pt;
+        line-height: 1.05;
+      }
+      .quoi p {
+        margin-top: 5mm;
+        font-size: 13.5pt;
+        line-height: 1.45;
+        color: #eaf0fd;
+      }
+      .scan {
+        position: absolute;
+        left: 124mm;
+        top: 15mm;
+        width: 75mm;
+        text-align: center;
+      }
+      .scan svg {
+        display: block;
+        width: 63mm;
+        height: 63mm;
+        margin: 0 auto;
+      }
+      .scan .balle {
+        position: absolute;
+        left: 2mm;
+        top: -4mm;
+        width: 8mm;
+        height: 8mm;
+        border-width: 0.9mm;
+      }
+      .scan h3 {
+        margin-top: 3mm;
+        font-size: 18pt;
+      }
+      .scan p {
+        margin-top: 1mm;
+        font-size: 9pt;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .une > h2,
+      .tete h2 {
+        font-size: 25pt;
+        line-height: 1.05;
+      }
+      .une > h2 {
+        margin-top: 10mm;
+      }
+      .sert {
+        margin-top: 4mm;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 5mm 9mm;
+      }
+      .sert h3 {
+        font-size: 18pt;
+        line-height: 1.1;
+      }
+      .sert p {
+        margin-top: 1mm;
+        font-size: 12.5pt;
+        line-height: 1.42;
+        color: #26334f;
+      }
+      .question h3 {
+        font-size: 13.5pt;
+        line-height: 1.1;
+      }
+      .question p {
+        margin-top: 0.6mm;
+        font-size: 10pt;
+        line-height: 1.36;
+        color: #26334f;
+      }
+      .choix-page {
+        margin-top: 9mm;
+        padding: 6mm 7mm;
+        border-radius: 3.5mm;
+        background: var(--nuit);
+        color: #fff;
+      }
+      .choix-page h2 {
+        font-size: 20pt;
+      }
+      .choix-page ul {
+        margin: 3mm 0 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 5mm;
+        font-size: 11.5pt;
+        line-height: 1.4;
+      }
+      .choix-page b {
+        display: block;
+        font-family: 'Barlow Condensed', sans-serif;
+        font-size: 16pt;
+        color: #a9c3ff;
+      }
+      .tete {
+        padding: 12mm 0 3mm;
+        border-bottom: 1mm solid var(--table);
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+      }
+      .tete h2 {
+        font-size: 34pt;
+      }
+      .tete p {
+        font-size: 11.5pt;
+        color: var(--gris);
+      }
+      .etape {
+        display: grid;
+        grid-template-columns: 12mm 1fr 71mm;
+        column-gap: 3mm;
+        align-items: center;
+        height: 35.4mm;
+        border-bottom: 0.3mm solid var(--trait);
+      }
+      .num {
+        font-size: 40pt;
+        line-height: 1;
+        color: var(--action);
+      }
+      .etape h3 {
+        font-size: 19pt;
+        line-height: 1.08;
+      }
+      .etape p {
+        margin-top: 1.2mm;
+        font-size: 11.2pt;
+        line-height: 1.4;
+        color: #26334f;
+      }
+      .ecran {
+        padding: 3mm 3.6mm;
+        font-size: 11pt;
+        line-height: 1.35;
+      }
+      .choix {
+        margin-top: 2.5mm;
+        gap: 2.2mm;
+        font-size: 9.7pt;
+      }
+      .ici {
+        padding: 1.5mm 2.4mm;
+        gap: 2mm;
+        border-width: 0.8mm;
+        white-space: nowrap;
+      }
+      .ici::after {
+        width: 5mm;
+        height: 5mm;
+        top: -3mm;
+        right: -3mm;
+      }
+      .ecran .ion {
+        font-size: 19pt;
+      }
+      .ligne {
+        padding: 1.5mm 3.2mm;
+      }
+      .piste {
+        width: 14mm;
+        padding: 0.8mm;
+      }
+      .piste i {
+        width: 6.4mm;
+        height: 6.4mm;
+      }
+      .apps {
+        gap: 5mm;
+      }
+      .app {
+        width: 14mm;
+        height: 14mm;
+        border-radius: 3.4mm;
+      }
+      .appli .app {
+        margin: 0 auto 1mm;
+      }
+      .appli .autre .ion {
+        font-size: 27pt;
+      }
+      .appli .balle {
+        position: absolute;
+        top: -2mm;
+        right: 1mm;
+        width: 5mm;
+        height: 5mm;
+      }
+      .aide {
+        margin-top: 4mm;
+        font-size: 17pt;
+      }
+      .note {
+        margin-top: 1.5mm;
+        padding: 3.5mm 5mm;
+        border-radius: 3mm;
+        background: var(--fond);
+      }
+      .note .question + .question {
+        margin-top: 4mm;
+      }
+      .deux {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 2.8mm 7mm;
+      }
+      .deux .question + .question {
+        margin-top: 0;
+      }
+      .compte .etape {
+        grid-template-columns: 13mm 1fr;
+        height: auto;
+        padding: 4.5mm 0;
+      }
+      .compte > h2 {
+        margin-top: 10mm;
+        font-size: 24pt;
+      }
+      .compte .etape p,
+      .compte .question p {
+        font-size: 12pt;
+      }
+      .compte .question h3 {
+        font-size: 16pt;
+      }
+      .gestes {
+        margin: 3mm 0 0;
+        padding: 0;
+        list-style: none;
+        font-size: 12pt;
+        line-height: 1.45;
+      }
+      .gestes li {
+        padding: 2mm 0;
+        border-bottom: 0.3mm solid var(--trait);
+        color: #26334f;
+      }
+      .gestes b {
+        color: var(--nuit);
+      }
+      footer {
+        position: absolute;
+        left: 16mm;
+        right: 16mm;
+        bottom: 8mm;
+        display: flex;
+        justify-content: space-between;
+        font-size: 9pt;
+        color: var(--gris);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page une">
+      <header class="table">
+        <div class="quoi">
+          <div class="club">CLUB</div>
+          <h1>PingMaster</h1>
+          <h2>Installer l’application,<br />pas à pas</h2>
+          <p>Cinq minutes, ton téléphone et le code du club : c’est tout ce qu’il faut.</p>
+        </div>
+        <div class="scan">
+          QR_CODE
+          <i class="balle"></i>
+          <h3>Scanne avec l’appareil photo</h3>
+          <p>ADRESSE</p>
+        </div>
+      </header>
+      <h2>À quoi elle sert</h2>
+      <div class="sert">
+        <div>
+          <h3>Dire si tu joues</h3>
+          <p>Disponible, en réserve, incertain ou indisponible : une touche par journée de championnat.</p>
+        </div>
+        <div>
+          <h3>Savoir où et quand</h3>
+          <p>Ta convocation, l’heure, l’adresse de la salle et le covoiturage, avec un rappel la veille.</p>
+        </div>
+        <div>
+          <h3>Se parler</h3>
+          <p>Une discussion pour chaque match, chaque équipe et tout le club, à part de tes messages personnels.</p>
+        </div>
+        <div>
+          <h3>Suivre le club</h3>
+          <p>Résultats, classements et points FFTT de chacun, entraînements, tournois internes et annonces.</p>
+        </div>
+      </div>
+      <div class="choix-page">
+        <h2>Quel est ton téléphone ?</h2>
+        <ul>
+          <li><b>Android, page 2</b>Samsung, Xiaomi, Google, Oppo, Honor… : tout ce qui n’est pas un iPhone.</li>
+          <li><b>iPhone, page 3</b>Une pomme est dessinée au dos.</li>
+          <li><b>Ensuite, page 4</b>Ton compte, tes premiers gestes et l’aide, pour tous.</li>
+        </ul>
+      </div>
+      <footer><span>Gratuit, sans publicité. Sur ordinateur : la même adresse, rien à installer.</span><span>1 / 4</span></footer>
+    </div>
+
+    <div class="page">
+      <div class="tete">
+        <h2>Sur Android</h2>
+        <p>La balle jaune montre où toucher.</p>
+      </div>
+      GUIDE_ANDROID
+      <h2 class="aide">Ça ne marche pas ?</h2>
+      <div class="note deux">AIDE_ANDROID</div>
+      <footer><span>PingMaster, ADRESSE</span><span>2 / 4</span></footer>
+    </div>
+
+    <div class="page">
+      <div class="tete">
+        <h2>Sur iPhone</h2>
+        <p>La balle jaune montre où toucher.</p>
+      </div>
+      GUIDE_IPHONE
+      <h2 class="aide">Ça ne marche pas ?</h2>
+      <div class="note deux">AIDE_IPHONE</div>
+      <footer><span>PingMaster, ADRESSE</span><span>3 / 4</span></footer>
+    </div>
+
+    <div class="page compte">
+      <div class="tete">
+        <h2>Ton compte</h2>
+        <p>Une seule fois, pour tous tes appareils.</p>
+      </div>
+      GUIDE_COMPTE
+      <h2>Tes premiers gestes</h2>
+      <ul class="gestes">
+        <li><b>Accueil :</b> ton prochain match et ce qui attend ta réponse, marqué d’une balle jaune.</li>
+        <li><b>Équipes, Mes disponibilités :</b> réponds pour toute la phase d’un coup, puis corrige les exceptions.</li>
+        <li><b>La bulle en haut de l’accueil :</b> les discussions des matchs, des équipes et du club.</li>
+        <li><b>Séances :</b> « Je viens » ou « Je ne viens pas » au prochain entraînement.</li>
+      </ul>
+      <h2>Un souci ?</h2>
+      <div class="note">AIDE_COMPTE</div>
+      <footer><span>PingMaster, ADRESSE</span><span>4 / 4</span></footer>
+    </div>
+  </body>
+</html>

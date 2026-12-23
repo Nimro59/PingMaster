@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<!-- Guide du président et du bureau, quatre pages A4, rempli et imprimé par affiche.js. Captures : club, joueurs et rencontres
+     inventés (docs/diffusion/vues). -->
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>PingMaster, le guide du bureau</title>
+    <style>
+      /* STYLE */
+      .page {
+        padding: 0 16mm;
+      }
+      .table {
+        margin: 0 -16mm;
+        height: 104mm;
+      }
+      .table::after {
+        left: 132mm;
+      }
+      .quoi {
+        position: absolute;
+        left: 14mm;
+        top: 14mm;
+        width: 112mm;
+      }
+      .club {
+        font-size: 16pt;
+        letter-spacing: 0.05em;
+        color: #dbe6fb;
+      }
+      h1 {
+        margin-top: 2mm;
+        font-size: 58pt;
+        line-height: 1;
+      }
+      .quoi h2 {
+        margin-top: 3mm;
+        font-size: 28pt;
+        line-height: 1.05;
+      }
+      .quoi p {
+        margin-top: 4.5mm;
+        font-size: 13pt;
+        line-height: 1.45;
+        color: #eaf0fd;
+      }
+      .vue {
+        display: block;
+        width: 100%;
+        border-radius: 3.6mm;
+        border: 0.9mm solid var(--nuit);
+        background: var(--nuit);
+      }
+      .une .vue {
+        position: absolute;
+        left: 143mm;
+        top: 12mm;
+        width: 52mm;
+        border-color: #fff;
+        z-index: 1;
+      }
+      .une h2.sec {
+        margin-top: 9mm;
+      }
+      h2.sec {
+        font-size: 23pt;
+        line-height: 1.05;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 9mm;
+      }
+      .liste {
+        margin: 2.5mm 0 0;
+        padding: 0;
+        list-style: none;
+        font-size: 12.2pt;
+        line-height: 1.42;
+        color: #26334f;
+      }
+      .liste li {
+        padding: 2.3mm 0;
+        border-bottom: 0.3mm solid var(--trait);
+      }
+      .liste b,
+      .cap b,
+      td b {
+        color: var(--nuit);
+      }
+      .tete {
+        padding: 12mm 0 3mm;
+        border-bottom: 1mm solid var(--table);
+      }
+      .tete h2 {
+        font-size: 32pt;
+        line-height: 1.05;
+      }
+      .tete p {
+        margin-top: 1.5mm;
+        font-size: 11.8pt;
+        line-height: 1.4;
+        color: var(--gris);
+      }
+      .pas {
+        display: grid;
+        grid-template-columns: 12mm 1fr;
+        column-gap: 3mm;
+        padding: 4.8mm 0;
+        border-bottom: 0.3mm solid var(--trait);
+      }
+      .num {
+        font-size: 36pt;
+        line-height: 0.95;
+        color: var(--action);
+      }
+      .pas h3,
+      .bloc h3 {
+        font-size: 18.5pt;
+        line-height: 1.1;
+      }
+      .pas p,
+      .bloc p {
+        margin-top: 1.2mm;
+        font-size: 12pt;
+        line-height: 1.42;
+        color: #26334f;
+      }
+      .ou {
+        color: var(--action) !important;
+        font-weight: 600;
+      }
+      table {
+        width: 100%;
+        margin-top: 2.5mm;
+        border-collapse: collapse;
+        font-size: 11.4pt;
+        line-height: 1.38;
+        color: #26334f;
+      }
+      td {
+        padding: 2mm 0;
+        border-bottom: 0.3mm solid var(--trait);
+        vertical-align: top;
+      }
+      td:first-child {
+        width: 47mm;
+        padding-right: 4mm;
+      }
+      .vues {
+        margin-top: 5mm;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 5mm;
+      }
+      .cap {
+        margin-top: 2mm;
+        font-size: 10.6pt;
+        line-height: 1.4;
+        color: #26334f;
+      }
+      .cap b {
+        display: block;
+        font-family: 'Barlow Condensed', sans-serif;
+        font-size: 15pt;
+        line-height: 1.12;
+        margin-bottom: 0.6mm;
+      }
+      .cadre {
+        margin-top: 6mm;
+        padding: 5mm 6mm;
+        border-radius: 3.5mm;
+        background: var(--fond);
+        display: grid;
+        grid-template-columns: 1fr 45mm;
+        gap: 7mm;
+        align-items: center;
+      }
+      .cadre .coupe {
+        height: 74mm;
+        overflow: hidden;
+        border-radius: 3mm;
+        border: 0.9mm solid var(--nuit);
+      }
+      .cadre .coupe img {
+        display: block;
+        width: 100%;
+        margin-top: -13mm;
+      }
+      .bloc + .bloc {
+        margin-top: 3mm;
+      }
+      .cadre .bloc p {
+        font-size: 11.3pt;
+      }
+      .sombre {
+        margin-top: 6mm;
+        padding: 5mm 6mm;
+        border-radius: 3.5mm;
+        background: var(--nuit);
+        color: #fff;
+      }
+      .sombre h3 {
+        font-size: 17pt;
+      }
+      .sombre p {
+        margin-top: 1mm;
+        font-size: 12pt;
+        line-height: 1.42;
+        color: #e3eafb;
+      }
+      .dense .liste {
+        font-size: 11.6pt;
+      }
+      .dense .liste li {
+        padding: 1.8mm 0;
+      }
+      .dense table {
+        font-size: 11pt;
+      }
+      .dense td {
+        padding: 1.6mm 0;
+      }
+      .dense .sombre {
+        margin-top: 5mm;
+        padding: 4mm 6mm;
+      }
+      footer {
+        position: absolute;
+        left: 16mm;
+        right: 16mm;
+        bottom: 8mm;
+        display: flex;
+        justify-content: space-between;
+        font-size: 9pt;
+        color: var(--gris);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page une">
+      <header class="table">
+        <div class="quoi">
+          <div class="club">CLUB</div>
+          <h1>PingMaster</h1>
+          <h2>Le guide du bureau</h2>
+          <p>Ce que l’application fait pour le club, ce qu’elle attend de toi, et où trouver chaque chose. Dix minutes de lecture.</p>
+        </div>
+        <img class="vue" src="VUE(accueil)" alt="" />
+      </header>
+      <h2 class="sec">Elle fait toute seule</h2>
+      <ul class="liste">
+        <li><b>Les données officielles.</b> Points, classements, résultats, poules et calendrier viennent de la FFTT, chaque jour.</li>
+        <li><b>Le brûlage.</b> Calculé d’après les feuilles de match officielles, pour chaque joueur.</li>
+        <li><b>Les rappels.</b> Disponibilités à donner 7 jours puis 3 jours avant un match, convocation la veille.</li>
+        <li><b>Les propositions d’équipes.</b> Une composition pour chaque rencontre à venir ; le capitaine décide.</li>
+      </ul>
+      <h2 class="sec">Elle attend du bureau</h2>
+      <ul class="liste">
+        <li><b>D’accueillir les membres.</b> Donner le code du club et valider les demandes : page 2.</li>
+        <li><b>De nommer les capitaines.</b> Ils font ensuite vivre le championnat : page 3.</li>
+        <li><b>D’y passer les informations.</b> Une annonce marquée « importante » arrive en notification chez tout le monde : page 4.</li>
+      </ul>
+      <footer><span>Gratuit, sans publicité. ADRESSE</span><span>1 / 4</span></footer>
+    </div>
+
+    <div class="page">
+      <div class="tete">
+        <h2>Faire entrer tout le monde</h2>
+        <p>La première semaine compte le plus : une demande validée le jour même, c’est un membre qui reste.</p>
+      </div>
+      <div class="pas">
+        <div class="num">1</div>
+        <div>
+          <h3>Faire passer l’invitation</h3>
+          <p>L’affiche dans la salle, le message dans le groupe WhatsApp, et le guide d’installation imprimé pour ceux qui préfèrent le papier. Le code du club se donne de vive voix ou dans le groupe des membres, jamais sur l’affiche.</p>
+        </div>
+      </div>
+      <div class="pas">
+        <div class="num">2</div>
+        <div>
+          <h3>Valider les demandes</h3>
+          <p>Chaque nouveau membre choisit son nom, ou celui de son enfant. Tu vérifies que c’est bien lui et tu touches « Valider » : ses matchs apparaissent. À regarder chaque jour au début.</p>
+          <p class="ou">Menu, Administration, Demandes</p>
+        </div>
+      </div>
+      <div class="pas">
+        <div class="num">3</div>
+        <div>
+          <h3>Nommer les capitaines</h3>
+          <p>Touche une équipe et choisis son capitaine parmi les comptes. Il voit les disponibilités, compose, convoque et saisit le résultat. Les joueurs de chaque équipe se choisissent dans sa page.</p>
+          <p class="ou">Menu, Championnat, Équipes</p>
+        </div>
+      </div>
+      <div class="pas">
+        <div class="num">4</div>
+        <div>
+          <h3>Donner les rôles</h3>
+          <p>Seul un administrateur les change. Il donne aussi un mot de passe temporaire à qui a oublié le sien.</p>
+          <p class="ou">Menu, Administration, Membres</p>
+          <table>
+            <tr><td><b>Membre</b></td><td>Répond pour lui et ses enfants, lit, écrit dans les discussions.</td></tr>
+            <tr><td><b>Entraîneur</b></td><td>En plus : présences, annonces, agenda, sondages et tournois.</td></tr>
+            <tr><td><b>Bureau</b></td><td>En plus : demandes, licenciés, championnat, groupes et dossiers d’inscription.</td></tr>
+            <tr><td><b>Admin</b></td><td>En plus : rôles, code du club, réglages, journal de sécurité et sauvegarde.</td></tr>
+          </table>
+        </div>
+      </div>
+      <footer><span>PingMaster, le guide du bureau</span><span>2 / 4</span></footer>
+    </div>
+
+    <div class="page">
+      <div class="tete">
+        <h2>Le championnat, de la dispo au résultat</h2>
+        <p>Tout est dans l’onglet Équipes, sous « Préparer les équipes », pour les capitaines et le bureau.</p>
+      </div>
+      <div class="vues">
+        <div>
+          <img class="vue" src="VUE(dispos)" alt="" />
+          <p class="cap"><b>1. Chacun répond</b>Une touche par journée, ou toute la phase d’un coup. « Réserve » : il vient s’il manque quelqu’un.</p>
+        </div>
+        <div>
+          <img class="vue" src="VUE(disponibles)" alt="" />
+          <p class="cap"><b>2. Tu vois qui est là</b>Les réponses de tout le club, et un bouton pour relancer ceux qui n’ont rien dit.</p>
+        </div>
+        <div>
+          <img class="vue" src="VUE(prevision)" alt="" />
+          <p class="cap"><b>3. L’app propose</b>Toutes les équipes, pour toutes les rencontres à venir. Garde-les en brouillon ou change-les.</p>
+        </div>
+        <div>
+          <img class="vue" src="VUE(match)" alt="" />
+          <p class="cap"><b>4. L’équipe se parle</b>Publier convoque les joueurs. Chaque match a sa discussion, chaque journée aussi.</p>
+        </div>
+      </div>
+      <div class="cadre">
+        <div>
+          <div class="bloc">
+            <h3>Lire le brûlage</h3>
+            <p>À côté du nom, en vert : les équipes où le joueur peut encore jouer. Barré : il ne peut plus. Dessous, l’équipe où il a joué à chaque journée.</p>
+          </div>
+          <div class="bloc">
+            <h3>Deux cas qui surprennent</h3>
+            <p><b>Équipe exempte :</b> les joueurs de la feuille envoyée comptent. Sans feuille au bout de huit jours, ce sont ceux de la journée d’avant.</p>
+            <p><b>Adversaire forfait :</b> les joueurs inscrits comptent comme s’ils avaient joué. L’application l’indique : « inscrit, sans jouer ».</p>
+          </div>
+        </div>
+        <div class="coupe"><img src="VUE(brulage)" alt="" /></div>
+      </div>
+      <footer><span>Captures d’écran : joueurs et rencontres inventés.</span><span>3 / 4</span></footer>
+    </div>
+
+    <div class="page dense">
+      <div class="tete">
+        <h2>Le reste de l’année</h2>
+        <p>Tout se trouve dans l’onglet Menu.</p>
+      </div>
+      <ul class="liste">
+        <li><b>Annonces, agenda, sondages.</b> Une information qui concerne tout le club, une date où dire « je viens », une question à trancher.</li>
+        <li><b>Suivi administratif.</b> Licence lue à la FFTT ; cotisation, attestation de santé et autorisation parentale à cocher. Un bouton relance les familles en retard.</li>
+        <li><b>Entraînements.</b> Les séances se créent d’après les groupes et créneaux ; une annulation prévient tout le groupe.</li>
+        <li><b>Tournois du club.</b> Inscriptions, poules, tables, tableau final et classement, sans papier.</li>
+        <li><b>Matériel et salle.</b> Table abîmée, balles à racheter, salle ouverte ou fermée : chacun le signale.</li>
+        <li><b>Critérium fédéral et fiches FFTT des joueurs.</b> Tenus à jour tout seuls, et ouverts à tous, même sans compte.</li>
+      </ul>
+      <h2 class="sec" style="margin-top: 6mm">Qui voit quoi</h2>
+      <table>
+        <tr><td><b>Disponibilités</b></td><td>L’intéressé, les capitaines et le bureau.</td></tr>
+        <tr><td><b>Motif d’une absence</b></td><td>L’intéressé, ses parents et l’encadrement. Jamais dans une notification.</td></tr>
+        <tr><td><b>Dossier d’inscription</b></td><td>L’intéressé, ses parents et le bureau. Des cases cochées, aucun document médical.</td></tr>
+        <tr><td><b>Numéro de téléphone</b></td><td>Les membres, seulement si la personne a choisi de figurer dans l’annuaire.</td></tr>
+        <tr><td><b>Messages privés</b></td><td>Les deux personnes, et personne d’autre. Réservés aux adultes.</td></tr>
+        <tr><td><b>Photos</b></td><td>Les membres connectés. L’app rappelle avant l’envoi qui n’a pas donné son accord.</td></tr>
+        <tr><td><b>Points et résultats</b></td><td>Tout le monde : ce sont les données publiques de la FFTT, sans numéro de licence.</td></tr>
+      </table>
+      <div class="sombre">
+        <h3>Une question, une idée, un souci ?</h3>
+        <p>Gabriel Morin développe l’application bénévolement pour le club : écris-lui dans PingMasterCONTACT. Chaque remarque du terrain l’améliore.</p>
+      </div>
+      <footer><span>PingMaster, le guide du bureau</span><span>4 / 4</span></footer>
+    </div>
+  </body>
+</html>
