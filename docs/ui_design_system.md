@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Dossier source** | `src/mobile-app` |
 | **Technologies** | React Native 0.81 · Expo SDK 54 · Expo Router 6 · TypeScript 5.9 · Reanimated 4 |
-| **Dernière mise à jour** | 22 décembre 2026 (lot 14) |
+| **Dernière mise à jour** | 23 décembre 2026 (lot 15) |
 
 Une seule idée tient toute l'application : **la table et la balle**. Un match se lit toujours sur une table vue de
 dessus, chaque camp de son côté du filet ; la **balle dorée** veut dire « c'est à toi ». Tout le reste est calme :
@@ -107,9 +107,8 @@ coupe les déplacements.
 | Brique | Rôle |
 | :--- | :--- |
 | `Screen`, `Header` | Écran et ses marges de sécurité ; titre, sous-titre, boutons à droite, retour (ou « Accueil » quand la page s'ouvre depuis un lien partagé). |
-| `MatchTable`, `Board` | La table vue de dessus : deux camps (`nom`, `big`, `sub`), la balle d'un côté ; `Board` seul pour y poser autre chose (score en direct, connexion). |
-| `TableSwitch` | Choix entre deux vues dessiné comme une table (Mes équipes, Tout le club). |
-| `Section`, `Group`, `List`, `Row`, `edge` | Titre et lien « Tout voir » ; section et sa liste ; carte de lignes ; ligne (icône neutre facultative, libellé, précision, élément à droite) ; la même carte dessinée ligne par ligne dans une `FlatList`. |
+| `MatchTable`, `Board` | La table vue de dessus : deux camps (`nom`, `big`, `sub`), la balle d'un côté ; `Board` seul pour y poser autre chose (score en direct). |
+| `Section`, `Group`, `List`, `Row`, `edge` | Titre et lien « Tout voir » ; section et sa liste ; carte de lignes ; ligne (icône neutre facultative, libellé, précision, élément à droite) ; la même carte dessinée ligne par ligne dans une `FlatList`. `edge` écrit toutes ses bordures, même nulles, et une liste filtrée garde `removeClippedSubviews={false}` : sans cela, Android n'affiche que le fond des lignes. |
 | `Fold` | Partie repliée d'une liste (Confidentialité). |
 | `PersonRow`, `Avatar` | Ligne d'une personne. |
 | `DateTile` | Jour, quantième et mois d'une ligne datée ; « auj. » en or. |
@@ -117,7 +116,8 @@ coupe les déplacements.
 | `Btn`, `IconBtn`, `Fab` | Bouton (`primary`, `secondary`, `ghost`, `danger` ; 38, 48 ou 56 px), bouton rond, bouton flottant. |
 | `Chip`, `Chips`, `ChipBar`, `Segmented`, `Toggle` | Choix, filtres (repliés ou défilants), onglets d'un écran, interrupteur. |
 | `Badge`, `Dot`, `Ball` | État en un mot, point de couleur, « à toi ». |
-| `Input`, `SearchInput`, `MdpInput` | Champs. |
+| `Input`, `SearchInput`, `MdpInput` | Champs ; `err` écrit l'erreur sous le champ, en rouge. |
+| `Check` | Case à cocher en toutes lettres (dossier, consentement, moments d'une dispo). |
 | `Card`, `Sheet`, `Notice` | Carte, panneau du bas, message d'information ou d'erreur. |
 | `Empty`, `Loader`, `LoadState`, `pull` | Vide, chargement, erreur avec « Réessayer », tirer pour rafraîchir. |
 
@@ -131,19 +131,21 @@ coupe les déplacements.
 | :--- | :--- | :--- |
 | Accueil | `(tabs)/index.tsx` | Dans l'ordre : « À toi de jouer » (réponses attendues), prochaine rencontre sur la table avec les réponses, entraînement du jour et salle, annonces, « Nos équipes » (place, points, goal-average), points FFTT du mois, critérium, sondages. Un bloc vide n'apparaît pas. |
 | Séances | `(tabs)/seances.tsx` | À venir et passées, par mois ; présence en un geste. |
-| Équipes | `(tabs)/equipes.tsx` | Mes équipes ou tout le club : place, points, goal-average, prochaine rencontre. |
+| Équipes | `(tabs)/equipes.tsx` | Phase à jouer d'abord : mes convocations, mes disponibilités, « Préparer les équipes » (capitaines et bureau), puis chaque équipe : place, points, goal-average, prochaine rencontre. |
 | Stats | `(tabs)/stats.tsx` | Classement interne : points, progression, assiduité ; filtres. |
 | Menu | `(tabs)/menu.tsx` | Mon profil, « La vie du club », « Jouer », « Gérer le club » (selon le rôle), Réglages et aide. |
 | Réglages | `reglages.tsx` | Notifications, compte et sécurité, messages privés, vibrations, mise à jour. |
 | Annonces, Agenda | `actus.tsx`, `agenda.tsx` | Fil complet ; événements par type, à venir et passés. |
-| Discussion | `chat.tsx`, `canal/[id].tsx` | Canaux du club et messages privés ; une conversation. |
-| Équipe, match, composition | `equipe/[id].tsx`, `rencontre/[id].tsx`, `compo/[id].tsx` | Poule et calendrier ; réponses, équipe, covoiturage, salle, feuille de rencontre ; composition et alertes. |
+| Discussion | `chat.tsx`, `canal/[id].tsx` | Matchs proches, canaux du club, messages privés ; une conversation. |
+| Équipe, match, composition | `equipe/[id].tsx`, `rencontre/[id].tsx`, `compo/[id].tsx` | Poule, calendrier et équipes ouvertes à chaque joueur ; réponses, discussion, équipe, covoiturage, salle, feuille de rencontre ; composition et alertes. |
+| Préparer les équipes | `prevision.tsx`, `disponibles.tsx`, `brulage.tsx` | Équipes proposées par journée ou par joueur ; réponses de tout le club et relance ; équipes où chacun peut encore jouer. |
 | Fiche d'un joueur | `joueur/[id].tsx` | Points, présences, tournois, face-à-face, lien vers la fiche FFTT. |
 | Pages de la FFTT, **sans compte** | `public/…` | Joueurs, fiche d'un joueur (Points, Saison, Parties), « Prévoir un match » (`duel.tsx`), équipes, adversaire, feuille d'une rencontre, bilans, club en chiffres, critérium. |
 | Jeu | `scoreboard.tsx`, `tournoi.tsx`, `tournoi/[id].tsx`, `analyse.tsx` | Score en direct ; tournois internes ; analyse vidéo (web). |
 | Tenues | `tenues.tsx`, `studio.tsx` | Tenues du club et créations de l'appareil ; studio où la tenue tourne sous le doigt. |
-| Capitaines et bureau | `dispos.tsx`, `brulage.tsx`, `championnat.tsx`, `assiduite.tsx`, `groupes.tsx`, `dossiers.tsx`, `admin.tsx`, `securite.tsx` | Gestion. |
-| Compte | `bienvenue.tsx`, `qui.tsx`, `compte.tsx`, `mdp.tsx`, `notifications.tsx`, `confidentialite.tsx`, `installer.tsx`, `nouveautes.tsx` | Connexion, rattachement, profil, notifications, données personnelles, installation, nouveautés. |
+| Mes disponibilités | `dispos.tsx` | Une réponse par journée (`DispoTiles`), détails, toute la phase d'un coup. |
+| Bureau | `championnat.tsx`, `assiduite.tsx`, `groupes.tsx`, `dossiers.tsx`, `admin.tsx`, `securite.tsx` | Gestion. |
+| Compte | `bienvenue.tsx`, `connexion.tsx`, `inscription.tsx`, `qui.tsx`, `compte.tsx`, `mdp.tsx`, `notifications.tsx`, `confidentialite.tsx`, `installer.tsx`, `nouveautes.tsx` | Première page (deux portes), connexion, inscription, rattachement, profil, notifications, données personnelles, installation dessinée étape par étape, nouveautés. |
 | Adresse inconnue | `+not-found.tsx` | « Page introuvable ». |
 
 `_layout.tsx` protège les écrans du club (`Stack.Protected`) ; les pages de la FFTT, l'analyse vidéo, l'installation et
@@ -156,8 +158,8 @@ permises par `utils/push.ts` (`isSafeLink`) : **y ajouter toute nouvelle destina
 
 | Dossier | Composants marquants |
 | :--- | :--- |
-| `club/` | `Todos` (à toi de jouer), `PostCard` et `PostLine`, `EventRow`, `SalleCard`, `PointsCard`, `PtsLine` (courbe des points), `MonthBars`, `StatTile` (`StatGrid`), `CanalRow`, `ContactSheet`, `Bubble`, `PlayerPicker`, `NewsSheet`. |
-| `equipes/` | `MatchHero` (prochaine rencontre), `Bilan` (place, points, goal-average, bilan), `ClubTable`, `PouleTable` (règle qui départage les ex æquo), `RencontreRow`, `Reponses`, `AlertesBox`. |
+| `club/` | `Todos` (à toi de jouer), `PostCard` et `PostLine`, `EventRow`, `SalleCard`, `PointsCard`, `PtsLine` (courbe des points), `MonthBars`, `StatTile` (`StatGrid`), `CanalRow`, `ContactSheet`, `Bubble`, `PlayerPicker`, `NewsSheet`, `MajCard` (nouvelle version prête), `EtapeInstall` (étape dessinée, la balle sur ce qu'il faut toucher). |
+| `equipes/` | `MatchHero` (prochaine rencontre), `Bilan` (place, points, goal-average, bilan), `ClubTable`, `PouleTable` (règle qui départage les ex æquo), `RencontreRow`, `Reponses`, `AlertesBox`, `DispoTiles` (les quatre réponses, partout les mêmes), `DispoSheets`, `Ouvertes` (en vert, les équipes où il peut jouer ; barré, il ne peut pas ; cerné, la sienne), `BrulageViews`, `PrevisionViews`. |
 | `fftt/` | `FichePoints`, `FicheSaison`, `Forme` (forme, bête noire, favori, bilan par niveau), `CountBars`, `ChoixJoueur`, `Source`. |
 | `tournoi/` | `TournoiRow`, `Inscrits`, `AddBar`, `PoolCard`, `MatchRow`, `BracketView`, `TableauView`, `TablesView` (appel des matchs), `ScoreModal` (score sur la table), `Classement`, `PalmaresSheet`. |
 | `traceur/` | `Traceur.web` (calage, analyse, relecture), `Resultats`, `Echanges` (fin probable du point), `Schemas`, `Guide`. |
@@ -175,7 +177,8 @@ valeur au toucher. Dessinés avec `View` ou `react-native-svg`, sans bibliothèq
 src/mobile-app/
 ├── app/            Écrans (routage par fichiers Expo Router)
 ├── components/     ui/ (briques), puis un dossier par domaine
-├── constants/      theme.ts (jetons), config.ts (adresse de l'API), nouveautes.ts (« Quoi de neuf »)
+├── constants/      theme.ts (jetons), config.ts (adresse de l'API), nouveautes.ts (« Quoi de neuf »),
+│                   installation.ts (étapes de la page /installer, de l'affiche et du guide)
 ├── hooks/          Logique et appels au serveur (useApi, useSession, useAccueil, useEquipes, useCanaux, usePrives…)
 ├── types/          Types partagés, alignés sur l'API
 └── utils/          Formats (fmt.ts), vibration, jeton de session, rôles, confirmations, notifications, fichiers,

@@ -2,6 +2,62 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.18.0] — Lot 15 : disponibilités, équipes proposées, brûlage, discussions des matchs, installation — 2026-12-23
+
+**Une migration automatique (15) ; un nouvel APK, sans module natif de plus**, à mettre sur Drive avant d'inviter le club :
+l'APK partagé jusqu'ici ne permet pas de créer un compte à son premier lancement. Ordre : push (API et site), `eas update`,
+puis l'APK. Demandes, choix, causes, règles et essais : `docs/plan/18-plan-lot15.md`.
+
+### Corrigé
+- **Premier lancement** : l'APK partagé contenait la version du 8 novembre, où toute requête échouait ; la dernière version
+  n'arrivait qu'au lancement suivant. L'application l'attend maintenant quelques secondes avant d'afficher quoi que ce soit
+  (25 s au plus, rien hors connexion), et propose de redémarrer quand une nouvelle version est prête.
+- **Page d'accueil sans compte** refaite : « Créer mon compte », « J'ai déjà un compte », chacun sur sa page. Mot de passe demandé
+  deux fois, erreur écrite sous le champ concerné. Les nouveautés ne recouvrent plus les premiers pas d'un nouveau membre, qui
+  trouve son nom en tête de la liste des licenciés.
+- **Brûlage** : un joueur ne compte que pour une équipe par journée (règlements sportifs, II.112.1). Quand une équipe était
+  exempte ou gagnait par forfait sans feuille, ses joueurs de la journée précédente étaient recomptés même s'ils avaient joué
+  ailleurs. Un joueur inscrit sans avoir joué (adversaire forfait) est montré comme tel. Tant qu'une feuille officielle manque,
+  le tableau le dit et se complète seul.
+- **Suivi administratif** : sur Android, la recherche ne laissait parfois que le fond bleu de la ligne. Même correction dans
+  toutes les longues listes. Page refaite : recherche sur tous les dossiers, cases à cocher, « Reste 3 ».
+- Résultat officiel d'une rencontre gagnée par forfait : issue et joueurs lus sur la feuille.
+
+### Disponibilités
+- Quatrième réponse, **« En réserve »** : le joueur vient s'il manque quelqu'un. Moments de la journée où il n'est pas libre,
+  voiture, mot aux capitaines ; même réponse pour toute la phase d'un coup.
+- **« Qui est disponible ? »** (capitaines et bureau) : réponses de tout le club, journée par journée, équipes où chacun peut
+  encore jouer, réponse notée à la place d'un joueur, relance par notification une fois par jour.
+- Rappels à J-7 et J-3 : aussi aux joueurs qu'aucun effectif ne compte mais qui ont joué dans la phase.
+
+### Équipes proposées (capitaines et bureau)
+- Une composition pour **chaque rencontre à venir**, toutes équipes ensemble : disponibilités, brûlage d'une journée sur l'autre,
+  équipe habituelle, niveau, temps de jeu, règles de l'app. Deux façons : équipes habituelles, ou les plus forts d'abord.
+- Par journée (joueurs, remplaçants à appeler, places vides) ou par joueur (son équipe à chaque journée). « Garder en brouillon »
+  enregistre sans prévenir personne ; le capitaine publie. Sans calendrier : équipes de départ de la phase suivante.
+- Composition d'une rencontre : équipes encore ouvertes à chaque joueur, match qui le brûlerait, joueurs qui ne peuvent pas jouer
+  à part ; « Proposer une composition » suit le même calcul.
+
+### Discussions
+- Une discussion par **match** et une par **journée**, pour les joueurs concernés, leurs parents, les capitaines et le bureau ; la
+  prochaine journée est toujours dans la liste. Messages effacés au bout d'un an.
+
+### Entre deux phases
+- Dès que la FFTT publie le calendrier de la phase 2, accueil, équipes, disponibilités et brûlage s'ouvrent sur elle ; l'accueil
+  garde les places de la phase finie jusqu'en janvier.
+- Sans effectif choisi par le bureau, l'équipe d'un joueur est celle où il joue d'habitude, d'après les feuilles officielles.
+
+### Installation
+- Page `/installer` refaite : étapes dessinées, la balle sur le bouton à toucher, « Ça ne marche pas ? » (Samsung, WhatsApp,
+  place insuffisante…), installation sans fichier depuis Chrome. L'APK se télécharge directement, sans la page de Google Drive.
+- Affiche refaite, **guide d'installation** et **guide du bureau** de quatre pages, produits par `docs/diffusion/affiche.js` à partir
+  des mêmes étapes que la page. Aperçu du lien dans WhatsApp.
+
+### API
+- Nouvelles routes : `GET /championnat/dispos`, `POST /championnat/dispos/relance`, `GET /championnat/prevision`,
+  `POST /championnat/prevision/brouillons`, `PUT /dispos/phase`, `GET /rencontres/{id}/discussions`. `GET /canaux?matchs=true` pour
+  les discussions des matchs. Tâche quotidienne : `prives_effaces` devient `messages_effaces`.
+
 ## [1.17.3] — Montée de version du serveur, analyse vidéo réglée sur de vrais matchs — 2026-12-22
 
 **Pas de nouvel APK, pas de migration.**

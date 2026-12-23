@@ -1,6 +1,6 @@
 # Documentation de PingMaster
 
-Index des documents du projet. Dernière mise à jour : 22 décembre 2026 (API 1.17.3, application 1.2.0 mise à jour par `eas update` ; lots 10 à 14 : données de la FFTT, refonte visuelle, analyse des matchs, messages privés).
+Index des documents du projet. Dernière mise à jour : 23 décembre 2026 (API 1.18.0, application 1.2.0 mise à jour par `eas update` ; lot 15 : disponibilités, équipes proposées, brûlage, discussions des matchs, installation).
 
 ## Présentation du projet (grand public)
 
@@ -39,6 +39,7 @@ Index des documents du projet. Dernière mise à jour : 22 décembre 2026 (API 1
 | [plan/15-plan-lot12.md](plan/15-plan-lot12.md) | Lot 12 : données de la FFTT (critérium fédéral) |
 | [plan/16-plan-lot13.md](plan/16-plan-lot13.md) | Lot 13 : données de la FFTT (tout le reste de l'API) |
 | [plan/17-plan-lot14.md](plan/17-plan-lot14.md) | Lot 14 : refonte visuelle, analyse des matchs, messages privés ; audit des demandes d'origine |
+| [plan/18-plan-lot15.md](plan/18-plan-lot15.md) | Lot 15 : premiers retours du club (disponibilités, équipes proposées, brûlage, discussions des matchs, installation) |
 
 ## Accès à l'API FFTT
 
@@ -46,7 +47,14 @@ Habilitation accordée au club du 15 décembre 2026 au 15 décembre 2028, pour 1
 
 ## Diffusion
 
-`PingMaster-affiche.pdf` (affiche A4 avec QR code, générée par `diffusion/affiche.js`) et `PingMaster.apk` (application Android) : fichiers locaux, non versionnés.
+Fichiers locaux, non versionnés. Les trois premiers sont produits par `node docs/diffusion/affiche.js docs`, à partir des mêmes étapes que la page `/installer` (`src/mobile-app/constants/installation.ts`).
+
+| Fichier | Pour qui |
+| :--- | :--- |
+| `PingMaster-affiche-installer.pdf` et `.png` | L'affiche A4 de la salle, avec QR code ; l'image pour le groupe WhatsApp |
+| `PingMaster-guide-installation.pdf` | Ceux qui préfèrent le papier : Android, iPhone, compte, en quatre pages |
+| `PingMaster-guide-bureau.pdf` | Le président, le bureau et les capitaines (adresse de contact : variable `PM_CONTACT`) |
+| `PingMaster.apk` | L'application Android partagée sur Google Drive |
 
 ## Archives
 

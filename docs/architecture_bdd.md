@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT et son cache), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT), `src/backend/import_licencies.py` (lecture des fichiers de licenciés), `src/backend/championnat.py` (règles de qualification du championnat, rappels), `src/backend/canaux.py` (canaux et messages privés), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place) |
 | **Moteurs** | PostgreSQL en production (Neon.tech) · SQLite en développement local |
-| **Dernière mise à jour** | 22 décembre 2026 (lot 14, migration 14) |
+| **Dernière mise à jour** | 23 décembre 2026 (lot 15, migration 15) |
 
 ## Sommaire
 
@@ -93,6 +93,7 @@ La fonction `initialiser_db()` est appelée au **démarrage de l'API** (gestionn
 | 12 | `securite` | Audit de sécurité : table `journal_securite` (index `idx_journal_securite_le`) ; colonne `utilisateurs.mdp_temp_expire` (les mots de passe temporaires en cours reçoivent 72 h à partir de la mise à niveau). |
 | 13 | `fftt` | Lot 10 : tables `fftt_cache` et `reglages`. Les points viennent désormais de la seule API de la FFTT (CGU, art. 4.1) : **`joueurs.points` est mis à `NULL` et `points_historique` vidée**. Seule migration qui efface des données : des points recopiés d'un fichier, que la FFTT redonne. |
 | 14 | `messages_prives` | Lot 14 : table `blocages` ; colonnes `canaux.membre1_id` et `membre2_id` (`NULL` : canal du club), `utilisateurs.prive` (défaut `1`). Le titre des tours du critérium déjà dans l'agenda suit le nouveau libellé (« Critérium fédéral, tour 2 » : `criterium.py` retrouve l'événement par son titre). Ajouts seulement. |
+| 15 | `disponibilites` | Lot 15 : colonnes `disponibilites.sauf` (moments où le joueur n'est pas libre) et `disponibilites.voiture` (défaut `0`). Ajouts seulement ; le nouveau statut `reserve` n'a besoin d'aucun changement. |
 
 La base de production, déjà en lot 1 (`[1, 2]`), ne reçoit que la migration 3 au premier démarrage de l'API 1.3.0. Une base plus ancienne (sans `schema_version`) passe par les migrations 1, 2 et 3. Dans les deux cas, `schema_version` contient ensuite `[1, 2, 3]`. Pour le lot 1, une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). Pour le lot 2, une nouvelle copie de cette base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 3 : `[1, 2, 3]`, mêmes comptages de lignes dans les 9 tables d'origine, licences conservées, `points_historique.points` en double précision. `tests/test_api.py` vérifie ces passages sur chaque moteur lorsqu'il démarre sur une base vide : base « socle » avec des données anciennes → migrations 1 et 2 (`[1, 2]`), puis joueurs écrits avec l'ancien vocabulaire → migration 3, lancée deux fois de suite (`[1, 2, 3]`, lignes conservées, licences vides à `NULL`, nouveau vocabulaire, rattachement au club 1 des messages d'autres `club_id` et sans `club_id`).
 
@@ -106,7 +107,7 @@ Pour le lot 7, une copie PostgreSQL de la base de référence a été migrée de
 
 Pour le lot 10, la migration 13 n'utilise que du SQL commun aux deux moteurs (`CREATE TABLE IF NOT EXISTS`, `UPDATE`, `DELETE`) et les écritures du cache `INSERT … ON CONFLICT (cle) DO UPDATE … excluded` (SQLite 3.24 et plus, PostgreSQL) ; `tests/test_api.py` vérifie, après migration, qu'aucun point n'est enregistré et que `points_historique` reste vide. La production (`[1 … 12]`) ne reçoit que la migration 13.
 
-Pour le lot 14, la migration 14 n'utilise aussi que du SQL commun (`ajouter_colonne`, `CREATE TABLE IF NOT EXISTS`, `UPDATE … REPLACE`) ; `tests/test_api.py` vérifie les colonnes, le rejeu sans effet et le titre des tours. La production (`[1 … 13]`) ne reçoit que la migration 14. Depuis le lot 13, l'intégration continue (`.github/workflows/verifications.yml`) rejoue toute la suite sur SQLite et sur PostgreSQL 17 à chaque push.
+Pour le lot 14, la migration 14 n'utilise aussi que du SQL commun (`ajouter_colonne`, `CREATE TABLE IF NOT EXISTS`, `UPDATE … REPLACE`) ; `tests/test_api.py` vérifie les colonnes, le rejeu sans effet et le titre des tours. La production (`[1 … 13]`) ne reçoit que la migration 14. Pour le lot 15, la migration 15 ajoute deux colonnes (`ajouter_colonne`) ; la production (`[1 … 14]`) ne reçoit qu'elle. Depuis le lot 13, l'intégration continue (`.github/workflows/verifications.yml`) rejoue toute la suite sur SQLite et sur PostgreSQL 17 à chaque push.
 
 Pour une nouvelle migration : ajouter `(N, "nom", fonction)` en fin de liste, sans jamais modifier une migration déjà livrée. Outils disponibles : `colonnes(cursor, table)` (noms des colonnes existantes) et `ajouter_colonne(cursor, table, "nom TYPE DEFAULT ...")` (sans effet si la colonne existe). Ne jamais écrire de « ? » littéral dans le texte SQL (converti en paramètre sous PostgreSQL).
 
@@ -408,8 +409,9 @@ qui reste celui du capitaine. Lieu, adresse, compte rendu, composition et JA ne 
 
 ### `disponibilites` — dispos par journée (migration 6)
 
-Clé primaire (`joueur_id`, `saison`, `phase`, `journee`) ; `statut` : `dispo`, `incertain`, `indispo` ; `commentaire` (200
-caractères, visible des capitaines et du bureau) ; `maj_par` (compte qui a répondu, `NULL` après suppression) ; `maj_le`.
+Clé primaire (`joueur_id`, `saison`, `phase`, `journee`) ; `statut` : `dispo`, `reserve` (vient s'il manque quelqu'un), `incertain`,
+`indispo` ; `sauf` (migration 15) : moments où il n'est pas libre, séparés par des virgules (`sam-ap,dim-ma`) ; `voiture` 0/1
+(migration 15) ; `commentaire` (200 caractères, visible des capitaines et du bureau) ; `maj_par` (compte qui a répondu, `NULL` après suppression) ; `maj_le`.
 Une dispo vaut pour toutes les équipes de la journée.
 
 ### `compositions` — joueurs alignés et convocations (migration 6)
@@ -568,6 +570,8 @@ Index `idx_messages_club (club_id, id)` et `idx_messages_canal (canal_id, id)` p
 
 **Conversations privées (migration 14)** : un canal à deux membres, `membre1_id` et `membre2_id` → `utilisateurs` (`NULL` pour les canaux du club), de code `prive:{id}-{id}` (le plus petit identifiant d'abord) et de nom vide. Ouverte entre deux adultes seulement (`canaux._adultes`) ; lue de ses deux membres seuls, ni modérée ni sauvegardée ; messages effacés après un an par la tâche quotidienne ; tout est effacé avec l'un des deux comptes.
 
+**Discussions des matchs (lot 15, sans migration)** : `match:{rencontre}` et `journee:{saison}:{phase}:{journée}`, créées à la première lecture. Membres déduits de l'effectif (à défaut, des feuilles de match), des convocations et des disponibilités (`canaux._journee`). Supprimées avec la rencontre ; messages effacés après un an par la tâche quotidienne.
+
 ### `blocages` — comptes dont on ne veut plus de message privé (migration 14)
 
 Clé primaire (`utilisateur_id`, `bloque_id`) → `utilisateurs` ; `le` (ISO UTC). Un blocage ferme la conversation dans les deux sens, sans que l'autre en soit averti ; effacé avec l'un des deux comptes.
@@ -696,7 +700,7 @@ Variables d'environnement (Render) :
 | Données publiques de la FFTT (licenciés du club et leurs points, rangs, points par phase, parties de la saison ; critérium fédéral : classements et parties des groupes des joueurs du club) | `fftt_cache` (24 h au plus) | Classement du club, fiches FFTT, pages publiques « Joueurs du club », « Équipes », « Critérium fédéral ». L'analyse d'un joueur (forme, bête noire) et l'estimation d'un match sont calculées à l'affichage, jamais enregistrées |
 | Comptes chiffrés de chaque import et compte auteur | `imports` | Suivi des imports par le bureau (« dernier import ») |
 | Groupes d'entraînement, présences aux séances, absences prévenues et leur motif | `joueur_groupes`, `presences` | Organisation des entraînements, suivi de l'assiduité par l'encadrement |
-| Équipes, disponibilités (et leur mot), compositions et réponses aux convocations, résultats | `equipe_joueurs`, `disponibilites`, `compositions`, `rencontres` | Organisation du championnat par équipes |
+| Équipes, disponibilités (moments, voiture, mot), compositions et réponses aux convocations, résultats | `equipe_joueurs`, `disponibilites`, `compositions`, `rencontres` | Organisation du championnat par équipes |
 | Statuts « compte comme étranger » et « muté » | `joueurs` | Contrôles réglementaires du championnat (bureau et capitaines seulement) |
 | Voitures proposées et passagers | `covoiturages`, `passagers` | Déplacements aux rencontres |
 | Grade d'arbitre ou de juge-arbitre | `officiels` | Désignation du juge-arbitre des rencontres à domicile |

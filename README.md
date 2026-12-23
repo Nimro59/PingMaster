@@ -6,7 +6,7 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 
 | | |
 | :--- | :--- |
-| **Version** | API 1.17.3, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
+| **Version** | API 1.18.0, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
 | **Plateformes** | Android (APK) · iPhone et ordinateur par la version web installable |
 | **Statut** | En production pour le J.S. Ouroux TT depuis novembre 2026 |
 
@@ -19,9 +19,9 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 | **Comptes et rôles** | Inscription avec le code du club, rôles membre / entraîneur / bureau / admin, rattachement des parents à leurs enfants validé par le bureau, suppression du compte |
 | **Licenciés et classement** | Effectif importé par le bureau depuis le fichier du club (aperçu avant toute modification), classement du club par points officiels, fiche joueur (points, progression, forme, bête noire, assiduité, équipes, tournois) |
 | **Entraînements** | Groupes et créneaux, séances générées, « je suis là » et absences prévenues, vue de l'entraîneur, statistiques d'assiduité, export |
-| **Championnat par équipes** | Équipes, calendrier, résultats et classements repris de la FFTT (goal-average, règle qui départage les ex æquo), disponibilités, compositions avec contrôles réglementaires, tableau du brûlage, convocations, covoiturage, feuille de rencontre à remplir (.xlsx) |
+| **Championnat par équipes** | Équipes, calendrier, résultats et classements repris de la FFTT (goal-average, règle qui départage les ex æquo), disponibilités (dont « en réserve ») et relance, équipes proposées pour toutes les rencontres à venir, contrôles réglementaires, brûlage et équipes encore ouvertes à chacun, convocations, covoiturage, feuille de rencontre à remplir (.xlsx) |
 | **Tournois internes** | Poules, tableaux à places, consolante, simple ou double, handicap, appel des matchs et attribution des tables, palmarès |
-| **Vie du club** | Accueil qui montre d'abord ce qui attend une réponse, annonces par catégorie, agenda avec réponses, discussion par canaux, messages privés entre adultes, photos, sondages, documents, droit à l'image, suivi administratif, tenues du club, signalements, salle ouverte |
+| **Vie du club** | Accueil qui montre d'abord ce qui attend une réponse, annonces par catégorie, agenda avec réponses, discussion par match, par équipe et pour tout le club, messages privés entre adultes, photos, sondages, documents, droit à l'image, suivi administratif, tenues du club, signalements, salle ouverte |
 | **Notifications** | Android et navigateur (iPhone compris), par catégorie |
 | **Direct et analyse vidéo** | Scores en direct ; analyse d'une vidéo dans le navigateur : vitesse et effet de la balle, rebonds, fin probable du point |
 | **Données FFTT** | Pages publiques, sans compte et limitées au club : joueurs et fiches, équipes et feuilles de match, critérium fédéral, club en chiffres, « Prévoir un match ». API fédérale Smartping 2.0, accès accordé au club du 15/12/2026 au 15/12/2028 |
@@ -57,6 +57,7 @@ PingMaster/
     │   ├── protections.py     En-têtes de sécurité, CORS, débit et taille des requêtes
     │   ├── comptes.py         Profil « Moi », club, rattachements, visibilité des fiches des joueurs
     │   ├── championnat.py     Règles du championnat : brûlage, contrôles des compositions, rappels
+    │   ├── prevision.py       Équipes proposées pour les rencontres à venir
     │   ├── smartping.py       Accès à l'API de la FFTT : signature, cache de 24 h au plus, plafond d'appels
     │   ├── fftt.py            Catégories, types de licence, phases, fiche FFTT et analyse d'un joueur
     │   ├── equipes_fftt.py    Équipes, poules et feuilles de match de la FFTT ; criterium.py : critérium fédéral
@@ -140,7 +141,7 @@ L'application utilise l'API de production (`src/mobile-app/constants/config.ts`)
 ### 3. Vérifications
 
 ```bash
-# API : scénario de test complet (plus de 8 300 vérifications), sur une base NEUVE
+# API : scénario de test complet (plus de 8 400 vérifications), sur une base NEUVE
 cd src/backend
 pip install httpx
 python tests/test_api.py           # SQLite : base temporaire créée pour l'occasion
