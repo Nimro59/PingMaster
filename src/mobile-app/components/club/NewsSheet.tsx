@@ -9,7 +9,8 @@ import { NOUVEAUTES, type Nouveaute } from '@/constants/nouveautes';
 
 const VU = 'nouveautes_vues';
 
-// Shown once per new entry, on this phone only: a convenience, nothing to keep on the server.
+// Shown once per new entry, on this phone only: a convenience, nothing to keep on the server. Someone who has just joined
+// has nothing to catch up on: he only sees the entries that come after.
 export function NewsSheet() {
   const router = useRouter();
   const last = NOUVEAUTES[0];
@@ -17,7 +18,10 @@ export function NewsSheet() {
 
   useEffect(() => {
     AsyncStorage.getItem(VU).then(
-      v => v !== last.cle && setOpen(true),
+      v => {
+        if (v === null) AsyncStorage.setItem(VU, last.cle).catch(() => {});
+        else if (v !== last.cle) setOpen(true);
+      },
       () => {},
     );
   }, [last.cle]);

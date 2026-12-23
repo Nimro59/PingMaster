@@ -90,6 +90,7 @@ export default function JoueursPublics() {
       <FlatList
         data={list}
         keyExtractor={p => p.id}
+        removeClippedSubviews={false}
         renderItem={renderRow}
         ListHeaderComponent={head}
         ListEmptyComponent={empty}

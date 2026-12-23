@@ -33,6 +33,7 @@ export function MembresTab({ m, q, onQ }: Props) {
       <FlatList
         data={m.rows}
         keyExtractor={c => c.id.toString()}
+        removeClippedSubviews={false}
         renderItem={({ item, index }) => (
           <View style={edge(index, m.rows.length)}>
             <CompteRow c={item} isMe={item.id === m.meId} onPress={() => setSel(item.id)} />

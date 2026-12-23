@@ -99,6 +99,7 @@ export function LicenciesTab(p: Props) {
       <FlatList
         data={rows}
         keyExtractor={l => l.id.toString()}
+        removeClippedSubviews={false}
         renderItem={({ item, index }) => (
           <View style={edge(index, rows.length)}>
             <LicRow l={item} onPress={() => openFiche(item.id)} />

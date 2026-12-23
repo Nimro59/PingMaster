@@ -75,6 +75,7 @@ export default function QuiScreen() {
           data={rows}
           keyExtractor={j => j.id.toString()}
           extraData={{ picks, mine, canMoi }}
+          removeClippedSubviews={false}
           renderItem={({ item, index }) => (
             <View style={edge(index, rows.length)}>
               <JoueurRow j={item} lien={lienOf(item.id)} pick={pickOf(item.id)} canMoi={canMoi} onPick={toggle} />

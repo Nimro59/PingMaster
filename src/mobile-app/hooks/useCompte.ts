@@ -5,9 +5,9 @@ import { byName, usePlayers } from '@/hooks/usePlayers';
 import { useSession } from '@/hooks/useSession';
 import { useRefresh } from '@/hooks/useStats';
 import { useSubmit } from '@/hooks/useSubmit';
-import type { Lien, Moi } from '@/types';
+import type { Joueur, Lien, Moi } from '@/types';
 import { ask, tell } from '@/utils/ask';
-import { search } from '@/utils/fmt';
+import { fold, search } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
 export type Demande = { joueur_id: number; lien: Lien['lien'] };
@@ -108,10 +108,12 @@ export function useQui(q: string) {
 
   const mine = useMemo(() => moi?.joueurs ?? [], [moi]);
   const hasMoi = mine.some(l => l.lien === 'moi' && isOpen(l));
-  const rows = useMemo(
-    () => search([...list].sort(byName), q, j => `${j.nom} ${j.prenom}`),
-    [list, q],
-  );
+  // The account's own surname first: a newcomer finds himself, and his children, without searching.
+  const nom = fold(moi?.nom ?? '');
+  const rows = useMemo(() => {
+    const rank = (j: Joueur) => (nom && fold(j.nom) === nom ? 0 : 1);
+    return search([...list].sort((a, b) => rank(a) - rank(b) || byName(a, b)), q, j => `${j.nom} ${j.prenom}`);
+  }, [list, q, nom]);
 
   const lienOf = useCallback((id: number) => mine.find(l => l.joueur_id === id), [mine]);
   const pickOf = useCallback((id: number) => picks.find(p => p.joueur_id === id)?.lien, [picks]);

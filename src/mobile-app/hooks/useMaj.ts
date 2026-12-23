@@ -15,6 +15,39 @@ export const MAJ = isWeb
     ? `${stamp(Updates.createdAt)} (${Updates.updateId.slice(0, 8)})`
     : 'version intégrée';
 
+const PATIENCE = 25000;
+
+// First opening after an installation: the APK shows the version of its build day, and the last one would only appear at
+// the next launch. A newcomer waits a few seconds for it instead of signing up on an old version. Past PATIENCE (or
+// offline), the app opens as it is, and nothing reloads under the fingers of someone who types.
+export async function getLatest() {
+  if (isWeb || __DEV__ || !Updates.isEnabled || !Updates.isEmbeddedLaunch) return;
+  let isLate = false;
+  const job = async () => {
+    const { isAvailable } = await Updates.checkForUpdateAsync();
+    if (!isAvailable || isLate) return;
+    await Updates.fetchUpdateAsync();
+    if (isLate) return;
+    await Updates.reloadAsync();
+    await new Promise(() => {});
+  };
+  await Promise.race([
+    job().catch(() => {}),
+    new Promise<void>(ok =>
+      setTimeout(() => {
+        isLate = true;
+        ok();
+      }, PATIENCE),
+    ),
+  ]);
+}
+
+// An update downloaded while the app was open: it only shows after a restart.
+export function useMajPrete() {
+  const { isUpdatePending } = Updates.useUpdates();
+  return { isPrete: !isWeb && isUpdatePending, restart: () => Updates.reloadAsync().catch(() => {}) };
+}
+
 // On the phone an update waits for the next two launches: this gets it at once. On the web, reloading is enough
 // (the app opened from the iPhone's home screen has no reload button).
 export function useMaj() {

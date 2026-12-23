@@ -40,7 +40,7 @@ export function useDossiers(saison: string | null) {
     setBusy(cle);
     const l = await act(job, 'Enregistrement impossible');
     setBusy(null);
-    if (l && data) setData({ ...data, joueurs: data.joueurs.map(x => (x.joueur_id === l.joueur_id ? l : x)) });
+    if (l) setData(d => d && { ...d, joueurs: d.joueurs.map(x => (x.joueur_id === l.joueur_id ? l : x)) });
     return !!l;
   };
 

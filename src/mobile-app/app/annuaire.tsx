@@ -41,6 +41,7 @@ export default function AnnuaireScreen() {
       <FlatList
         data={rows}
         keyExtractor={c => String(c.id)}
+        removeClippedSubviews={false}
         renderItem={({ item, index }) => (
           <View style={edge(index, rows.length)}>
             <ContactRow c={item} onWrite={joignables.has(item.id) ? () => write(item) : undefined} />

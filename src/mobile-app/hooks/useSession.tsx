@@ -1,6 +1,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { api, errMsg, errStatus, retrying, setOnDeny, setOnExpire, setToken } from '@/hooks/useApi';
+import { getLatest } from '@/hooks/useMaj';
 import type { ClubInfo, Lien, Moi, Role, Session } from '@/types';
 import { clearAppareil, clearJeton, dropOld, loadAppareil, loadJeton, saveAppareil, saveJeton } from '@/utils/jeton';
 import { pushForget, pushOut, pushStale, registerPush } from '@/utils/push';
@@ -18,6 +19,7 @@ export type Inscription = {
 type Ctx = {
   moi: Moi | null;
   isReady: boolean;
+  isFirst: boolean;
   isAuth: boolean;
   isNew: boolean;
   err: string | null;
@@ -46,6 +48,8 @@ const BUSY = 60;
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [moi, setMoi] = useState<Moi | null>(null);
   const [isReady, setReady] = useState(false);
+  // No session on this device: nothing to load from the server, only the last version of the app to wait for.
+  const [isFirst, setFirst] = useState(false);
   const [isNew, setNew] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -101,10 +105,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refresh();
     });
     dropOld();
-    loadJeton().then(jeton => {
-      if (!jeton) return setReady(true);
-      setToken(jeton);
-      return refresh();
+    loadJeton().then(async jeton => {
+      if (jeton) {
+        setToken(jeton);
+        return refresh();
+      }
+      setFirst(true);
+      await getLatest();
+      setReady(true);
     });
     return () => {
       setOnExpire(null);
@@ -168,6 +176,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return {
       moi,
       isReady,
+      isFirst,
       isAuth,
       isNew,
       err,
@@ -185,7 +194,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setMoi: put,
       clearNew,
     };
-  }, [moi, isReady, isAuth, isNew, err, notice, login, register, logout, logoutWith, refresh, setJeton, put, clearNew]);
+  }, [moi, isReady, isFirst, isAuth, isNew, err, notice, login, register, logout, logoutWith, refresh, setJeton, put, clearNew]);
 
   return <SessionCtx.Provider value={value}>{children}</SessionCtx.Provider>;
 }

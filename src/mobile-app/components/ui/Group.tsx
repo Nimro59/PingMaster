@@ -68,7 +68,9 @@ export function List({ children, isFull }: { children: ReactNode; isFull?: boole
   );
 }
 
-// Same card, drawn row by row, for the long lists of a FlatList: the row of index i out of n.
+// Same card, drawn row by row, for the long lists of a FlatList: the row of index i out of n. `part` sets every border and
+// radius, even to 0: on Android (React Native 0.81), a filter that takes one away from a view that clips its children
+// (NaN width) hides them, and only the row's background is left.
 export const edge = (i: number, n: number) => [s.part, i > 0 && s.partSep, i === 0 && s.partTop, i === n - 1 && s.partEnd];
 
 // Colour only when it says something (to do, done, danger): menus keep neutral icons, and lists of facts need none
@@ -103,8 +105,17 @@ const s = StyleSheet.create({
   box: { overflow: 'hidden' },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.border, marginLeft: sp.lg + TILE + sp.md },
   sepFull: { marginLeft: 0 },
-  part: { backgroundColor: C.bgCard, overflow: 'hidden' },
-  partSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
+  part: {
+    backgroundColor: C.bgCard,
+    overflow: 'hidden',
+    borderTopWidth: 0,
+    borderTopColor: C.border,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+  },
+  partSep: { borderTopWidth: StyleSheet.hairlineWidth },
   partTop: { borderTopLeftRadius: rad.lg, borderTopRightRadius: rad.lg },
   partEnd: { borderBottomLeftRadius: rad.lg, borderBottomRightRadius: rad.lg },
   row: { gap: sp.md, minHeight: 58, paddingHorizontal: sp.lg, paddingVertical: 10 },
