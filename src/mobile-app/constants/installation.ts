@@ -20,7 +20,7 @@ export const ETAPES: Record<Os, Etape[]> = {
     {
       titre: 'Télécharge l’application',
       texte:
-        'C’est un fichier de 94 Mo : mets-toi en Wi-Fi si tu peux. Le téléphone prévient pour toute application qui ne vient pas du Play Store : touche « Télécharger quand même ».',
+        'C’est un fichier d’environ 90 Mo : mets-toi en Wi-Fi si tu peux. Le téléphone prévient pour toute application qui ne vient pas du Play Store : touche « Télécharger quand même ».',
       bref: 'Touche le bouton bleu de la page, puis « Télécharger quand même ».',
       ecran: { type: 'message', titre: 'Fichier peut-être dangereux', texte: 'PingMaster.apk', choix: ['Annuler', 'Télécharger quand même'], ici: 1 },
     },

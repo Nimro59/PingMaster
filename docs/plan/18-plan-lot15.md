@@ -58,10 +58,12 @@ la précédente.
 
 1. **Push sur `main`** (fait le 23/12/2026) : Render déploie l'API (migration 15) et reconstruit le site. En production, l'API ne
    donne pas sa version : `/championnat/prevision` répond 401 sans compte (404 : ancienne version).
-2. **`eas update`**, depuis `src/mobile-app` : `eas update --channel preview --platform android --message "Lot 15"`. La nouvelle
-   app a besoin de la nouvelle API : jamais l'inverse. Une app pas encore mise à jour continue de marcher.
-3. **Nouvel APK** : `eas build --profile preview --platform android`. Remplacer le fichier dans Google Drive par « Gérer les
-   versions » (le lien reste le même), puis changer `APK_SHA256` dans `constants/config.ts` (`Get-FileHash PingMaster.apk`).
+2. **`eas update`** (fait le 23/12/2026), depuis `src/mobile-app` :
+   `eas update --channel preview --platform android --message "Lot 15"`. La nouvelle app a besoin de la nouvelle API : jamais
+   l'inverse. Une app pas encore mise à jour continue de marcher.
+3. **Nouvel APK** (en ligne le 23/12/2026) : `eas build --profile preview --platform android`. Remplacer le fichier dans Google Drive
+   par « Gérer les versions » (le lien reste le même), puis changer `APK_SHA256` dans `constants/config.ts`
+   (`Get-FileHash PingMaster.apk`).
 4. **Essai sur un téléphone** qui n'a jamais eu l'app (ou après l'avoir désinstallée) : lien de l'affiche, téléchargement,
    premier lancement, création d'un compte.
 5. Alors seulement : mail au président, message dans le groupe, affiche à la salle.

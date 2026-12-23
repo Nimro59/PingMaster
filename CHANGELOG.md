@@ -4,7 +4,8 @@ Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : 
 
 ## [1.18.1] — Équipes proposées d'après les habitués — 2026-12-23
 
-Premiers réglages du lot 15 avec les vraies données du club. Aucune migration ; l'application suit avec l'`eas update` du lot 15.
+Premiers réglages du lot 15 avec les vraies données du club. Aucune migration. Application et site à jour le 23/12/2026, nouvel APK sur
+Google Drive (même lien ; empreinte dans `constants/config.ts`).
 
 - **Équipes proposées** : tant qu'un joueur n'a pas répondu, la proposition part de ceux qui jouent le plus souvent (phase en cours et
   précédente), et plus seulement des points. Les remplaçants sont dans le même ordre. Qui se dit disponible passe devant.

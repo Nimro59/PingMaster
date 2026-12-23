@@ -14,6 +14,6 @@ const APK_ID = '1ElX3tyUrn8iFpTKr5H3WRBV5ab3Q6GKr';
 export const APK_URL = `https://drive.usercontent.google.com/download?id=${APK_ID}&export=download&confirm=t`;
 export const APK_PAGE = `https://drive.google.com/file/d/${APK_ID}/view?usp=sharing`;
 // Fingerprint of that very file (PowerShell: Get-FileHash PingMaster.apk), to change with the link.
-export const APK_SHA256 = '8398c7f8c4f3a402d731dbd747c3441680140204d333b94cff7b980ad69fb66f';
+export const APK_SHA256 = '0eab02198e5e293279ddb75da08ad86c0f75383c3a21ba1f77e136a2ae739732';
 
 export const POLL = { chat: 2000, canaux: 10000, live: 3000, tournoi: 15000 } as const;
