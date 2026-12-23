@@ -1,6 +1,6 @@
 # Documentation de PingMaster
 
-Index des documents du projet. Dernière mise à jour : 23 décembre 2026 (API 1.18.0, application 1.2.0 mise à jour par `eas update` ; lot 15 : disponibilités, équipes proposées, brûlage, discussions des matchs, installation).
+Index des documents du projet. Dernière mise à jour : 23 décembre 2026 (API 1.18.1, application 1.2.0 mise à jour par `eas update` ; lot 15 : disponibilités, équipes proposées, brûlage, discussions des matchs, installation).
 
 ## Présentation du projet (grand public)
 

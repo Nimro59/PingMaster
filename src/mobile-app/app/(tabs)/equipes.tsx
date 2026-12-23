@@ -16,7 +16,7 @@ import { sp } from '@/constants/theme';
 import { phaseLabel, useAnswer, useChampionnat } from '@/hooks/useEquipes';
 import { useSession } from '@/hooks/useSession';
 import type { ChampVue, PhaseRef } from '@/types';
-import { plural } from '@/utils/fmt';
+import { plural, today } from '@/utils/fmt';
 
 const suffix = (vue: ChampVue) => (vue.courante.en_cours ? ', en cours' : ', à venir');
 
@@ -61,6 +61,7 @@ function Body({ vue, reload }: { vue: ChampVue; reload: () => void }) {
   const { busy, answer } = useAnswer(reload);
   const isBureau = can('bureau');
   const isCur = vue.saison === vue.courante.saison && vue.phase === vue.courante.phase;
+  const isOver = !vue.journees.some(j => j.date >= today());
 
   return (
     <>
@@ -77,7 +78,13 @@ function Body({ vue, reload }: { vue: ChampVue; reload: () => void }) {
           <Row
             icon="calendar-outline"
             label={vue.dispos_a_donner ? `${plural(vue.dispos_a_donner, 'disponibilité')} à donner` : 'Mes disponibilités'}
-            sub={vue.dispos_a_donner ? 'Pour les prochaines journées' : 'À jour pour toute la phase'}
+            sub={
+              vue.dispos_a_donner
+                ? 'Pour les prochaines journées'
+                : isOver
+                  ? 'Rien à donner avant le prochain calendrier'
+                  : 'À jour pour toute la phase'
+            }
             right={vue.dispos_a_donner ? <Ball /> : undefined}
             onPress={() => router.push('/dispos')}
           />

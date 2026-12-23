@@ -1,13 +1,15 @@
 import type { Brulage, BrulageEquipe, BrulageJoueur, MatchJoue, MotifFerme, Ouverture } from '@/types';
-import { plural, ptsLabel } from '@/utils/fmt';
+import { cap, plural, ptsLabel } from '@/utils/fmt';
 
-type Joueur = Pick<BrulageJoueur, 'points' | 'brule_en' | 'equipe'>;
+type Joueur = Pick<BrulageJoueur, 'points' | 'brule_en' | 'equipe' | 'sexe'>;
+
+export const bruleOf = (j: { sexe?: string | null }) => (j.sexe === 'F' ? 'brûlée' : 'brûlé');
 
 export const peutOf = (l: Ouverture[]) => l.filter(o => !o.motif).map(o => o.numero);
 
 // Why a team is closed to a player.
 export function motifLabel(m: MotifFerme, j: Joueur, e?: BrulageEquipe) {
-  if (m === 'brulage') return `Brûlé en équipe ${j.brule_en}`;
+  if (m === 'brulage') return `${cap(bruleOf(j))} en équipe ${j.brule_en}`;
   if (m === 'meme_poule') return 'A joué dans l’autre équipe de cette poule';
   if (m === 'mutation') return 'Son ancien club est dans cette poule';
   if (m === 'licence') return 'Licence qui ne permet pas de jouer';
@@ -21,16 +23,16 @@ export const isPerte = (o: Ouverture, j: Joueur) =>
 
 // What one more match in that team would do to him.
 export function suiteLabel(o: Ouverture, j: Joueur) {
-  if (o.apres === null) return 'Pas encore brûlé';
+  if (o.apres === null) return `Pas encore ${bruleOf(j)}`;
   if (o.apres === j.brule_en) return 'Rien ne change';
-  return `Brûlé en équipe ${o.apres}${isPerte(o, j) ? ` : plus possible en ${j.equipe}` : ''}`;
+  return `${cap(bruleOf(j))} en équipe ${o.apres}${isPerte(o, j) ? ` : plus possible en ${j.equipe}` : ''}`;
 }
 
 export function etatLabel(j: BrulageJoueur, seuil: number | null) {
-  if (j.brule_en) return `Brûlé en équipe ${j.brule_en}`;
+  if (j.brule_en) return `${cap(bruleOf(j))} en équipe ${j.brule_en}`;
   const n = j.matchs.filter(m => !m.prevu).length;
   if (!n) return 'N’a pas encore joué';
-  return seuil ? `Pas brûlé, ${j.reste === 1 ? 'le sera au prochain match' : `encore ${plural(j.reste ?? 0, 'match')}`}` : plural(n, 'match');
+  return seuil ? `Pas ${bruleOf(j)}, ${j.reste === 1 ? 'le sera au prochain match' : `encore ${plural(j.reste ?? 0, 'match')}`}` : plural(n, 'match');
 }
 
 export const matchNote = (m: MatchJoue) =>

@@ -11,7 +11,8 @@ import { Screen } from '@/components/ui/Screen';
 import { gs, sp, tone, txt } from '@/constants/theme';
 import { DISPO, phaseLabel, useDispos } from '@/hooks/useEquipes';
 import type { DispoJoueur, JourneeDispo } from '@/types';
-import { dayLong, ouList, parseDay, plural } from '@/utils/fmt';
+import { bruleOf } from '@/utils/brulage';
+import { cap, dayLong, ouList, parseDay, plural } from '@/utils/fmt';
 
 const curOf = (j: DispoJoueur, k: JourneeDispo) => j.dispos.find(x => x.journee === k.journee);
 
@@ -23,7 +24,7 @@ export const dayOf = (k: Pick<JourneeDispo, 'date'>) => {
 const brulage = (j: DispoJoueur) =>
   !j.peut?.length
     ? null
-    : `${j.brule_en ? `Brûlé en équipe ${j.brule_en} : peut encore` : 'Pas encore brûlé : peut'} jouer en équipe ${ouList(j.peut)}.`;
+    : `${j.brule_en ? `${cap(bruleOf(j))} en équipe ${j.brule_en} : peut encore` : `Pas encore ${bruleOf(j)} : peut`} jouer en équipe ${ouList(j.peut)}.`;
 
 export default function DisposScreen() {
   const router = useRouter();

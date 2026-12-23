@@ -6,7 +6,8 @@ Une journée est un problème d'affectation : une place par joueur, un joueur pa
   mieux vaut décaler un joueur de chaque équipe que d'y envoyer un joueur de la dernière ;
 - son niveau : les points comptent plus dans la première équipe que dans la dernière (surtout en mode « niveau ») ;
 - sa disponibilité : « dispo », sans réponse, « incertain » puis « en réserve » (après un joueur de trop dans une autre équipe,
-  avant une place vide) ; jamais un indisponible. Un joueur sans équipe qui n'a rien répondu ne sert que faute de mieux ;
+  avant une place vide) ; jamais un indisponible. Sans réponse, les plus réguliers de l'équipe d'abord (mode « equilibre ») ;
+  un joueur sans équipe qui n'a rien répondu ne sert que faute de mieux ;
 - le brûlage à venir : une rencontre qui l'écarterait de son équipe coûte d'autant plus qu'il reste de journées ;
 - son temps de jeu : dans une équipe trop nombreuse, celui qui a le moins joué passe devant (mode « equilibre »).
 Une place vide coûte plus que n'importe quel joueur, et davantage dans la première équipe : s'il manque du monde, la
@@ -43,6 +44,7 @@ class Poids(NamedTuple):
     points: float
     par_rang: float
     dispo: float  # multiplie DISPO
+    habitude: float  # sans réponse : joueur qui n'a jamais joué, à côté du plus régulier de son équipe
     temps: float  # par rencontre jouée de plus que ses coéquipiers
     premiere: float  # première rencontre au-dessus de son équipe : il n'est pas encore brûlé
     brule: float  # rencontre qui l'écarte de son équipe, pour toute une phase restante
@@ -50,9 +52,9 @@ class Poids(NamedTuple):
 
 POIDS = {
     "equilibre": Poids(monter=100, descendre=130, saut=25, libre=70, remplacant=90, points=0.08, par_rang=0.02, dispo=1,
-                       temps=26, premiere=8, brule=170),
-    "niveau": Poids(monter=5, descendre=8, saut=2, libre=6, remplacant=2, points=0.3, par_rang=0.25, dispo=3, temps=0,
-                    premiere=2, brule=25),
+                       habitude=70, temps=26, premiere=8, brule=170),
+    "niveau": Poids(monter=5, descendre=8, saut=2, libre=6, remplacant=2, points=0.3, par_rang=0.25, dispo=3, habitude=0,
+                    temps=0, premiere=2, brule=25),
 }
 
 
@@ -136,6 +138,21 @@ def equipes_habituelles(ctx: champ.Contexte, championnat: str, ps: Iterable[cham
     return res
 
 
+def regularite(ctx: champ.Contexte, championnat: str, base: Dict[int, int],
+               ps: Iterable[champ.Participation]) -> Dict[int, float]:
+    """De 0 à 1 : rencontres jouées par chacun, comparées à celles du plus présent de son équipe habituelle ; 1 pour un
+    titulaire choisi par le bureau."""
+    joues = Counter(p.joueur_id for p in ps if p.championnat == championnat and p.origine in ("feuille", "forfait"))
+    maxi: Dict[int, int] = defaultdict(int)
+    for j, n in base.items():
+        maxi[n] = max(maxi[n], joues[j])
+    res = {j: joues[j] / maxi[n] if maxi[n] else 1.0 for j, n in base.items()}
+    for e in ctx.equipes.values():
+        if e["championnat"] == championnat:
+            res.update({j: 1.0 for j, titulaire in ctx.membres[e["id"]].items() if titulaire})
+    return res
+
+
 def concernes(ctx: champ.Contexte, jour: date, avant: Iterable[champ.Participation] = ()) -> Set[int]:
     """Joueurs dont on attend les disponibilités : ceux des effectifs, et ceux qui ont joué dans la phase (ou dans la
     précédente, avant)."""
@@ -192,9 +209,10 @@ class _Journee:
 
     def __init__(self, sim: champ.Contexte, championnat: str, rencontres: List[dict], candidats: Sequence[int],
                  joueurs: Dict[int, dict], vals: champ.Regles, dispos: Dict[Tuple[int, int], dict], jour: date,
-                 base: Dict[int, int], mode: str, restantes: Dict[int, int]):
+                 base: Dict[int, int], mode: str, restantes: Dict[int, int], reguliers: Dict[int, float]):
         self.sim, self.rencontres, self.joueurs, self.vals = sim, rencontres, joueurs, vals
         self.dispos, self.base, self.poids, self.restantes = dispos, base, POIDS[mode], restantes
+        self.reguliers = reguliers
         self.k = rencontres[0]["journee"]
         self.parts: Dict[int, List[champ.Participation]] = defaultdict(list)
         self.temps: Counter = Counter()
@@ -240,6 +258,8 @@ class _Journee:
         c += (w.monter if ecart > 0 else w.descendre) * abs(ecart) + w.saut * max(0, abs(ecart) - 1)
         if b is None:
             return c + (w.libre if statut else INCONNU)
+        if statut is None:
+            c += w.habitude * (1 - self.reguliers.get(j, 0.0))
         if b == n and self.sim.membres[e["id"]].get(j) == 0:
             c += w.remplacant
         return c + w.temps * (self.temps[j] - self.moyenne.get(b, 0.0)) + self._brulage(j, n, b)
@@ -325,6 +345,7 @@ def prevoir(ctx: champ.Contexte, joueurs: Dict[int, dict], vals: champ.Regles, d
     sim, prevues = _simulation(ctx), []
     faites = champ.participations(ctx, jour)
     base: Dict[str, Dict[int, int]] = {}
+    reguliers: Dict[str, Dict[int, float]] = {}
     par_jour: Dict[Tuple[str, int], List[dict]] = defaultdict(list)
     for r in sim.rencontres.values():
         demandee = r["id"] == refaire and r["statut"] != "jouee" and r["issue"] is None
@@ -340,12 +361,14 @@ def prevoir(ctx: champ.Contexte, joueurs: Dict[int, dict], vals: champ.Regles, d
     for (championnat, k), rencontres in sorted(par_jour.items(), key=lambda x: (x[0][1], x[0][0] != "masculin")):
         if championnat not in base:
             base[championnat] = equipes_habituelles(ctx, championnat, faites, avant)
+            reguliers[championnat] = regularite(ctx, championnat, base[championnat], (*avant, *faites))
         rencontres.sort(key=lambda r: sim.equipes[r["equipe_id"]]["numero"])
         suivantes = [sim.equipes[r["equipe_id"]] for r in sim.rencontres.values() if a_prevoir(r, jour) and r["journee"] > k]
         restantes = Counter(e["numero"] for e in suivantes if e["championnat"] == championnat)
         pris = _pris(sim, championnat, k, {r["date"] for r in rencontres}, vals)
         candidats = [j for j in _jouables(joueurs, "F" if championnat == "feminin" else None) if j not in pris]
-        jr = _Journee(sim, championnat, rencontres, candidats, joueurs, vals, dispos, jour, base[championnat], mode, restantes)
+        jr = _Journee(sim, championnat, rencontres, candidats, joueurs, vals, dispos, jour, base[championnat], mode,
+                      restantes, reguliers[championnat])
         for rid, choisis in jr.resoudre().items():
             prevues.append(Prevue(rid, choisis, None, jr.remplacants(rid)))
             _poser(sim, rid, choisis)
@@ -379,9 +402,12 @@ def equipes_types(ctx: champ.Contexte, championnat: str, joueurs: Dict[int, dict
     sim.rencontres = {-e["id"]: {"id": -e["id"], "equipe_id": e["id"], "journee": 1, "date": jour.isoformat(), "heure": None,
                                  "statut": "prevue", "issue": None, "compo_publiee_le": None, "adversaire": ""} for e in equipes}
     sim.compos, sim.par_journee = defaultdict(list), {}
-    base = equipes_habituelles(ctx, championnat, champ.participations(ctx, jour), avant)
+    faites = champ.participations(ctx, jour)
+    base = equipes_habituelles(ctx, championnat, faites, avant)
+    reguliers = regularite(ctx, championnat, base, (*avant, *faites))
     candidats = _jouables(joueurs, "F" if championnat == "feminin" else None)
-    jr = _Journee(sim, championnat, list(sim.rencontres.values()), candidats, joueurs, vals, {}, jour, base, mode, {})
+    jr = _Journee(sim, championnat, list(sim.rencontres.values()), candidats, joueurs, vals, {}, jour, base, mode, {},
+                  reguliers)
     choisis = jr.resoudre()
     places = {j for js in choisis.values() for j in js}
     autour: Dict[int, List[int]] = defaultdict(list)
@@ -392,8 +418,10 @@ def equipes_types(ctx: champ.Contexte, championnat: str, joueurs: Dict[int, dict
         permis = [e for e in equipes if not champ.refus(ctx, e, joueurs[j], [], vals)]
         if permis and n is not None:
             autour[min(permis, key=lambda e: abs(e["numero"] - n))["id"]].append(j)
+    habitues = reguliers if mode == "equilibre" else {}
     return [{"equipe_id": e["id"], "titulaires": choisis[-e["id"]],
-             "remplacants": sorted(autour[e["id"]], key=lambda j: (-(joueurs[j]["points"] or 0), j))} for e in equipes]
+             "remplacants": sorted(autour[e["id"]], key=lambda j: (-habitues.get(j, 0.0), -(joueurs[j]["points"] or 0), j))}
+            for e in equipes]
 
 
 def proposer(ctx: champ.Contexte, r: dict, joueurs: Dict[int, dict], vals: champ.Regles, dispos: Dict[Tuple[int, int], dict],

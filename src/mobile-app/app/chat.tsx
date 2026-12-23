@@ -41,11 +41,18 @@ export default function CanauxScreen() {
     <Screen edges={['top', 'bottom']}>
       <Header back title="Discussion" />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false} refreshControl={pull(isRefresh, refresh)}>
-        {matchs.length > 0 && (
+        {canaux.length > 0 && (
           <Group title="Les matchs" sub="Une discussion par rencontre, et une pour toute la journée">
             {matchs.map(c => (
               <CanalRow key={c.id} c={c} moi={name} onPress={() => open(c.id)} />
             ))}
+            {!matchs.length && (
+              <Row
+                icon="chatbubbles-outline"
+                label="Aucun match pour toi en ce moment"
+                sub="Dès que le calendrier est connu, la discussion de ton prochain match s’ouvre ici."
+              />
+            )}
           </Group>
         )}
         {autres.length ? (

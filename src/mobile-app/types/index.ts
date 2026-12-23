@@ -1040,6 +1040,7 @@ export type ChampVue = PhaseRef & {
 export type Statuts = { etranger: boolean; mute: boolean; mutation_exceptionnelle: boolean; club_quitte: string | null };
 
 export type MembreEquipe = Partial<Statuts> & {
+  sexe?: string | null;
   joueur_id: number;
   prenom: string;
   nom: string;
@@ -1131,6 +1132,7 @@ export type SyncFFTT = {
 };
 
 export type Candidat = Statuts & {
+  sexe: string | null;
   joueur_id: number;
   prenom: string;
   nom: string;
@@ -1168,6 +1170,7 @@ export type BrulageJoueur = {
   joueur_id: number;
   prenom: string;
   nom: string;
+  sexe: string | null;
   points: number | null;
   championnat: Championnat;
   equipe: number | null;
@@ -1204,6 +1207,7 @@ export type DispoJoueur = {
   joueur_id: number;
   prenom: string;
   nom: string;
+  sexe: string | null;
   equipe: string | null;
   brule_en: number | null;
   peut: number[] | null;
@@ -1236,7 +1240,14 @@ export type TableauDispos = PhaseRef & {
 
 export type ModePrevision = 'equilibre' | 'niveau';
 
-type FichePrevue = { joueur_id: number; prenom: string; nom: string; points: number | null; equipe: number | null };
+type FichePrevue = {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  sexe: string | null;
+  points: number | null;
+  equipe: number | null;
+};
 
 // brule: team where this match burns the player, who can no longer play in his own.
 export type LignePrevue = FichePrevue & { dispo: Dispo | null; voiture: boolean; brule: number | null };

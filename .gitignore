@@ -47,6 +47,9 @@ Thumbs.db
 # --- DEMANDE API FFTT (coordonnées personnelles) ---
 docs/demande-api-fftt-2026/
 
+# --- FICHIERS DÉPOSÉS PAR CLAUDE DANS LE DOSSIER ---
+Claude outputs/
+
 # --- ENVIRONNEMENTS PYTHON (à tous les niveaux) ---
 .venv/
 venv/

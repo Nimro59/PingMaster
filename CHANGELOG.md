@@ -2,6 +2,17 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.18.1] — Équipes proposées d'après les habitués — 2026-12-23
+
+Premiers réglages du lot 15 avec les vraies données du club. Aucune migration ; l'application suit avec l'`eas update` du lot 15.
+
+- **Équipes proposées** : tant qu'un joueur n'a pas répondu, la proposition part de ceux qui jouent le plus souvent (phase en cours et
+  précédente), et plus seulement des points. Les remplaçants sont dans le même ordre. Qui se dit disponible passe devant.
+- **Discussion** : entre deux phases, « Les matchs » dit quand les discussions s'ouvriront, au lieu de disparaître.
+- **Équipes** : « Mes disponibilités » n'annonce plus « À jour pour toute la phase » quand la phase est finie.
+- « Brûlée en équipe 4 » pour une joueuse : `sexe` ajouté aux réponses du brûlage, des disponibilités, des effectifs (encadrement), des
+  candidats et des équipes proposées.
+
 ## [1.18.0] — Lot 15 : disponibilités, équipes proposées, brûlage, discussions des matchs, installation — 2026-12-23
 
 **Une migration automatique (15) ; un nouvel APK, sans module natif de plus**, à mettre sur Drive avant d'inviter le club :

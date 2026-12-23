@@ -22,6 +22,7 @@ import { champApi, phaseLabel, useEquipe } from '@/hooks/useEquipes';
 import { usePlayers } from '@/hooks/usePlayers';
 import { useSession } from '@/hooks/useSession';
 import type { MembreEquipe } from '@/types';
+import { bruleOf } from '@/utils/brulage';
 import { catLabel, plural, ptsLabel, sourceFFTT } from '@/utils/fmt';
 
 const membreSub = (m: MembreEquipe) =>
@@ -30,7 +31,7 @@ const membreSub = (m: MembreEquipe) =>
     catLabel(m.categorie),
     m.titulaire ? null : 'remplaçant',
     m.rencontres ? plural(m.rencontres, 'rencontre') : null,
-    m.brule_en ? `brûlé en ${m.brule_en}` : null,
+    m.brule_en ? `${bruleOf(m)} en ${m.brule_en}` : null,
   ]
     .filter(Boolean)
     .join(', ');

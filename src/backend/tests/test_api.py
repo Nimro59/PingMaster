@@ -565,7 +565,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.18.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.18.1", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -6208,7 +6208,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.18.0", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.18.1", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -9663,6 +9663,21 @@ ok(plan15(c15, garder=False)[11] == (11, [9, 10], "publiee", []) and prevision.p
    "composition publiée : toujours gardée ; refaite seulement pour sa propre page")
 ok(c15.compos[11][0]["joueur_id"] == 9 and c15.rencontres[21]["compo_publiee_le"] is None, "prévision : le contexte reçu n'est pas modifié")
 
+# Sans effectif ni réponse : les plus réguliers de la phase précédente d'abord ; un joueur qui a répondu passe devant
+avant15 = [championnat.Participation(j, 900 + k, n, n, "masculin", k) for n, js in ((1, {1: 7, 2: 7, 3: 7, 4: 7}), (2, {5: 1, 6: 7, 7: 7, 8: 6, 9: 5})) for j, fois in js.items()
+           for k in range(1, fois + 1)]
+c15 = ctx15({1: [], 2: []}, range(1, 8))
+p15 = plan15(c15, avant=avant15)
+fois15 = [sum(j in p15[20 + k].joueurs for k in range(1, 8)) for j in range(5, 10)]
+ok(p15[11].joueurs == [1, 2, 3, 4] and p15[21].joueurs == [6, 7, 8, 9] and p15[21].remplacants[0] == 5 and 1 <= fois15[0] < min(fois15[1:]),
+   f"sans réponse : les habitués, avant un joueur plus fort venu une fois, qui joue moins souvent {fois15} {p15}")
+ok(plan15(c15, {(5, 1): "dispo"}, avant=avant15)[21].joueurs == [5, 6, 7, 8] and plan15(c15, avant=avant15, mode="niveau")[21].joueurs == [5, 6, 7, 8],
+   "joueur occasionnel : proposé dès qu'il se dit disponible, ou dans le mode « les plus forts »")
+r15_ = prevision.regularite(ctx15({1: [5], 2: []}, ()), "masculin", {5: 1, 6: 2, 8: 2, 9: 2, 10: 2}, avant15)
+ok(r15_ == {5: 1.0, 6: 1.0, 8: 6 / 7, 9: 5 / 7, 10: 0.0}, f"régularité : part des rencontres du plus présent, 1 pour un titulaire du bureau {r15_}")
+t15 = prevision.equipes_types(ctx15({1: [], 2: []}, ()), "masculin", joueurs15(11), SANS_DISPO, VEILLE15, avant=avant15)
+ok([x["titulaires"] for x in t15] == [[1, 2, 3, 4], [6, 7, 8, 9]] and t15[1]["remplacants"] == [5, 10, 11], f"équipes de départ : les habitués, les autres en remplaçants {t15}")
+
 # Au hasard : jamais une composition refusée par les contrôles, jamais deux fois un joueur, les joueurs par points
 for essai in range(60):
     quatre = {n: alea.sample(range(1, 21), alea.randint(2, 5)) for n in (1, 2, 3, 4)}
@@ -9869,7 +9884,7 @@ with TestClient(api.app) as anon:
        f"huit rencontres à venir, toutes complètes {sorted(px)}")
     ok(ids15(px[(4, 1)]) == [Q[1], Q[2], Q[3], Q[4]] and ids15(px[(4, 2)]) == [Q[5], Q[6], Q[7], Q[8]] and ids15(px[(4, 3)]) == [Q[9], Q[10], Q[11], Q[12]]
        and ids15(px[(4, 4)]) == [Q[13], Q[14], Q[15], Q[16]] and p_["types"] == [] and p_["types_pour"] is None, "équipes habituelles d'après les feuilles")
-    ok(set(px[(4, 3)]["joueurs"][0]) == {"joueur_id", "prenom", "nom", "points", "equipe", "dispo", "voiture", "brule"} and px[(4, 3)]["alertes"] == [], f"forme d'une ligne {px[(4, 3)]['joueurs'][0]}")
+    ok(set(px[(4, 3)]["joueurs"][0]) == {"joueur_id", "prenom", "nom", "sexe", "points", "equipe", "dispo", "voiture", "brule"} and px[(4, 3)]["alertes"] == [], f"forme d'une ligne {px[(4, 3)]['joueurs'][0]}")
     ok({x["joueur_id"]: (x["joues"], x["brule_en"], x["brule_fin"], x["plan"]) for x in p_["joueurs"]}[Q[12]] == (1, None, 3, {"4": 3, "5": 3}), "bilan d'un joueur : joué, brûlage avant et après, équipe de chaque journée")
     dispo15("cap15", 1, 4, "indispo")
     dispo15("cap15", 5, 4, "dispo", voiture=True)

@@ -82,8 +82,9 @@ export default function PrevisionScreen() {
                     joueur indisponible, pris à cette heure-là ou brûlé n’est jamais proposé.
                   </Text>
                   <Text style={[txt.sub, txt.para]}>
-                    À égalité passent : l’équipe habituelle, la disponibilité donnée, les points FFTT, puis celui qui a le moins joué.
-                    « En réserve » ne sert que s’il manque quelqu’un. Un match qui ferait perdre un joueur à son équipe est évité.
+                    Comptent d’abord l’équipe habituelle et la disponibilité donnée, puis les points FFTT et le temps de jeu. Sans
+                    réponse, on part de ceux qui jouent le plus souvent. « En réserve » ne sert que s’il manque quelqu’un. Un match
+                    qui ferait perdre un joueur à son équipe est évité.
                   </Text>
                   <Text style={[txt.sub, txt.para]}>
                     C’est une proposition : elle change avec les réponses, et le capitaine garde le dernier mot.

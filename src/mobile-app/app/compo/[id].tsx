@@ -129,7 +129,7 @@ export default function CompoScreen() {
           </Text>
           {isPris && <Text style={[txt.sub, s.hot]}>Pas libre au moment de ce match</Text>}
           {!!o && !o.motif && isPerte(o, { ...j, equipe: j.habituelle }) && (
-            <Text style={[txt.sub, s.warn]}>Ce match le brûle : plus possible en équipe {j.habituelle}</Text>
+            <Text style={[txt.sub, s.warn]}>Ce match {j.sexe === 'F' ? 'la' : 'le'} brûle : plus possible en équipe {j.habituelle}</Text>
           )}
           {!!j.commentaire && <Text style={txt.sub}>« {j.commentaire} »</Text>}
           {badges.length > 0 && (

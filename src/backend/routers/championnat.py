@@ -590,7 +590,7 @@ def lire_equipe(equipe_id: int, u: dict = Depends(utilisateur_courant)):
 
     def encadrement(j: int) -> dict:
         ps = faites[(e["championnat"], j)]
-        return {**_statuts(joueurs[j], e["saison"]),
+        return {**_statuts(joueurs[j], e["saison"]), "sexe": joueurs[j]["sexe"],
                 "brule_en": champ.brule_en([p.numero for p in ps], vals("brulage")) if off.complet else None,
                 "peut": _peut(ctx, e["championnat"], joueurs[j], ps, vals) if off.complet else None}
 
@@ -675,7 +675,7 @@ def lire_dispos(saison: Optional[str] = Query(None, pattern=SAISON), phase: Opti
     for j in sorted(proches, key=lambda x: (joueurs[x]["prenom"].lower(), x)):
         sienne = ctx.equipe_de(j, "masculin") or ctx.equipe_de(j, "feminin")
         ps = faites[("masculin", j)]
-        res.append({"joueur_id": j, "prenom": joueurs[j]["prenom"], "nom": joueurs[j]["nom"],
+        res.append({"joueur_id": j, "prenom": joueurs[j]["prenom"], "nom": joueurs[j]["nom"], "sexe": joueurs[j]["sexe"],
                     "equipe": sienne["nom"] if sienne else None,
                     "brule_en": champ.brule_en([x.numero for x in ps], vals("brulage")) if off.complet else None,
                     "peut": _peut(ctx, "masculin", joueurs[j], ps, vals) if off.complet else None,
@@ -817,7 +817,7 @@ def tableau_brulage(saison: Optional[str] = Query(None, pattern=SAISON), phase: 
         xs = sorted(par_joueur.get((championnat, j), []), key=lambda x: (x.journee, x.numero))
         faits = [x for x in xs if not _prevu(ctx, x, jour)]
         res.append({"joueur_id": j, "prenom": joueurs[j]["prenom"], "nom": joueurs[j]["nom"], "points": joueurs[j]["points"],
-                    "championnat": championnat, "equipe": habituelles[championnat].get(j),
+                    "sexe": joueurs[j]["sexe"], "championnat": championnat, "equipe": habituelles[championnat].get(j),
                     "brule_en": champ.brule_en([x.numero for x in faits], seuil),
                     "reste": max(0, seuil - len(faits)) if seuil else None,
                     "equipes": champ.ouvertures(ctx, championnat, joueurs[j], faits, vals),
@@ -869,7 +869,7 @@ def candidats(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
         deja = next((ctx.equipes[x["equipe_id"]]["nom"] for x in ailleurs.get(j["id"], [])
                      if x["journee"] == r["journee"]), None)
         liste.append({"joueur_id": j["id"], "prenom": j["prenom"], "nom": j["nom"], "points": j["points"],
-                      "categorie": j["categorie"], "type_licence": j["type_licence"],
+                      "sexe": j["sexe"], "categorie": j["categorie"], "type_licence": j["type_licence"],
                       "equipe": {"id": sienne["id"], "numero": sienne["numero"], "nom": sienne["nom"]} if sienne else None,
                       "titulaire": bool(sienne and ctx.membres[sienne["id"]][j["id"]]), "habituelle": habituelles.get(j["id"]),
                       "dispo": d["statut"] if d else None, "commentaire": d["commentaire"] if d else None,

@@ -39,7 +39,7 @@ Lot fait les 22 et 23/12/2026, après l'installation de l'application chez le pr
 3. **Équipes habituelles** (par défaut) : chacun dans son équipe, temps de jeu partagé quand l'équipe a plus de joueurs que de
    places. Pour un absent en équipe 1, on préfère décaler un joueur de chaque équipe plutôt que d'y envoyer un joueur de la 5.
 4. **Les plus forts** : les points d'abord, équipe après équipe.
-5. À choix égal : dispo, puis sans réponse, puis incertain, puis en réserve.
+5. À choix égal : dispo, puis sans réponse (les plus réguliers de l'équipe d'abord), puis incertain, puis en réserve.
 6. **Brûlage** : une journée compte pour les suivantes ; un match qui écarterait un joueur de son équipe est évité, d'autant plus
    qu'il reste de journées.
 7. C'est une proposition : rien n'est enregistré ni envoyé avant qu'un capitaine garde un brouillon, puis le publie.
@@ -56,8 +56,8 @@ la précédente.
 
 ## 5. Mise en service, dans l'ordre
 
-1. **Push sur `main`** : Render déploie l'API 1.18.0 (migration 15) et reconstruit le site. Contrôler `GET /` (1.18.0) et
-   `/installer`.
+1. **Push sur `main`** (fait le 23/12/2026) : Render déploie l'API (migration 15) et reconstruit le site. En production, l'API ne
+   donne pas sa version : `/championnat/prevision` répond 401 sans compte (404 : ancienne version).
 2. **`eas update`**, depuis `src/mobile-app` : `eas update --channel preview --platform android --message "Lot 15"`. La nouvelle
    app a besoin de la nouvelle API : jamais l'inverse. Une app pas encore mise à jour continue de marcher.
 3. **Nouvel APK** : `eas build --profile preview --platform android`. Remplacer le fichier dans Google Drive par « Gérer les
@@ -76,12 +76,12 @@ s'arrête à 50 téléphones, sur invitation. L'installation sans fichier, depui
 ## 6. Essais
 
 Faits : suite de l'API sur SQLite et PostgreSQL ; toutes les pages ouvertes dans Chrome (taille téléphone) avec trois comptes, sans
-erreur ; parcours d'un nouveau membre, de la première page à l'accueil ; affiche et guides relus, QR codes décodés.
+erreur ; parcours d'un nouveau membre, de la première page à l'accueil ; affiche et guides relus, QR codes décodés. Avec les vraies
+données du club, le 23/12/2026 : brûlage de la journée 6 (les deux joueurs signalés), équipes de départ de la phase 2.
 
 À faire sur un téléphone :
 
 - [ ] Premier lancement du nouvel APK, et création d'un compte sans relancer.
 - [ ] Suivi administratif : chercher un joueur, cocher une case.
-- [ ] Brûlage de la phase 1, journée 6 : les deux joueurs signalés.
 - [ ] Installation sur un Samsung récent (« Bloqueur automatique ») et sur un iPhone.
 - [ ] Notification d'un message dans la discussion d'un match.

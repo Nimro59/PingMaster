@@ -195,7 +195,7 @@ def prevoir(saison: Optional[str] = Query(None, pattern=SAISON), phase: Optional
 
 
 def _fiche(joueurs: Dict[int, dict], j: int) -> dict:
-    return {"joueur_id": j, **{k: joueurs[j][k] for k in ("prenom", "nom", "points")}}
+    return {"joueur_id": j, **{k: joueurs[j][k] for k in ("prenom", "nom", "sexe", "points")}}
 
 
 def _journees(pv: prevision.Prevision, joueurs: Dict[int, dict], vals: champ.Regles, dispos: Dict[Tuple[int, int], dict],

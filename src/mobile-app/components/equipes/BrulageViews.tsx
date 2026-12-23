@@ -125,7 +125,7 @@ export function ParEquipe({ b, list, onPick }: Props) {
                   {j.prenom} {j.nom}
                 </Text>
                 <Text style={txt.sub}>{j.equipe === n ? 'Son équipe' : j.equipe ? `Équipe ${j.equipe}` : 'Sans équipe'}</Text>
-                {!!o && isPerte(o, j) && <Text style={[txt.sub, s.live]}>Un match ici le brûle : plus possible en équipe {j.equipe}</Text>}
+                {!!o && isPerte(o, j) && <Text style={[txt.sub, s.live]}>Un match ici {j.sexe === 'F' ? 'la' : 'le'} brûle : plus possible en équipe {j.equipe}</Text>}
               </View>
               <Text style={[txt.sub, txt.num]}>{ptsLabel(j.points, true)}</Text>
             </Pressable>

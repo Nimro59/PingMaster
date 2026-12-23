@@ -13,7 +13,8 @@ import { C, gs, rad, sp, tone, txt } from '@/constants/theme';
 import { DISPO } from '@/hooks/useEquipes';
 import type { JourneePrevue, JoueurPrevu, LignePrevue, Prevision, RencontrePrevue } from '@/types';
 import { ask, tell } from '@/utils/ask';
-import { plural, ptsLabel } from '@/utils/fmt';
+import { bruleOf } from '@/utils/brulage';
+import { cap, plural, ptsLabel } from '@/utils/fmt';
 
 type KeepProps = { isSave: boolean; keep: (rs: RencontrePrevue[]) => Promise<number>; isSeule: boolean };
 
@@ -30,7 +31,7 @@ function notes(j: LignePrevue, numero: number) {
         ? { t: `${j.equipe > numero ? 'Monte' : 'Descend'} de l’équipe ${j.equipe}`, c: C.primary }
         : null,
     j.dispo && j.dispo !== 'dispo' ? { t: DISPO[j.dispo].label, c: tone[DISPO[j.dispo].tone].fg } : null,
-    j.brule ? { t: `Brûlé en ${j.brule} après ce match`, c: C.live } : null,
+    j.brule ? { t: `${cap(bruleOf(j))} en ${j.brule} après ce match`, c: C.live } : null,
   ].filter(x => !!x);
 }
 
@@ -198,7 +199,7 @@ export function ParJoueur({ p }: { p: Prevision }) {
 
 function Plan({ j, jours }: { j: JoueurPrevu; jours: number[] }) {
   const n = Object.keys(j.plan).length;
-  const brule = j.brule_fin !== j.brule_en && j.brule_fin && j.equipe && j.brule_fin < j.equipe ? `, sera brûlé en ${j.brule_fin}` : '';
+  const brule = j.brule_fin !== j.brule_en && j.brule_fin && j.equipe && j.brule_fin < j.equipe ? `, sera ${bruleOf(j)} en ${j.brule_fin}` : '';
   return (
     <View
       style={[gs.row, s.plan]}
