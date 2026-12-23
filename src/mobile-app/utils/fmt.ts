@@ -21,6 +21,16 @@ export function search<T>(list: T[], q: string, key: (x: T) => string) {
 
 export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n > 1 ? many : word}`;
 
+// French punctuation never starts a line: « mot », « mot ? ».
+export const typo = (s: string) => s.replace(/« /g, '«\u00a0').replace(/ ([»:;?!])/g, '\u00a0$1');
+
+// « Ouroux 4 »: the number never goes alone to the next line.
+export const nomEquipe = (nom: string) => nom.replace(/ (\S{1,2})$/, '\u00a0$1');
+
+// « 1, 2 ou 3 »
+export const ouList = (l: (string | number)[]) =>
+  l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} ou ${l[l.length - 1]}`;
+
 export const today = () => new Date().toISOString().split('T')[0];
 
 export const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

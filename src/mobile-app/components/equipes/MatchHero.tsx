@@ -2,18 +2,17 @@ import { useRouter } from 'expo-router';
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { egaliteTxt } from '@/components/equipes/Bilan';
-import { ConvocReponses, DispoChips } from '@/components/equipes/Reponses';
+import { ConvocReponses, DispoReponses } from '@/components/equipes/Reponses';
 import { Card } from '@/components/ui/Card';
 import { Section } from '@/components/ui/Group';
 import { MatchTable, type Camp } from '@/components/ui/MatchTable';
 import { sp, txt } from '@/constants/theme';
 import { rencontreDay, useAnswer } from '@/hooks/useEquipes';
 import type { Accueil, Convocation, Dispo, EquipeAccueil, Place, Rencontre } from '@/types';
-import { dayLong, placeLabel, placeSub } from '@/utils/fmt';
+import { dayLong, nomEquipe, placeLabel, placeSub } from '@/utils/fmt';
 
-// « Ouroux 4 »: the number never goes alone to the next line.
 export const campOf = (nom: string, p?: Pick<Place, 'rang' | 'pts' | 'ga'> | null, isClub = false): Camp => ({
-  nom: nom.replace(/ (\S{1,2})$/, '\u00a0$1'),
+  nom: nomEquipe(nom),
   isClub,
   big: p?.rang ? placeLabel(p.rang) : null,
   sub: p?.rang ? placeSub(p) : [],
@@ -54,7 +53,7 @@ export function MatchHero({ acc, busy, onDispo, reload }: Props) {
             <Text style={[txt.sub, txt.num]}>
               {quand(suite)}, {suite.equipe}
             </Text>
-            <DispoChips mes={suite.mes} busy={busy} onDispo={onDispo} />
+            <DispoReponses mes={suite.mes} busy={busy} onDispo={onDispo} />
           </Card>
         )}
       </Section>
@@ -64,7 +63,7 @@ export function MatchHero({ acc, busy, onDispo, reload }: Props) {
     return (
       <Section title="Prochaine rencontre">
         <MatchCard r={r} equipes={acc.equipes} mes={r.mes} isTodo={r.mes.some(m => !m.dispo)}>
-          <DispoChips mes={r.mes} busy={busy} onDispo={onDispo} />
+          <DispoReponses mes={r.mes} busy={busy} onDispo={onDispo} />
         </MatchCard>
       </Section>
     );

@@ -5,6 +5,7 @@ import { EventRow } from '@/components/club/EventRow';
 import { EventSheet } from '@/components/club/EventSheet';
 import { IdentitySheet } from '@/components/club/IdentitySheet';
 import { InstallCard } from '@/components/club/InstallCard';
+import { MajCard } from '@/components/club/MajCard';
 import { NewsSheet } from '@/components/club/NewsSheet';
 import { NotifCard } from '@/components/club/NotifCard';
 import { PointsCard } from '@/components/club/PointsCard';
@@ -68,7 +69,7 @@ export default function Home() {
     chk.reload(true);
   };
 
-  const nonLus = acc?.non_lus.messages ?? 0;
+  const nonLus = (acc?.non_lus.messages ?? 0) + (acc?.non_lus.matchs ?? 0);
   const avenir = agenda.filter(e => !e.isPast && e.statut !== 'annule').slice(0, MAX);
 
   const training = (chk.isReady || !liens.length) && (
@@ -106,6 +107,7 @@ export default function Home() {
     }
     return (
       <>
+        <MajCard />
         <InstallCard />
         <NotifCard />
         {isNow && training}

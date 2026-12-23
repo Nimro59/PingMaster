@@ -18,6 +18,8 @@ import { useSession } from '@/hooks/useSession';
 import type { ChampVue, PhaseRef } from '@/types';
 import { plural } from '@/utils/fmt';
 
+const suffix = (vue: ChampVue) => (vue.courante.en_cours ? ', en cours' : ', à venir');
+
 export default function EquipesScreen() {
   const router = useRouter();
   const { can } = useSession();
@@ -36,7 +38,7 @@ export default function EquipesScreen() {
       >
         {!!vue && (
           <Segmented
-            opts={[1, 2].map(p => ({ key: String(p), label: phaseLabel(p) + (vue.courante.phase === p ? ', en cours' : '') }))}
+            opts={[1, 2].map(p => ({ key: String(p), label: phaseLabel(p) + (vue.courante.phase === p ? suffix(vue) : '') }))}
             value={String(vue.phase)}
             onChange={k => setSel({ saison: vue.saison, phase: Number(k) })}
           />
@@ -82,6 +84,29 @@ function Body({ vue, reload }: { vue: ChampVue; reload: () => void }) {
         </List>
       )}
 
+      {(isBureau || vue.capitaine) && (
+        <Group title="Préparer les équipes" sub="Capitaines et bureau">
+          <Row
+            icon="git-network-outline"
+            label="Équipes proposées"
+            sub="Une équipe pour chaque rencontre à venir"
+            onPress={() => router.push('/prevision')}
+          />
+          <Row
+            icon="hand-left-outline"
+            label="Qui est disponible ?"
+            sub="Les réponses de tous, et la relance"
+            onPress={() => router.push('/disponibles')}
+          />
+          <Row
+            icon="flame-outline"
+            label="Brûlage"
+            sub="Les équipes où chacun peut encore jouer"
+            onPress={() => router.push('/brulage')}
+          />
+        </Group>
+      )}
+
       {vue.equipes.length ? (
         <Section title="Nos équipes" sub="Places, points et goal-average, source : FFTT">
           {vue.equipes.map(e => (
@@ -114,14 +139,6 @@ function Body({ vue, reload }: { vue: ChampVue; reload: () => void }) {
           sub="Victoires, défaites et performances de chacun"
           onPress={() => router.push('/public/bilan')}
         />
-        {(isBureau || vue.capitaine) && (
-          <Row
-            icon="flame-outline"
-            label="Brûlage"
-            sub="Qui a joué dans quelle équipe (capitaines et bureau)"
-            onPress={() => router.push('/brulage')}
-          />
-        )}
       </Group>
 
       <Group title="Autres compétitions">

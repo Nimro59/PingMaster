@@ -24,6 +24,8 @@ export default function CanauxScreen() {
   const { isRefresh, refresh } = useRefresh(() => Promise.all([reload(true), reloadPrives(true)]));
   const [isNew, setNew] = useState(false);
   const name = moi ? `${moi.prenom} ${moi.nom}` : '';
+  const matchs = canaux.filter(c => c.match);
+  const autres = canaux.filter(c => !c.match);
   const canWrite = prives.disponible && prives.actif;
 
   const open = (id: number) => router.push({ pathname: '/canal/[id]', params: { id: String(id) } });
@@ -39,9 +41,16 @@ export default function CanauxScreen() {
     <Screen edges={['top', 'bottom']}>
       <Header back title="Discussion" />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false} refreshControl={pull(isRefresh, refresh)}>
-        {canaux.length ? (
+        {matchs.length > 0 && (
+          <Group title="Les matchs" sub="Une discussion par rencontre, et une pour toute la journée">
+            {matchs.map(c => (
+              <CanalRow key={c.id} c={c} moi={name} onPress={() => open(c.id)} />
+            ))}
+          </Group>
+        )}
+        {autres.length ? (
           <Group title="Canaux du club" sub="Chaque équipe et chaque rôle a le sien">
-            {canaux.map(c => (
+            {autres.map(c => (
               <CanalRow key={c.id} c={c} moi={name} onPress={() => open(c.id)} />
             ))}
           </Group>

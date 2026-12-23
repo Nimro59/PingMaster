@@ -3,6 +3,19 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Menu > Nouveautés.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot15',
+    date: '23/12/2026',
+    titre: 'Les matchs, de la dispo à la composition',
+    items: [
+      'Disponibilités : une nouvelle réponse, « En réserve », si tu peux dépanner. Réponds pour toute la phase d’un coup, indique les moments où tu n’es pas libre et si tu prends ta voiture.',
+      'Une discussion pour chaque match et une pour toute la journée, à côté du canal de ton équipe.',
+      'Capitaines : « Équipes proposées » compose toutes les rencontres à venir d’après les disponibilités, le brûlage, le niveau et le temps de jeu de chacun.',
+      'Capitaines : « Qui est disponible ? » réunit les réponses du club et relance en un geste ceux qui n’ont pas répondu.',
+      'Brûlage refait : pour chaque joueur, les équipes où il peut encore jouer. Rencontres sans adversaire et forfaits sont comptés comme le veut le règlement.',
+      'Installation et création de compte plus simples, expliquées pas à pas, avec le mot de passe demandé deux fois.',
+    ],
+  },
+  {
     cle: 'lot14',
     date: '22/12/2026',
     titre: 'PingMaster fait peau neuve',

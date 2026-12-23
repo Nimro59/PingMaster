@@ -988,6 +988,13 @@ def _messages_prives(cursor):
     cursor.execute("UPDATE evenements SET titre = REPLACE(titre, ' · ', ', ') WHERE type = 'criterium'")
 
 
+def _disponibilites(cursor):
+    """Lot 15 : une disponibilité peut écarter des créneaux de la journée (codes de championnat.creneau, « sam-so,dim-ap ») et
+    proposer une voiture. Son statut accepte « reserve » : vient dépanner s'il manque quelqu'un."""
+    ajouter_colonne(cursor, "disponibilites", "sauf TEXT")
+    ajouter_colonne(cursor, "disponibilites", "voiture INTEGER DEFAULT 0")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -1016,6 +1023,7 @@ MIGRATIONS = [
     (12, "securite", _securite),
     (13, "fftt", _fftt),
     (14, "messages_prives", _messages_prives),
+    (15, "disponibilites", _disponibilites),
 ]
 
 

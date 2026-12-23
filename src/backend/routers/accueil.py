@@ -31,8 +31,9 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         agenda = cursor.fetchone()[0]
         licencies = dossiers.mes_licencies(cursor, u)
         vus = canaux.visibles(cursor, u)
-        conn.commit()
         messages = sum(canaux.non_lus(cursor, u, [c["id"] for c in vus]).values())
+        matchs = canaux.non_lus_matchs(cursor, u)
+        conn.commit()
         annonces = vestiaire.nouveaux(cursor, u)
         a_voter = sondages.a_repondre(cursor, u)
         signales = signalements.ouverts(cursor, u["club_id"]) if a_le_role(u, "entraineur") else 0
@@ -49,7 +50,7 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         "convocation": champ["convocation"],
         "rencontre": champ["rencontre"],
         "equipes": champ["equipes"],
-        "non_lus": {"annonces": annonces, "messages": messages},
+        "non_lus": {"annonces": annonces, "messages": messages, "matchs": matchs},
         "salle": {"etat": etat_salle, "annoncer": salle.annonceur(u)},
         "criterium": crit,
         "points": points,

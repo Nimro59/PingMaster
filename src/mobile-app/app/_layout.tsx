@@ -67,7 +67,7 @@ export default function RootLayout() {
 function RootStack() {
   const router = useRouter();
   const path = usePathname();
-  const { moi, isReady, isAuth, isNew, err, refresh, clearNew } = useSession();
+  const { moi, isReady, isFirst, isAuth, isNew, err, refresh, clearNew } = useSession();
   const isMdp = !!moi?.doit_changer_mdp;
   usePush();
 
@@ -89,7 +89,7 @@ function RootStack() {
             action={<Btn label="Réessayer" variant="secondary" onPress={refresh} />}
           />
         ) : (
-          <Loader label="Connexion au club…" />
+          <Loader label={isFirst ? 'Préparation de PingMaster, quelques secondes…' : 'Connexion au club…'} />
         )}
       </View>
     );
@@ -131,12 +131,16 @@ function RootStack() {
         <Stack.Screen name="dispos" />
         <Stack.Screen name="championnat" />
         <Stack.Screen name="brulage" />
+        <Stack.Screen name="disponibles" />
+        <Stack.Screen name="prevision" />
       </Stack.Protected>
       <Stack.Protected guard={isAuth}>
         <Stack.Screen name="mdp" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuth}>
         <Stack.Screen name="bienvenue" />
+        <Stack.Screen name="connexion" />
+        <Stack.Screen name="inscription" />
       </Stack.Protected>
       <Stack.Screen name="confidentialite" />
       <Stack.Screen name="installer" />

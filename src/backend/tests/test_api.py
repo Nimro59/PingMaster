@@ -319,7 +319,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 15)), f"schema_version = [1 … 14] (passage {passage})")
+        ok(versions() == list(range(1, 16)), f"schema_version = [1 … 15] (passage {passage})")
         ok(cols("fftt_cache") == {"cle", "contenu", "recu"} and cols("reglages") == {"cle", "valeur"}
            and sql("SELECT COUNT(*) FROM joueurs WHERE points IS NOT NULL") == [(0,)]
            and sql("SELECT COUNT(*) FROM points_historique") == [(0,)],
@@ -377,7 +377,7 @@ if vierge:
                                       "lieu", "adresse", "statut", "issue", "score_pour", "score_contre", "compte_rendu",
                                       "compo_publiee_le", "juge_arbitre_id", "maj_le"}
            and cols("disponibilites") == {"club_id", "joueur_id", "saison", "phase", "journee", "statut", "commentaire",
-                                          "maj_par", "maj_le"}, "migration 6 : tables du championnat")
+                                          "maj_par", "maj_le", "sauf", "voiture"}, "migrations 6 et 15 : tables du championnat")
         ok({"etranger", "mute_saison", "mutation_exceptionnelle", "club_quitte"} <= cols("joueurs") and "cle" in cols("posts")
            and sql("SELECT DISTINCT etranger, mutation_exceptionnelle FROM joueurs") == [(0, 0)],
            "migration 6 : statuts des joueurs (aucune nationalité), clé des annonces automatiques")
@@ -565,7 +565,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.17.3", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.18.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -3554,7 +3554,7 @@ securite.reinitialiser_limite()
 for table in ("tickets_push", "appareils", "preferences_notif"):
     sql(f"DELETE FROM {table}")
 VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_veille": 0, "rappels_agenda": 0, "anonymises": 0,
-        "prives_effaces": 0, "recus": {}, "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0,
+        "messages_effaces": 0, "recus": {}, "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0,
         "fftt_championnat": {"equipes": 0, "rencontres": 0, "prevenus": 0, "feuilles": 0},
         "fftt_criterium": {"divisions": 0, "evenements": 0, "notifications": 0}, "fftt_points": 0}
 
@@ -4452,9 +4452,12 @@ with TestClient(api.app) as anon:
     # --- AC5. Disponibilités par journée : soi et ses enfants ; capitaine et bureau pour tous
     r = get("/dispos", tok("pa5")).json()
     ok([(j["joueur_id"], j["equipe"]) for j in r["joueurs"]] == [(K1, "Ouroux 3"), (K2, "Ouroux 3")]
-       and r["journees"] == [{"journee": 1, "date": "2026-09-26", "passee": True}, {"journee": 2, "date": "2026-10-09", "passee": True},
-                             {"journee": 3, "date": "2026-11-20", "passee": False}, {"journee": 4, "date": "2026-11-28", "passee": False}],
+       and [(k["journee"], k["date"], k["passee"]) for k in r["journees"]]
+       == [(1, "2026-09-26", True), (2, "2026-10-09", True), (3, "2026-11-20", False), (4, "2026-11-28", False)],
        f"parent : ses deux enfants ; journées (première date, exempts exclus) {r}")
+    ok([(c["code"], c["heure"], c["equipes"]) for c in r["journees"][2]["creneaux"]]
+       == [("ven-so", "19:00", ["Ouroux 3"]), ("sam-ap", None, ["Ouroux F"]), ("sam-so", "17:00", ["Ouroux 1", "Ouroux 2"])],
+       f"moments où le club joue pendant la journée {r['journees'][2]}")
     ok(dispo5("pa5", K1, 3, "dispo").status_code == 200, "parent : dispo de son enfant")
     ok(dispo5("pa5", A[0], 3, "dispo").status_code == 403, "pas pour le joueur d'un autre compte")
     ok(dispo5("pa5", K1, 1, "dispo").status_code == 409, "journée passée")
@@ -4470,7 +4473,7 @@ with TestClient(api.app) as anon:
        "auteur de la réponse gardé")
     r = get("/championnat", tok("pa5")).json()
     eq5 = {e["id"]: e for e in r["equipes"]}
-    ok([e["id"] for e in r["equipes"]] == [E1, E2, E3, EF] and r["courante"] == {"saison": S5, "phase": 1}
+    ok([e["id"] for e in r["equipes"]] == [E1, E2, E3, EF] and r["courante"] == {"saison": S5, "phase": 1, "en_cours": True}
        and (r["saison"], r["phase"], r["capitaine"]) == (S5, 1, False), "vue d'ensemble : masculin puis féminin, par numéro")
     ok(eq5[E3]["mienne"] and not eq5[E1]["mienne"] and eq5[E3]["prochaine"]["journee"] == 3 and eq5[E3]["derniere"] is None
        and eq5[E1]["capitaine"]["nom"] == "Camille C.", "mes équipes, prochaine rencontre")
@@ -4499,9 +4502,9 @@ with TestClient(api.app) as anon:
     ok(("journee", A[4]) in codes_api(r) and r.json()["publiee"] is False, "J2 : déjà aligné en équipe 1 (brouillon gardé)")
     r = get(f"/rencontres/{R23}/candidats", tok("cb5"))
     cand = {x["joueur_id"]: x for x in r.json()["joueurs"]}
-    ok(r.status_code == 200 and cand[A[4]]["brule_en"] == 1 and cand[A[4]]["matchs"] == [{"journee": 1, "numero": 1},
-                                                                                    {"journee": 2, "numero": 1}]
-       and cand[A[4]]["equipe"]["id"] == E2, f"candidats : brûlé en 1 après J1 et J2 en équipe 1 {cand[A[4]]}")
+    ok(r.status_code == 200 and cand[A[4]]["brule_en"] == 1 and [(m["journee"], m["numero"]) for m in cand[A[4]]["matchs"]] == [(1, 1), (2, 1)]
+       and [(x["numero"], x["motif"]) for x in cand[A[4]]["equipes"]] == [(1, None), (2, "brulage"), (3, "brulage")]
+       and cand[A[4]]["equipe"]["id"] == E2, f"candidats : brûlé en 1 après J1 et J2 en équipe 1, seule équipe encore ouverte {cand[A[4]]}")
     ok(N1 not in cand and X1 not in cand and L1 in cand and cand[K1]["dispo"] == "dispo" and cand[K2]["dispo"] is None
        and cand[A[1]]["dispo"] == "incertain"
        and cand[A[1]]["commentaire"] == "Travail le samedi", "candidats : licenciés actifs, dispos et commentaires")
@@ -6205,7 +6208,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.17.3", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.18.0", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -8331,8 +8334,12 @@ with TestClient(api.app) as anon:
     faux_fftt.vider()
     get(f"/equipes/{eq11(1)}", tok("mem"))
     get(f"/rencontres/{renc11(1, 2)}", tok("mem"))
-    get(f"/rencontres/{renc11(1, 3)}/candidats", tok("bur"))
-    ok(set(faux_fftt.flux()) <= {"xml_licence_b"}, f"écrans et contrôles : aucun appel des flux du championnat (cache seul) {faux_fftt.flux()}")
+    ok(set(faux_fftt.flux()) <= {"xml_licence_b"}, f"écrans : aucun appel des flux du championnat (cache seul) {faux_fftt.flux()}")
+    for passage in (4, 0):
+        faux_fftt.vider()
+        get(f"/rencontres/{renc11(1, 3)}/candidats", tok("bur"))
+        ok(faux_fftt.flux().count("xml_chp_renc") == passage, "composition : les 4 feuilles qui manquent sont lues, une seule fois")
+    sql("DELETE FROM fftt_cache WHERE cle LIKE 'xml_chp_renc%'")
 
     # --- Tâche quotidienne : synchronisation, convoqués prévenus, cache rempli (classements, feuilles)
     T1[3].update(heurereelle="17:00")
@@ -8370,8 +8377,8 @@ with TestClient(api.app) as anon:
     # --- Contrôles sur les feuilles officielles (aucune composition saisie pour les J1 et J2)
     rid23 = renc11(2, 3)
     cand_ = {c["joueur_id"]: c for c in get(f"/rencontres/{rid23}/candidats", tok("bur")).json()["joueurs"]}
-    ok(cand_[P[1]]["brule_en"] == 1 and cand_[P[1]]["matchs"] == [{"journee": 1, "numero": 1}, {"journee": 2, "numero": 1}]
-       and cand_[P[5]]["brule_en"] == 2, "brûlage d'après les feuilles officielles")
+    ok(cand_[P[1]]["brule_en"] == 1 and [(m["journee"], m["numero"], m["type"]) for m in cand_[P[1]]["matchs"]]
+       == [(1, 1, "feuille"), (2, 1, "feuille")] and cand_[P[5]]["brule_en"] == 2, "brûlage d'après les feuilles officielles")
     r = post(f"/rencontres/{rid23}/controle", tok("bur"), json={"joueurs": [P[1], P[6], P[7], P[8]]})
     ok(("brulage", P[1]) in codes_api(r), f"brûlé en équipe 1 : alerte pour l'équipe 2 {r.text[:300]}")
     req("PUT", "/admin/fftt", tok("chef"), json={"coupe": True})
@@ -8387,11 +8394,12 @@ with TestClient(api.app) as anon:
     rid13 = renc11(1, 3)
     ok(get(f"/rencontres/{rid13}/suggestion", tok("mem")).status_code == 403, "suggestion : capitaine ou bureau")
     r = get(f"/rencontres/{rid13}/suggestion", tok("bur"))
-    ok(r.status_code == 200 and r.json()["joueurs"] == [P[1], P[2], P[3], P[5]] and isinstance(r.json()["alertes"], list),
-       f"joueurs de la dernière feuille, par points {r.json()['joueurs']}")
+    ok(r.status_code == 200 and r.json()["joueurs"] == [P[1], P[2], P[3], P[4]] and isinstance(r.json()["alertes"], list),
+       f"joueurs qui ont joué dans l'équipe, par points ; ceux de l'équipe 2 restent en 2 {r.json()['joueurs']}")
     req("PUT", "/dispos", tok("bur"), json={"saison": S11, "phase": 1, "joueur_id": P[2], "journee": 3, "statut": "indispo"})
-    ok(get(f"/rencontres/{rid13}/suggestion", tok("bur")).json()["joueurs"] == [P[1], P[3], P[5], P[6]],
-       "indisponible remplacé par le meilleur de l'équipe 2")
+    s1_ = get(f"/rencontres/{rid13}/suggestion", tok("bur")).json()["joueurs"]
+    ok(len(s1_) == 4 and {P[1], P[3], P[4]} <= set(s1_) and not {P[2], P[5], P[6], P[7], P[8]} & set(s1_),
+       f"indisponible remplacé par un joueur sans équipe, sans dégarnir l'équipe 2 {s1_}")
     s2_ = get(f"/rencontres/{rid23}/suggestion", tok("bur")).json()["joueurs"]
     ok(s2_ == [P[5], P[6], P[7], P[8]], f"équipe 2 : sa dernière feuille et son effectif, sans les joueurs de la composition de l'équipe 1 {s2_}")
     compo5("bur", rid23, [P[6], P[7], P[8], P[4]])
@@ -8935,7 +8943,7 @@ with TestClient(api.app) as anon:
     r = get("/championnat/brulage", tok("ent"), params=params_)
     b_ = {x["joueur_id"]: x for x in r.json()["joueurs"]}
     ok(r.status_code == 200 and (r.json()["saison"], r.json()["phase"], r.json()["seuil"]) == (S11, 1, 2)
-       and (b_[P[1]]["brule_en"], [tuple(m.values()) for m in b_[P[1]]["matchs"]]) == (1, [(1, 1, False), (2, 1, False), (3, 1, True)])
+       and (b_[P[1]]["brule_en"], [(m["journee"], m["numero"], m["prevu"]) for m in b_[P[1]]["matchs"]]) == (1, [(1, 1, False), (2, 1, False), (3, 1, True)])
        and (b_[P[5]]["brule_en"], b_[P[5]]["equipe"]) == (2, 2)
        and (b_[P[4]]["brule_en"], b_[P[4]]["points"], len(b_[P[4]]["matchs"])) == (None, 1200.0, 2),
        f"capitaine : brûlage d'après les feuilles officielles {r.text[:400]}")
@@ -9323,7 +9331,7 @@ with TestClient(api.app) as anon:
     ENF = sql("SELECT joueur_id FROM utilisateur_joueurs WHERE utilisateur_id = ? AND statut = 'valide' ORDER BY joueur_id", (U["par"]["id"],))[0][0]
     sql("INSERT INTO equipe_joueurs (equipe_id, joueur_id) VALUES (?, ?)", (eq11(2), ENF))
     ac_ = [x["mienne"] for x in get("/accueil", tok("par")).json()["equipes"]]
-    ok(ac_ == [False, True], f"accueil : l'équipe de mes joueurs {ac_}")
+    ok(ac_ == [True, True], f"accueil : l'équipe dont mon joueur fait partie (2), et celle où l'autre joue d'habitude (1) {ac_}")
     sql("DELETE FROM equipe_joueurs WHERE equipe_id = ? AND joueur_id = ?", (eq11(2), ENF))
 
     # --- Face-à-face public : deux joueurs du club, ou un adversaire dont on saisit les points
@@ -9490,7 +9498,7 @@ with TestClient(api.app) as anon:
     sql("UPDATE messages SET date = '2027-10-01 10:00:00' WHERE id = ?", (MP1,))
     general_ = sql("SELECT id FROM canaux WHERE club_id = 1 AND code = 'general'")[0][0]
     sql("INSERT INTO messages (club_id, canal_id, auteur, contenu, date) VALUES (1, ?, 'X', 'Vieux message du canal', '2020-01-01 10:00:00')", (general_,))
-    ok(tache(TASKS).json()["prives_effaces"] == 1 and nb("messages", "id = ?", (MP1,)) == 0 and nb("messages", "contenu = ?", ("Vieux message du canal",)) == 1,
+    ok(tache(TASKS).json()["messages_effaces"] == 1 and nb("messages", "id = ?", (MP1,)) == 0 and nb("messages", "contenu = ?", ("Vieux message du canal",)) == 1,
        "messages privés de plus d'un an effacés, ceux des canaux gardés")
     req("PUT", f"/prives/{A14}/blocage", tok("c14"), json={"bloque": True})
     ok(req("DELETE", "/moi", tok("a14"), json={"mdp": MDP}).status_code == 200 and nb("canaux", "id IN (?, ?)", (C1, CB)) == 0 and nb("messages", "canal_id IN (?, ?)", (C1, CB)) == 0
@@ -9506,6 +9514,495 @@ with TestClient(api.app) as anon:
     conn.close()
     ok({x[0] for x in sql("SELECT titre FROM evenements WHERE date = '2099-01-01'")} == {crit.EVENEMENT.format(9), "Repas · adultes"},
        "ancien rendez-vous du critérium renommé, les autres événements inchangés")
+    faux_fftt.equipes.clear()
+    oublier_fftt()
+
+
+# =====================================================================
+# AP. Lot 15 : brûlage (une rencontre par journée, forfaits lus sur la feuille, équipes encore ouvertes), disponibilités
+#     (réserve, créneaux, voiture, toute la phase, tableau, relance), prévision des équipes, discussions des matchs et des
+#     journées. Club inventé : 16 joueurs sans effectif saisi, quatre équipes, saison 2029-2030. Comptes : cap15 (capitaine de
+#     l'équipe 3), jou15 (joueur), par15 (parent d'un mineur de l'équipe 4), lib15 (sans rattachement).
+# =====================================================================
+import itertools  # noqa: E402
+
+import prevision  # noqa: E402
+
+securite.reinitialiser_limite()
+nouvelle_section()
+faux_fftt.vider()
+
+
+# --- Une seule rencontre par journée ; équipe exempte ou gagnante par forfait
+def parts15(c, jour=JOUR5):
+    return sorted((x.joueur_id, x.journee, x.numero, x.origine) for x in championnat.participations(c, jour))
+
+
+c5 = ctx5(r5(3, 2), r5(3, 3, "prevue", issue="exempt", pub=False), r5(2, 3), r5(4, 3, issue="forfait_pour"), r5(6, 4, "prevue", pub=False),
+          compos={32: [1, 2, 3, 4], 23: [1, 5], 43: [2, 6]})
+ok(parts15(c5) == [(1, 2, 3, "feuille"), (1, 3, 2, "feuille"), (2, 2, 3, "feuille"), (2, 3, 4, "forfait"), (3, 2, 3, "feuille"), (3, 3, 3, "reconduite"),
+                   (4, 2, 3, "feuille"), (4, 3, 3, "reconduite"), (5, 3, 2, "feuille"), (6, 3, 4, "forfait")],
+   f"équipe exempte sans feuille : ses joueurs de la journée précédente, sauf ceux d'une autre feuille {parts15(c5)}")
+ok([a["message"] for a in alertes5(c5, 64, [2]) if a["code"] == "brulage"]
+   == ["J2 M. est brûlé en équipe 4 (J2 en 3, J3 en 4 par forfait) : il ne peut plus jouer en équipe 5."], "message : rencontre gagnée par forfait")
+ok(parts15(c5, date(2026, 10, 25))[1::2][:2] == [(1, 3, 2, "feuille"), (2, 3, 4, "forfait")] and not any(x[3] == "reconduite" for x in parts15(c5, date(2026, 10, 25))),
+   "avant 8 jours : rien d'office pour l'équipe exempte")
+c5 = ctx5(r5(2, 1, jour="2026-09-27"), r5(3, 1), r5(2, 4, "prevue"), r5(3, 4, "prevue"), compos={21: [7], 31: [7, 8], 24: [7], 34: [7]})
+ok(parts15(c5) == [(7, 1, 3, "feuille"), (7, 4, 2, "feuille"), (7, 4, 3, "feuille"), (8, 1, 3, "feuille")]
+   and ("journee", 7) in codes5(c5, 34, [7]), "deux feuilles la même journée : la première jouée compte ; deux compositions prévues : signalé")
+ouv15 = lambda c, j, rid, vals=SANS_DISPO: [(x["numero"], x["motif"], x["apres"]) for x in championnat.ouvertures(
+    c, "masculin", FJ[j], championnat.anterieures(c, c.rencontres[rid], JOUR5)[j], vals)]
+c5 = ctx5(r5(3, 1), r5(2, 2), r5(1, 3, "prevue", pub=False), compos={31: [1, 2], 22: [1]})
+ok(ouv15(c5, 1, 13) == [(1, None, 2), (2, None, 2), (3, None, 3), (4, "brulage", None), (5, "brulage", None)],
+   f"brûlé en 3 : 1, 2 et 3 ouvertes, avec le brûlage qui suivrait {ouv15(c5, 1, 13)}")
+ok(ouv15(c5, 2, 13) == [(1, None, 3), (2, None, 3), (3, None, 3), (4, "meme_poule", None), (5, None, 5)] and ouv15(c5, 3, 13)[0] == (1, None, None),
+   "une rencontre en 3 : 4 fermée (même poule), 5 encore ouverte ; aucune rencontre : pas encore brûlé après la suivante")
+ok({x[1] for x in ouv15(c5, 26, 13)} == {"licence"} and [x[1] for x in ouv15(c5, 29, 13, regles5(("points_max", "D4", 550)))] == [None, None, "points", "points", None],
+   "licence Loisir : aucune équipe ; points maximum d'une division")
+
+# --- Créneaux d'une disponibilité
+ok([championnat.creneau(j_, h_) for j_, h_ in (("2029-11-17", "16:00"), ("2029-11-17", "17:00"), ("2029-11-18", "09:00"), ("2029-11-16", None))]
+   == ["sam-ap", "sam-so", "dim-ma", "ven-ap"] and championnat.dit_creneau("dim-ma") == "le dimanche matin", "moment d'une rencontre dans la semaine")
+c5 = ctx5(r5(1, 3, "prevue", pub=False))
+a5 = alertes5(c5, 13, [1, 2, 3, 4], championnat.Regles([]), {(1, 3): {"statut": "dispo", "sauf": "sam-ap,dim-ap"}, (2, 3): {"statut": "dispo", "sauf": "sam-so"},
+                                                             (3, 3): {"statut": "reserve"}, (4, 3): {"statut": "dispo", "sauf": None}})
+ok([(a["niveau"], a["message"]) for a in a5 if a["code"] == "dispo"]
+   == [("alerte", "J1 M. n'est pas libre le samedi après-midi pour la J3."), ("info", "J3 M. est en réserve pour la J3 : à prévenir qu'on compte sur lui.")],
+   f"R11 : pas libre à ce moment-là, en réserve {a5}")
+
+# --- Forfait lu sur la feuille officielle ; résultat officiel et forfait saisi par le capitaine
+f15 = lambda a_, b_: ef.feuille_de([{"_": "resultat", "equa": "A 1", "equb": "B 1", "resa": "14", "resb": "0"}] + [{"_": "joueur", "xja": x, "xjb": y} for x, y in zip(a_, b_)])
+ok([ef.forfait_de(f15(a_, b_), "a") for a_, b_ in ((["X Y"], ["Z T"]), (["X Y"], [""]), ([""], ["Z T"]), (["X Y"], ["Absent"]), ([], []))]
+   == [None, "forfait_pour", "forfait_contre", "forfait_pour", None] and ef.forfait_de(f15(["X Y"], [""]), "b") == "forfait_contre" and ef.forfait_de(f15(["X"], [""]), None) is None,
+   "forfait : aucun joueur d'un seul côté")
+off15 = lambda pour, contre, feuille=False, issue=None: {"score_pour": pour, "score_contre": contre, "feuille": feuille, "issue": issue}
+ok([ef.resultat({"issue": i_}, o_).get("issue") for i_, o_ in (("forfait_pour", off15(14, 0)), ("forfait_contre", off15(14, 0)), ("forfait_contre", off15(0, 14)), (None, off15(14, 0, True, "forfait_pour")),
+                                                               ("forfait_pour", off15(8, 6, True)), ("exempt", off15(8, 6)))]
+   == ["forfait_pour", None, "forfait_contre", "forfait_pour", None, "exempt"] and ef.resultat({"issue": None}, off15(None, None)) == {},
+   "issue : la feuille d'abord ; sans elle, le forfait saisi s'il va avec le score")
+print(f"[{ENGINE}] Lot 15 : brûlage et disponibilités OK")
+
+# --- Prévision : affectation au coût le plus bas, comparée à toutes les affectations possibles
+alea = random.Random(15)
+for _ in range(120):
+    n_, m_ = alea.randint(1, 4), alea.randint(4, 6)
+    couts_ = [[alea.uniform(-50, 100) for _ in range(m_)] for _ in range(n_)]
+    choix_ = prevision.affecter(couts_)
+    mieux_ = min(sum(couts_[i][x[i]] for i in range(n_)) for x in itertools.permutations(range(m_), n_))
+    if len(set(choix_)) != n_ or abs(sum(couts_[i][choix_[i]] for i in range(n_)) - mieux_) > 1e-6:
+        ok(False, f"affectation {couts_} {choix_}")
+ok(True, "affectation optimale")
+
+VEILLE15 = date(2026, 10, 2)
+
+
+def ctx15(effectifs, journees, joues=None, brouillons=None, publiees=(), nb=4):
+    """Phase inventée : équipes 1 à n (« D1 » à « Dn »), J1 le samedi 3 octobre 2026 puis chaque semaine ; joues : feuilles des
+    rencontres passées ; brouillons : compositions des rencontres à venir. Rencontre : 10 × équipe + journée."""
+    c = object.__new__(championnat.Contexte)
+    c.saison, c.phase = S5, 1
+    c.equipes = {n: {"id": n, "numero": n, "championnat": "masculin", "division": f"D{n}", "poule": "", "nb_joueurs": nb, "nom": f"Équipe {n}"} for n in effectifs}
+    joues = joues or {}
+    c.rencontres = {n * 10 + k: {"id": n * 10 + k, "equipe_id": n, "journee": k, "date": (date(2026, 10, 3) + timedelta(days=7 * (k - 1))).isoformat(), "heure": "14:00",
+                                 "statut": "jouee" if (n, k) in joues else "prevue", "issue": None, "adversaire": f"Adversaire {k}",
+                                 "compo_publiee_le": "x" if (n, k) in joues or (n, k) in publiees else None} for n in effectifs for k in journees}
+    c.compos = defaultdict(list, {n * 10 + k: [{"joueur_id": j, "statut": "convoque"} for j in js] for (n, k), js in {**joues, **(brouillons or {})}.items()})
+    c.membres = defaultdict(dict, {n: {j: 1 for j in js} for n, js in effectifs.items()})
+    c.par_journee = {(x["equipe_id"], x["journee"]): x for x in c.rencontres.values()}
+    return c
+
+
+def joueurs15(n=16, **champs):
+    """Joueur i : 1650 - 50 × i points."""
+    return {i: {"prenom": f"J{i}", "nom": "Moteur", "points": 1650 - 50 * i, "type_licence": "competition", "actif": 1, "etranger": 0, "mute_saison": None,
+                "mutation_exceptionnelle": 0, "club_quitte": None, "sexe": "M", **{k: v[i] for k, v in champs.items() if i in v}} for i in range(1, n + 1)}
+
+
+def plan15(c, dispos=None, jour=VEILLE15, js=None, vals=SANS_DISPO, **kw):
+    d_ = {k: {"statut": v} if isinstance(v, str) else v for k, v in (dispos or {}).items()}
+    return {x.rencontre_id: x for x in prevision.prevoir(c, js or joueurs15(), vals, d_, jour, **kw).prevues}
+
+
+trois = {1: [1, 2, 3, 4], 2: [5, 6, 7, 8], 3: [9, 10, 11, 12, 13]}
+p15 = plan15(ctx15(trois, (1, 2, 3)))
+ok([p15[x].joueurs for x in (11, 21, 31, 12, 22)] == [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [1, 2, 3, 4], [5, 6, 7, 8]] and 13 in p15[32].joueurs,
+   f"tout le monde là : chacun dans son équipe ; à cinq pour quatre places, celui qui n'a pas joué passe ensuite {p15}")
+ok(p15[11].remplacants[0] == 13 and p15[31].remplacants == [13] + p15[31].remplacants[1:] and p15[11].gardee is None, "remplaçants : les joueurs restés libres")
+p15 = plan15(ctx15(trois, (1,)), {(1, 1): "indispo"})
+ok([p15[x].joueurs for x in (11, 21, 31)] == [[2, 3, 4, 5], [6, 7, 8, 9], [10, 11, 12, 13]], f"absent de l'équipe 1 : un joueur monte dans chaque équipe {p15}")
+p15 = plan15(ctx15({1: [1, 2, 3, 4], 2: [5, 6, 7, 8]}, (1,)), {(1, 1): "indispo", (9, 1): "dispo", (10, 1): "reserve"})
+ok(p15[11].joueurs == [2, 3, 4, 5] and p15[21].joueurs == [6, 7, 8, 9] and p15[21].remplacants[0] == 10, f"joueur sans équipe qui s'est dit disponible, avant celui en réserve {p15}")
+p15 = plan15(ctx15({1: [1, 2, 3, 4], 2: [5, 6, 7, 8, 9]}, (1,)), {(5, 1): "reserve", (6, 1): "incertain"})
+ok(p15[21].joueurs == [6, 7, 8, 9], f"en réserve : ne joue que s'il manque quelqu'un {p15}")
+p15 = plan15(ctx15({1: [1, 2, 3, 4], 2: [5, 6, 7, 8]}, (1,)), {(5, 1): "reserve", (6, 1): "indispo"})
+ok(p15[21].joueurs[:3] == [5, 7, 8] and len(p15[21].joueurs) == 4, f"il manque quelqu'un : la réserve joue {p15}")
+p15 = plan15(ctx15(trois, (1,)), {(j, 1): {"statut": "dispo", "sauf": "sam-ap"} for j in (1, 6)})
+ok(1 not in p15[11].joueurs and not any(6 in x.joueurs for x in p15.values()), "pas libre au moment de la rencontre : jamais proposé")
+p15 = plan15(ctx15(trois, (1,)), {(j, 1): "indispo" for j in (2, 3, 6, 10, 14, 15, 16)})
+ok([len(p15[x].joueurs) for x in (11, 21, 31)] == [4, 4, 1] and p15[31].remplacants == [], f"il manque du monde : la dernière équipe est incomplète {p15}")
+
+# Limites du règlement : 2e journée, étrangers, brûlage à venir
+c15 = ctx15({1: [1, 2, 3, 4, 14, 15], 2: [5, 6, 7, 8], 3: [12, 13]}, (1, 2, 3), joues={(1, 1): [1, 2, 14, 15], (2, 1): [5, 6, 7, 8], (3, 1): [12, 13]})
+p15 = plan15(c15, {(j, 2): "indispo" for j in (9, 10, 11, 16)}, jour=date(2026, 10, 5), vals=regles5(("points_max", "D3", 1400)))
+ok(p15[12].joueurs == [1, 2, 3, 4] and len(p15[32].joueurs) == 3 and {12, 13} <= set(p15[32].joueurs), f"J2 : un seul joueur qui a joué la J1 dans une équipe de numéro inférieur {p15}")
+p15 = plan15(ctx15(trois, (1,)), js=joueurs15(etranger={1: 1, 2: 1, 5: 1}))
+ok(len({1, 2, 5} & set(p15[11].joueurs)) == 1 and len({1, 2, 5} & set(p15[21].joueurs)) == 1, f"un étranger par équipe de quatre {p15}")
+c15 = ctx15(trois, range(1, 7), joues={(1, 1): [1, 2, 3, 5], (2, 1): [6, 7, 8, 9], (3, 1): [10, 11, 12, 13], (1, 2): [1, 2, 3, 4], (2, 2): [5, 6, 7, 8], (3, 2): [9, 10, 11, 12]})
+p15 = plan15(c15, {(4, 3): "indispo"}, jour=date(2026, 10, 12))
+ok(p15[13].joueurs == [1, 2, 3, 6], f"un joueur qu'une rencontre de plus en équipe 1 brûlerait pour la sienne : un autre monte {p15[13]}")
+
+# Modes et compositions déjà faites
+c15 = ctx15({1: [2, 3, 4, 5], 2: [1, 6, 7, 8]}, (1,))
+ok(plan15(c15)[11].joueurs == [2, 3, 4, 5] and plan15(c15, mode="niveau")[11].joueurs == [1, 2, 3, 4], "équipes habituelles, ou les plus forts d'abord")
+c15 = ctx15(trois, (1,), brouillons={(1, 1): [9, 10]})
+p15 = plan15(c15)
+ok((p15[11].joueurs, p15[11].gardee) == ([9, 10], "brouillon") and not {9, 10} & {*p15[21].joueurs, *p15[31].joueurs} and plan15(c15, garder=False)[11].joueurs == [1, 2, 3, 4],
+   "brouillon du capitaine gardé, ou refait sur demande")
+c15 = ctx15(trois, (1,), brouillons={(1, 1): [9, 10]}, publiees=[(1, 1)])
+ok(plan15(c15, garder=False)[11] == (11, [9, 10], "publiee", []) and prevision.proposer(c15, c15.rencontres[11], joueurs15(), SANS_DISPO, {}, VEILLE15) == [1, 2, 3, 4],
+   "composition publiée : toujours gardée ; refaite seulement pour sa propre page")
+ok(c15.compos[11][0]["joueur_id"] == 9 and c15.rencontres[21]["compo_publiee_le"] is None, "prévision : le contexte reçu n'est pas modifié")
+
+# Au hasard : jamais une composition refusée par les contrôles, jamais deux fois un joueur, les joueurs par points
+for essai in range(60):
+    quatre = {n: alea.sample(range(1, 21), alea.randint(2, 5)) for n in (1, 2, 3, 4)}
+    dispos_ = {(j, k): {"statut": alea.choice(["dispo", "dispo", "reserve", "incertain", "indispo"]), "sauf": alea.choice([None, None, "sam-ap", "dim-ap"])}
+               for j in range(1, 21) for k in range(1, 6) if alea.random() < 0.6}
+    js_ = joueurs15(20, etranger={j: 1 for j in alea.sample(range(1, 21), 4)}, type_licence={alea.randint(1, 20): "loisir"})
+    pv_ = prevision.prevoir(ctx15(quatre, range(1, 6)), js_, championnat.Regles([("points_max", "D4", 1300)]), dispos_, VEILLE15, alea.choice(prevision.MODES))
+    for x in pv_.prevues:
+        r_ = pv_.ctx.rencontres[x.rencontre_id]
+        a_ = [a for a in championnat.controler(pv_.ctx, r_, x.joueurs, js_, championnat.Regles([("points_max", "D4", 1300)]), dispos_, VEILLE15)
+              if a["niveau"] == "alerte" and a["code"] != "incomplete"]
+        autres_ = [j for y in pv_.prevues if y.rencontre_id != x.rencontre_id and pv_.ctx.rencontres[y.rencontre_id]["journee"] == r_["journee"] for j in y.joueurs]
+        if a_ or set(x.joueurs) & set(autres_) or x.joueurs != sorted(x.joueurs, key=lambda j: -js_[j]["points"]) or set(x.remplacants) & {*x.joueurs, *autres_}:
+            ok(False, f"prévision {essai} refusée : {x} {a_} {autres_}")
+ok(True, "60 phases au hasard : règlement respecté")
+t15 = prevision.equipes_types(ctx15(trois, ()), "masculin", joueurs15(), SANS_DISPO, VEILLE15)
+ok([(x["equipe_id"], x["titulaires"]) for x in t15] == [(1, [1, 2, 3, 4]), (2, [5, 6, 7, 8]), (3, [9, 10, 11, 12])] and t15[2]["remplacants"] == [13, 14, 15, 16]
+   and prevision.equipes_types(ctx15(trois, ()), "feminin", joueurs15(), SANS_DISPO, VEILLE15) == [], f"sans calendrier : équipes de départ et remplaçants {t15}")
+ok(prevision.equipes_habituelles(ctx15({1: [1], 2: []}, (1, 2, 3), joues={(1, 1): [1, 2, 3], (2, 1): [4], (1, 2): [3], (2, 2): [1, 2], (2, 3): [3]}), "masculin",
+                                 championnat.participations(ctx15({1: [1], 2: []}, (1, 2, 3), joues={(1, 1): [1, 2, 3], (2, 1): [4], (1, 2): [3], (2, 2): [1, 2], (2, 3): [3]}), date(2026, 11, 1)))
+   == {1: 1, 2: 2, 3: 1, 4: 2}, "équipe habituelle : l'effectif, sinon la plus jouée, sinon la dernière")
+print(f"[{ENGINE}] Lot 15 : prévision des équipes OK")
+
+
+# --- Club inventé : joueurs, équipes et feuilles de la fausse FFTT, sans effectif saisi
+S15 = "2029-2030"
+H15 = [datetime(2029, 11, 5, 10, 0, tzinfo=PARIS)]
+entrainements.maintenant = lambda: H15[0]
+sql("UPDATE joueurs SET actif = 0")
+faux_fftt.licences.clear()
+oublier_fftt()
+NOMS15 = ("Abel", "Bruno", "Clara", "David", "Elsa", "Farid", "Gaël", "Hana", "Igor", "Jeanne", "Karim", "Lise", "Marc", "Nora", "Omar", "Paul")
+
+
+def joueur15(i, prenom):
+    lic = f"79{i:05}"
+    conn_ = database.get_db_connection()
+    try:
+        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, licence, nom, prenom, points, sexe, categorie, type_licence, actif) "
+                              "VALUES (1, ?, 'QUINZE', ?, NULL, 'M', ?, 'competition', 1)", (lic, prenom, "M1" if i == 16 else "S"))
+        conn_.commit()
+    finally:
+        conn_.close()
+    licence_fftt(lic, "QUINZE", prenom, 1650 - 50 * i)
+    return jid
+
+
+Q = {i: joueur15(i, prenom) for i, prenom in enumerate(NOMS15, 1)}
+nom15 = lambda i: f"QUINZE {NOMS15[i - 1]}"
+JOURS15 = {1: "22/09/2029", 2: "06/10/2029", 3: "20/10/2029", 4: "17/11/2029", 5: "01/12/2029"}
+DIV15 = {1: ("L99_REGIONALE 3 Phase 1 Poule 1", "911"), 2: ("D99_D1 Phase 1 Poule 2", "912"), 3: ("D99_D2 Phase 1 Poule 3", "913"), 4: ("D99_D3 Phase 1 Poule 4", "914")}
+# Joueurs de chaque rencontre jouée. J2 : Paul (16, équipe 4) remplace Lise (12) en 3. J3 : l'équipe 3 est exempte, Igor (9) joue en 2 à la
+# place de Hana (8) ; les adversaires de l'équipe 4 déclarent forfait : ses quatre joueurs sont sur la feuille sans avoir joué
+FEUILLES15 = {(1, 1): (1, 2, 3, 4), (2, 1): (5, 6, 7, 8), (3, 1): (9, 10, 11, 12), (4, 1): (13, 14, 15, 16),
+              (1, 2): (1, 2, 3, 4), (2, 2): (5, 6, 7, 8), (3, 2): (9, 10, 11, 16), (4, 2): (13, 14, 15),
+              (1, 3): (1, 2, 3, 4), (2, 3): (5, 6, 7, 9), (4, 3): (13, 14, 15, 16)}
+
+
+def poules15(jouees=3):
+    """Calendrier de la FFTT, avec les résultats des `jouees` premières journées."""
+    for n, (_, d1) in DIV15.items():
+        tours = []
+        for k, jour_ in JOURS15.items():
+            exempt, forfait = (n, k) == (3, 3), (n, k) == (4, 3)
+            score = ("", "") if exempt or k > jouees else ("14", "0") if forfait else ("8", "6")
+            tours.append(tour11(k, jour_, f"CLUB TEST {n}", "Exempt" if exempt else f"ADV {n}{k} 1", *score, "" if exempt else f"15{n}{k}", str(300 + n), str(400 + 10 * n + k)))
+        faux_fftt.poules[(d1, f"80{n}")] = {"tour": tours}
+
+
+for (n, k), js in FEUILLES15.items():
+    faux_fftt.feuilles[f"15{n}{k}"] = feuille11(f"CLUB TEST {n}", f"ADV {n}{k} 1", "14" if (n, k) == (4, 3) else "8", "0" if (n, k) == (4, 3) else "6",
+                                                [nom15(i) for i in js], [""] * len(js) if (n, k) == (4, 3) else ADVS[:len(js)])
+faux_fftt.equipes[NUMERO] = [equipe11(str(300 + n), f"CLUB TEST {n} - Phase 1", div_, d1, f"80{n}") for n, (div_, d1) in DIV15.items()]
+poules15()
+
+
+def eq15(n, phase=1):
+    return sql("SELECT id FROM equipes WHERE saison = ? AND phase = ? AND numero = ?", (S15, phase, n))[0][0]
+
+
+def renc15(n, k):
+    return sql("SELECT id FROM rencontres WHERE equipe_id = ? AND journee = ?", (eq15(n), k))[0][0]
+
+
+def brulage15(qui="bur"):
+    r_ = get("/championnat/brulage", tok(qui), params={"saison": S15, "phase": 1})
+    ok(r_.status_code == 200, f"tableau du brûlage {r_.text[:200]}")
+    return r_.json(), {x["joueur_id"]: x for x in r_.json()["joueurs"]}
+
+
+matchs15 = lambda x: [(m["journee"], m["numero"], m["type"]) for m in x["matchs"]]
+P15 = {"saison": S15, "phase": 1}
+with TestClient(api.app) as anon:
+    ok(post("/championnat/fftt", tok("bur"), params={"simulation": "false"}).status_code == 200 and len(sql("SELECT id FROM equipes WHERE saison = ?", (S15,))) == 4,
+       "quatre équipes synchronisées")
+    for cle, prenom in (("cap15", "Jeanne"), ("jou15", "Igor"), ("par15", "Pauline"), ("lib15", "Libre")):
+        nouveau_compte(cle, prenom, "Quinze")
+    lier("cap15", Q[10], "moi")
+    lier("jou15", Q[9], "moi")
+    lier("par15", Q[16], "enfant")
+    sql("UPDATE equipes SET capitaine_id = ? WHERE id = ?", (U["cap15"]["id"], eq15(3)))
+
+    # --- Tableau du brûlage : feuilles officielles lues à la demande, forfait et équipe exempte
+    b_, bj = brulage15()
+    ok(b_["feuilles"] == {"jouees": 11, "lues": 11} and b_["seuil"] == 2 and len(bj) == 16 and [k["passee"] for k in b_["journees"]] == [True] * 3 + [False] * 2,
+       f"toutes les feuilles lues au premier affichage {b_['feuilles']}")
+    ok((matchs15(bj[Q[9]]), bj[Q[9]]["brule_en"]) == ([(1, 3, "feuille"), (2, 3, "feuille"), (3, 2, "feuille")], 3),
+       f"son équipe exempte, il joue en 2 : une seule rencontre pour la J3 {bj[Q[9]]}")
+    ok((matchs15(bj[Q[16]]), bj[Q[16]]["brule_en"], bj[Q[16]]["equipe"]) == ([(1, 4, "feuille"), (2, 3, "feuille"), (3, 4, "forfait")], 4, 4),
+       f"sur la feuille d'une rencontre gagnée par forfait : elle compte, signalée, en 4 et pas en 3 {bj[Q[16]]}")
+    ok(matchs15(bj[Q[10]])[-1] == matchs15(bj[Q[11]])[-1] == (3, 3, "reconduite") and matchs15(bj[Q[12]]) == [(1, 3, "feuille")], "équipe exempte sans feuille : les autres joueurs de la J2")
+    ok([(x["numero"], x["motif"]) for x in bj[Q[9]]["equipes"]] == [(1, None), (2, None), (3, None), (4, "brulage")]
+       and (bj[Q[12]]["brule_en"], bj[Q[12]]["reste"], [x["apres"] for x in bj[Q[12]]["equipes"]]) == (None, 1, [3, 3, 3, 4]), "équipes encore ouvertes, et le brûlage qui suivrait")
+    ok([(e["numero"], e["division"]) for e in b_["equipes"]] == [(1, "R3"), (2, "D1"), (3, "D2"), (4, "D3")], "équipes et divisions de la phase")
+    ok([(x["numero"], x["journee"], x["issue"], x["gere"]) for x in b_["reconduites"]] == [(3, 3, "exempt", True)], f"feuille à saisir {b_['reconduites']}")
+    ok(compo5("cap15", renc15(3, 3), [Q[10]], True)[0].status_code == 200, "le capitaine saisit la feuille de l'équipe exempte")
+    b_, bj = brulage15("cap15")
+    ok(matchs15(bj[Q[10]])[-1] == (3, 3, "exempt") and matchs15(bj[Q[11]])[-1] == (2, 3, "feuille") and b_["reconduites"] == [], "feuille saisie : seuls ses joueurs comptent")
+    ok(get("/championnat/brulage", tok("lib15"), params=P15).status_code == 403, "brûlage : capitaines et bureau")
+    d_ = get(f"/rencontres/{renc15(4, 3)}", tok("lib15")).json()
+    ok((d_["resultat"], d_["score_pour"], d_["compo_officielle"], [x["joueur_id"] for x in d_["compo"]]) == ("forfait_pour", 14, True, [Q[i] for i in (13, 14, 15, 16)]),
+       f"rencontre gagnée par forfait : issue et joueurs de la feuille officielle {d_['resultat']} {d_['compo']}")
+    ok(get(f"/rencontres/{renc15(4, 1)}", tok("lib15")).json()["resultat"] == "victoire", "les autres : le score")
+    sql("DELETE FROM fftt_cache WHERE cle LIKE 'xml_chp_renc%'")
+    faux_fftt.pannes.add("xml_chp_renc")
+    ok(brulage15()[0]["feuilles"] == {"jouees": 11, "lues": 0}, "FFTT en panne : le tableau dit que les feuilles manquent")
+    v_ = get("/dispos", tok("jou15"), params=P15).json()["joueurs"][0]
+    ok((v_["brule_en"], v_["peut"]) == (None, None), "un membre ne voit pas un brûlage calculé sans les feuilles")
+    faux_fftt.vider()
+    brulage15()
+    r = get(f"/equipes/{eq15(3)}", tok("cap15")).json()
+    ok(not r["effectif_saisi"] and [x["joueur_id"] for x in r["joueurs"]] == [Q[i] for i in (9, 10, 11, 12)] and r["joueurs"][0]["peut"] == [1, 2, 3],
+       f"aucun effectif saisi : ceux qui y jouent d'habitude, et où ils peuvent encore jouer {r['joueurs']}")
+    r = {k: [c["code"] for c in get("/canaux", tok(k), params={"matchs": "true"}).json() if c["type"] == "match"] for k in ("jou15", "par15", "lib15")}
+    ok(r == {"jou15": [f"match:{renc15(3, 4)}"], "par15": [f"match:{renc15(4, 4)}"], "lib15": []}, f"et leur match a sa discussion {r}")
+
+    # --- Disponibilités : réserve, créneaux, voiture, toute la phase
+    def dispo15(qui, i, k, statut, **kw):
+        return req("PUT", "/dispos", tok(qui), json={**P15, "joueur_id": Q[i], "journee": k, "statut": statut, **kw})
+
+    mes15 = lambda qui: get("/dispos", tok(qui), params=P15).json()
+    r = dispo15("jou15", 9, 4, "reserve", commentaire="Si besoin", sauf=["sam-so", "dim-ap", "sam-so"], voiture=True)
+    ok(r.status_code == 200 and r.json() == {"joueur_id": Q[9], "journee": 4, "statut": "reserve", "commentaire": "Si besoin", "sauf": ["sam-so", "dim-ap"], "voiture": True}, f"réserve {r.text}")
+    r = dispo15("jou15", 9, 4, "dispo")
+    ok((r.json()["commentaire"], r.json()["sauf"], r.json()["voiture"]) == ("Si besoin", ["sam-so", "dim-ap"], True), "mot, créneaux et voiture absents de la demande : gardés")
+    ok(dispo15("jou15", 9, 4, "dispo", commentaire=None).json()["commentaire"] is None and dispo15("jou15", 9, 4, "dispo", commentaire="Si besoin").status_code == 200, "mot effacé")
+    ok(dispo15("jou15", 9, 4, "dispo", sauf=["samedi"]).status_code == 422 and dispo15("jou15", 9, 4, "peut-etre").status_code == 422, "créneau ou statut inconnu : refusé")
+    r = dispo15("jou15", 9, 5, "indispo", sauf=["sam-ap"], voiture=True)
+    ok((r.json()["sauf"], r.json()["voiture"]) == ([], False), "indisponible : ni créneau ni voiture")
+    v_ = mes15("jou15")
+    ok([(x["joueur_id"], x["brule_en"], x["peut"]) for x in v_["joueurs"]] == [(Q[9], 3, [1, 2, 3])]
+       and [(d["journee"], d["statut"]) for d in v_["joueurs"][0]["dispos"]] == [(4, "dispo"), (5, "indispo")]
+       and v_["journees"][3]["creneaux"] == [{"code": "sam-ap", "date": "2029-11-17", "heure": "14:00", "equipes": [f"Club Test {n}" for n in (1, 2, 3, 4)]}],
+       f"mes dispos : équipes où je peux encore jouer, moments de chaque journée {v_}")
+    phase15 = lambda qui, i, statut, **kw: req("PUT", "/dispos/phase", tok(qui), json={**P15, "joueur_id": Q[i], "statut": statut, **kw})
+    r = phase15("jou15", 9, "reserve")
+    ok(r.status_code == 200 and [(d["journee"], d["statut"]) for d in r.json()["dispos"]] == [(4, "dispo"), (5, "indispo")], "toute la phase : les réponses déjà données restent")
+    r = phase15("jou15", 9, "incertain", toutes=True)
+    ok([(d["journee"], d["statut"], d["voiture"]) for d in r.json()["dispos"]] == [(4, "incertain", True), (5, "incertain", False)], "toutes : remplacées, à venir seulement")
+    ok(phase15("jou15", 10, "dispo").status_code == 403 and phase15("cap15", 13, "dispo").status_code == 200 and dispo15("jou15", 9, 3, "dispo").status_code == 409,
+       "pour soi ou ses enfants ; le capitaine pour tous ; pas une journée passée")
+    ok(dispo15("jou15", 9, 5, None).json()["statut"] is None and [d["journee"] for d in mes15("jou15")["joueurs"][0]["dispos"]] == [4], "réponse effacée")
+
+    # --- Tableau des dispos, relance
+    tab15 = lambda qui: get("/championnat/dispos", tok(qui), params=P15)
+    ok(tab15("lib15").status_code == 403 and tab15("jou15").status_code == 403 and tab15("bur").status_code == 200, "tableau des dispos : capitaines et bureau")
+    t_ = tab15("cap15").json()
+    tj = {x["joueur_id"]: x for x in t_["joueurs"]}
+    ok(len(tj) == 16 and all(x["attendu"] for x in tj.values()) and {j for j, x in tj.items() if x["compte"]} == {Q[9], Q[10], Q[16]}, "joueurs attendus : ceux qui ont joué, même sans effectif saisi")
+    ok((tj[Q[9]]["equipe"], tj[Q[9]]["peut"], tj[Q[9]]["dispos"]["4"]["statut"], tj[Q[9]]["dispos"]["4"]["sauf"]) == (3, [1, 2, 3], "incertain", ["sam-so", "dim-ap"]), f"une ligne {tj[Q[9]]}")
+    ok([(k["journee"], k["places"], k["relance"]) for k in t_["journees"]] == [(1, 16, False), (2, 16, False), (3, 8, False), (4, 16, False), (5, 16, False)],
+       f"places à pourvoir (ni équipe exempte, ni rencontre gagnée par forfait) {t_['journees']}")
+    TOK15 = {appareil(k, f"{k}-1")[1]: k for k in ("cap15", "jou15", "par15", "lib15")}
+    recus15 = lambda msgs: sorted((TOK15[m["to"]], m["title"]) for m in msgs)
+    relance15 = lambda qui, k: envoi4(qui, "POST", "/championnat/dispos/relance", {**P15, "journee": k})
+    ok(relance15("jou15", 4)[0].status_code == 403 and relance15("cap15", 3)[0].status_code == 409 and relance15("cap15", 9)[0].status_code == 409, "relance : capitaine ou bureau, journée à venir")
+    r, msgs = relance15("cap15", 4)
+    ok(r.json() == {"relances": 2, "sans_compte": 12} and recus15(msgs) == [("cap15", "Dispo pour la J4 ?"), ("par15", "Dispo pour la J4 ?")],
+       f"relance : comptes des joueurs sans réponse et parents, pas ceux qui ont répondu {r.text} {recus15(msgs)}")
+    r, msgs = relance15("bur", 4)
+    ok(r.status_code == 409 and msgs == [] and [k["relance"] for k in tab15("bur").json()["journees"]] == [False] * 3 + [True, False], "une fois par jour et par journée")
+    H15[0] = datetime(2029, 11, 6, 10, 0, tzinfo=PARIS)
+    for i in Q:
+        dispo15("cap15", i, 4, "dispo")
+    ok(relance15("cap15", 4)[0].json()["detail"] == "Tout le monde a répondu.", "tout le monde a répondu")
+    ok(phase15("cap15", 10, "dispo").status_code == 200, "réponse pour la J5")
+    H15[0] = datetime(2029, 11, 25, 10, 0, tzinfo=PARIS)
+    expo.vider()
+    ok(tache(TASKS).json()["rappels_dispos"] == 1 and recus15([m for m in expo.messages() if m["title"] == "Disponibilités"]) == [("jou15", "Disponibilités"), ("par15", "Disponibilités")],
+       "rappel à J-7 : les joueurs de la phase sans réponse, même hors effectif")
+    H15[0] = datetime(2029, 11, 5, 10, 0, tzinfo=PARIS)
+    sql("DELETE FROM disponibilites WHERE saison = ?", (S15,))
+
+    # --- Prévision : toutes les rencontres à venir, capitaines et bureau
+    def prev15(qui="bur", **params):
+        r_ = get("/championnat/prevision", tok(qui), params={**P15, **params})
+        ok(r_.status_code == 200, f"prévision {r_.text[:200]}")
+        return r_.json(), {(k["journee"], next(e["numero"] for e in r_.json()["equipes"] if e["id"] == x["equipe_id"])): x for k in r_.json()["journees"] for x in k["rencontres"]}
+
+    ok(get("/championnat/prevision", tok("lib15"), params=P15).status_code == 403 and get("/championnat/prevision", tok("bur"), params={**P15, "mode": "x"}).status_code == 422, "prévision : droits, mode")
+    p_, px = prev15()
+    ids15 = lambda x: [j["joueur_id"] for j in x["joueurs"]]
+    ok(sorted(px) == [(4, 1), (4, 2), (4, 3), (4, 4), (5, 1), (5, 2), (5, 3), (5, 4)] and all(len(x["joueurs"]) == 4 and x["manque"] == 0 and x["gardee"] is None for x in px.values()),
+       f"huit rencontres à venir, toutes complètes {sorted(px)}")
+    ok(ids15(px[(4, 1)]) == [Q[1], Q[2], Q[3], Q[4]] and ids15(px[(4, 2)]) == [Q[5], Q[6], Q[7], Q[8]] and ids15(px[(4, 3)]) == [Q[9], Q[10], Q[11], Q[12]]
+       and ids15(px[(4, 4)]) == [Q[13], Q[14], Q[15], Q[16]] and p_["types"] == [] and p_["types_pour"] is None, "équipes habituelles d'après les feuilles")
+    ok(set(px[(4, 3)]["joueurs"][0]) == {"joueur_id", "prenom", "nom", "points", "equipe", "dispo", "voiture", "brule"} and px[(4, 3)]["alertes"] == [], f"forme d'une ligne {px[(4, 3)]['joueurs'][0]}")
+    ok({x["joueur_id"]: (x["joues"], x["brule_en"], x["brule_fin"], x["plan"]) for x in p_["joueurs"]}[Q[12]] == (1, None, 3, {"4": 3, "5": 3}), "bilan d'un joueur : joué, brûlage avant et après, équipe de chaque journée")
+    dispo15("cap15", 1, 4, "indispo")
+    dispo15("cap15", 5, 4, "dispo", voiture=True)
+    p_, px = prev15("cap15")
+    monte = next(j for j in px[(4, 1)]["joueurs"] if j["joueur_id"] == Q[5])
+    ok(ids15(px[(4, 1)]) == [Q[2], Q[3], Q[4], Q[5]] and (monte["equipe"], monte["brule"], monte["dispo"], monte["voiture"]) == (2, None, "dispo", True),
+       f"absent remplacé par un joueur de l'équipe 2, pas encore brûlé en 1 {px[(4, 1)]['joueurs']}")
+    ok([x["gere"] for x in px.values()] == [False, False, True, False] * 2 and [e["gere"] for e in p_["equipes"]] == [False, False, True, False], "rencontres que je gère")
+    dispo15("cap15", 1, 5, "indispo")
+    dispo15("cap15", 8, 5, "indispo")
+    dispo15("cap15", 6, 5, "indispo")
+    px = prev15()[1]
+    monte = [j for j in px[(5, 1)]["joueurs"] if j["equipe"] == 2]
+    ok([(j["joueur_id"], j["brule"]) for j in monte] in ([(Q[5], 1)], [(Q[7], None)]), f"deux fois en équipe 1 : brûlé en 1, annoncé sur la ligne {monte}")
+    ok(prev15(mode="niveau")[0]["mode"] == "niveau", "mode : les plus forts d'abord")
+
+    # --- Brouillons : ceux des équipes que je gère, personne n'est prévenu
+    brouillons15 = lambda qui, *compos: envoi4(qui, "POST", "/championnat/prevision/brouillons", {"compositions": [{"rencontre_id": rid, "joueurs": js} for rid, js in compos]})
+    R34, R44 = renc15(3, 4), renc15(4, 4)
+    r, msgs = brouillons15("cap15", (R34, [Q[9], Q[10], Q[11]]))
+    ok(r.json() == {"enregistrees": 1} and msgs == [] and sql("SELECT compo_publiee_le FROM rencontres WHERE id = ?", (R34,)) == [(None,)]
+       and [x[0] for x in sql("SELECT joueur_id FROM compositions WHERE rencontre_id = ? ORDER BY position", (R34,))] == [Q[9], Q[10], Q[11]], f"brouillon enregistré, sans convocation {r.text}")
+    ok(brouillons15("cap15", (R34, [Q[9]]), (R44, [Q[13]]))[0].status_code == 403 and len(sql("SELECT 1 FROM compositions WHERE rencontre_id = ?", (R34,))) == 3,
+       "une équipe que je ne gère pas : tout est refusé, rien ne change")
+    ok([brouillons15("bur", *x)[0].status_code for x in (((R34, [Q[9], Q[9]]),), ((R34, [Q[9]]), (R34, [Q[10]])), ((R34, [Q[i] for i in range(1, 6)]),), ((R34, [999999]),), ((999999, [Q[1]]),), ((R34, []),))]
+       == [400, 400, 400, 404, 404, 422], "joueur ou rencontre en double, trop de joueurs, inconnus, composition vide")
+    px = prev15()[1]
+    ok((px[(4, 3)]["gardee"], ids15(px[(4, 3)]), px[(4, 3)]["manque"]) == ("brouillon", [Q[9], Q[10], Q[11]], 1) and prev15(garder="false")[1][(4, 3)]["gardee"] is None, "brouillon gardé, ou refait")
+    compo5("cap15", R34, [Q[9], Q[10], Q[11], Q[12]], True)
+    ok(brouillons15("cap15", (R34, [Q[9]]))[0].status_code == 409 and prev15(garder="false")[1][(4, 3)]["gardee"] == "publiee"
+       and brouillons15("bur", (renc15(1, 1), [Q[1]]))[0].status_code == 409, "composition publiée ou rencontre passée : intouchable")
+
+    # --- Discussions des matchs et des journées
+    for n, js in ((3, (9, 10, 11, 12)), (4, (13, 14, 15, 16))):
+        req("PUT", f"/equipes/{eq15(n)}/joueurs", tok("bur"), json={"joueurs": [{"joueur_id": Q[i]} for i in js]})
+    ok(get(f"/equipes/{eq15(3)}", tok("cap15")).json()["effectif_saisi"], "effectif choisi par le bureau")
+    canaux15 = lambda qui: {c["code"]: c for c in get("/canaux", tok(qui), params={"matchs": "true"}).json()}
+    J15, M3, M4 = f"journee:{S15}:1:4", f"match:{R34}", f"match:{R44}"
+    ok({c["type"] for c in get("/canaux", tok("jou15")).json()} <= {"general", "equipe", "parents"}, "version précédente de l'app : aucun type nouveau")
+    vus15 = {k: [c for c in canaux15(k) if c.startswith(("match", "journee"))] for k in ("jou15", "cap15", "par15", "lib15", "bur")}
+    ok(vus15 == {"jou15": [J15, M3], "cap15": [J15, M3], "par15": [J15, M4], "lib15": [], "bur": []},
+       f"à moins de 14 jours : la journée et le match de chacun ; le bureau, seulement si quelqu'un y a écrit {vus15}")
+    c_ = canaux15("jou15")
+    ok((c_[M3]["nom"], c_[M3]["type"], c_[M3]["match"], c_[M3]["suivi"], c_[M3]["epingler"]) == ("Club Test 3 – ADV 34 1", "match", {"rencontre_id": R34, "journee": 4, "date": "2029-11-17", "heure": "14:00"}, True, False)
+       and (c_[J15]["nom"], c_[J15]["match"]["rencontre_id"]) == ("Journée 4, toutes les équipes", None) and canaux15("cap15")[M3]["epingler"], f"forme des discussions {c_[M3]}")
+    r = get(f"/rencontres/{R34}/discussions", tok("jou15"))
+    ok([c["code"] for c in r.json()] == [M3, J15] and get(f"/rencontres/{R34}/discussions", tok("lib15")).json() == [] and [c["code"] for c in get(f"/rencontres/{R44}/discussions", tok("jou15")).json()] == [J15],
+       f"page du match : sa discussion et celle de la journée {r.text[:300]}")
+    ID3, IDJ = c_[M3]["id"], c_[J15]["id"]
+    expo.vider()
+    ok(post(f"/canaux/{ID3}/messages", tok("cap15"), json={"contenu": "RDV 13 h 15 à la salle"}).status_code == 200 and recus15(expo.messages()) == [("jou15", "Club Test 3 – ADV 34 1")],
+       f"message : les joueurs du match prévenus, pas le bureau ni les autres équipes {expo.messages()}")
+    ok(get(f"/canaux/{ID3}/messages", tok("lib15")).status_code == 404 and get(f"/canaux/{ID3}/messages", tok("par15")).status_code == 404
+       and post(f"/canaux/{ID3}/messages", tok("par15"), json={"contenu": "x"}).status_code == 404, "discussion d'un autre match : introuvable")
+    c_ = canaux15("bur")
+    ok(M3 in c_ and c_[M3]["suivi"] is False and c_[M3]["non_lus"] == 1 and accueil7("bur")["non_lus"]["matchs"] == 0, "bureau : la voit une fois ouverte, sans être notifié ni relancé à l'accueil")
+    ok(accueil7("jou15")["non_lus"]["matchs"] == 1 and get(f"/canaux/{ID3}/messages", tok("jou15")).json()["canal"]["match"]["rencontre_id"] == R34 and accueil7("jou15")["non_lus"]["matchs"] == 0,
+       "accueil : non lu jusqu'à la lecture")
+    expo.vider()
+    post(f"/canaux/{IDJ}/messages", tok("par15"), json={"contenu": "Qui peut dépanner ?"})
+    ok({x[0] for x in recus15([m for m in expo.messages() if m["to"] in TOK15])} == {"cap15", "jou15"}, "journée : tous les joueurs du championnat, et les capitaines")
+    ok({U[k]["id"] for k in ("cap15", "jou15", "bur")} <= {m["id"] for m in get(f"/canaux/{ID3}/membres", tok("jou15")).json()} and U["par15"]["id"] not in {m["id"] for m in get(f"/canaux/{ID3}/membres", tok("jou15")).json()},
+       "membres de la discussion d'un match")
+    compo5("bur", R44, [Q[13], Q[14], Q[12]])
+    ok(M4 not in canaux15("jou15"), "brouillon : personne n'est encore au courant")
+    lier("lib15", Q[12], "moi")
+    ok([c for c in canaux15("lib15") if c.startswith("match")] == [M3], "joueur de l'équipe 3")
+    compo5("bur", R44, [Q[13], Q[14], Q[12]], True)
+    ok([c for c in canaux15("lib15") if c.startswith("match")] == [M3, M4], "convoqué dans une autre équipe : il rejoint sa discussion")
+    ok(req("PUT", f"/canaux/{ID3}/suivi", tok("jou15"), json={"suivi": False}).status_code == 200 and canaux15("jou15")[M3]["suivi"] is False, "notifications coupées pour ce match")
+    H15[0] = datetime(2029, 11, 25, 10, 0, tzinfo=PARIS)
+    ok(M3 not in canaux15("jou15") and f"journee:{S15}:1:5" in canaux15("jou15") and get(f"/canaux/{ID3}/messages", tok("jou15")).status_code == 200
+       and [c["code"] for c in get(f"/rencontres/{R34}/discussions", tok("jou15")).json()] == [M3, J15], "huit jours après : hors de la liste, encore lisible depuis la page du match")
+    H15[0] = datetime(2029, 10, 1, 10, 0, tzinfo=PARIS)
+    ok([c for c in canaux15("jou15") if c.startswith("journee")] == [f"journee:{S15}:1:2"], "à moins de 14 jours : la seule J2")
+    H15[0] = datetime(2029, 10, 25, 10, 0, tzinfo=PARIS)
+    ok([c for c in canaux15("jou15") if c.startswith("journee")] == [J15, f"journee:{S15}:1:3"] and M3 in canaux15("jou15"), f"la prochaine journée dès la fin de la précédente, même à plus de 14 jours {list(canaux15('jou15'))}")
+    H15[0] = datetime(2029, 11, 5, 10, 0, tzinfo=PARIS)
+    ID4 = canaux15("lib15")[M4]["id"]
+    post(f"/canaux/{ID4}/messages", tok("lib15"), json={"contenu": "Présent"})
+    ok(req("DELETE", f"/rencontres/{R44}", tok("bur")).status_code == 200 and nb("canaux", "id = ?", (ID4,)) == 0 and nb("messages", "canal_id = ?", (ID4,)) == 0 and nb("canal_etats", "canal_id = ?", (ID4,)) == 0,
+       "rencontre supprimée : sa discussion aussi")
+    sql("UPDATE messages SET date = '2028-10-01 10:00:00' WHERE canal_id = ?", (ID3,))
+    ok(tache(TASKS).json()["messages_effaces"] >= 1 and nb("messages", "canal_id = ?", (ID3,)) == 0, "messages d'un match effacés après un an")
+
+    # --- Fin de phase : feuilles toujours lues chaque jour, équipes de départ de la phase suivante
+    for (n, k), js in {(n, k): {1: (1, 2, 3, 4), 2: (5, 6, 7, 8), 3: (9, 10, 11, 12), 4: (13, 14, 15, 16)}[n] for n in (1, 2, 3, 4) for k in (4, 5)}.items():
+        faux_fftt.feuilles[f"15{n}{k}"] = feuille11(f"CLUB TEST {n}", f"ADV {n}{k} 1", "8", "6", [nom15(i) for i in js], ADVS)
+    poules15(5)
+    H15[0] = datetime(2029, 12, 20, 10, 0, tzinfo=PARIS)
+    oublier_fftt()
+    faux_fftt.vider()
+    r = tache(TASKS).json()["fftt_championnat"]
+    ok(r["feuilles"] == 19 and faux_fftt.flux().count("xml_chp_renc") == 19, f"phase finie : ses feuilles restent en cache {r}")
+    r = get("/championnat/prevision", tok("cap15")).json()
+    ok((r["saison"], r["phase"], r["journees"], r["types_pour"]) == (S15, 1, [], {"saison": S15, "phase": 2}) and [[j["joueur_id"] for j in t["titulaires"]] for t in r["types"]][:2]
+       == [[Q[1], Q[2], Q[3], Q[4]], [Q[5], Q[6], Q[7], Q[8]]], f"sans rencontre à venir : équipes de départ de la phase 2 {r['types']}")
+    ok(get("/championnat", tok("jou15")).json()["courante"] == {"saison": S15, "phase": 1, "en_cours": True}, "pas encore de calendrier : l'app reste sur la phase 1")
+    # Calendrier de la phase 2 publié pendant les vacances : l'app s'ouvre dessus sans attendre janvier
+    faux_fftt.equipes[NUMERO].append(equipe11("321", "CLUB TEST 1 - Phase 2", "L99_REGIONALE 3 Phase 2 Poule 1", "921", "821"))
+    faux_fftt.poules[("921", "821")] = {"tour": [tour11(1, "19/01/2030", "CLUB TEST 1", "ADV P 1", "", "", "1601", "321", "501"),
+                                                 tour11(2, "02/02/2030", "CLUB TEST 1", "ADV R 1", "", "", "1602", "321", "502")]}
+    oublier_fftt()
+    ok(tache(TASKS).json()["fftt_championnat"]["feuilles"] == 19 and sql("SELECT phase FROM equipes WHERE saison = ? AND numero = 1 ORDER BY phase", (S15,)) == [(1,), (2,)],
+       "équipe de la phase 2 créée")
+    nouveau_compte("tit15", "Abel", "Quinze")
+    lier("tit15", Q[1], "moi")
+    r = get("/championnat", tok("tit15")).json()
+    ok((r["phase"], r["courante"], r["dispos_a_donner"], r["equipes"][0]["mienne"]) == (2, {"saison": S15, "phase": 2, "en_cours": False}, 2, True), f"équipes : la phase à jouer {r['courante']}")
+    ok(get("/championnat", tok("tit15"), params=P15).json()["phase"] == 1, "la phase 1 reste consultable")
+    r = get("/dispos", tok("tit15")).json()
+    ok((r["phase"], [k["journee"] for k in r["journees"]], r["encadre"]) == (2, [1, 2], False), "dispos demandées pour la phase 2")
+    r = get("/accueil", tok("tit15")).json()
+    ok((r["a_faire"]["dispos"], r["rencontre"]["phase"], r["rencontre"]["journee"], [m["joueur_id"] for m in r["rencontre"]["mes"]]) == (2, 2, 1, [Q[1]]), f"accueil : prochaine rencontre de son équipe habituelle {r['rencontre']}")
+    ok([(e["numero"], e["mienne"], e["derniere"]["journee"], (e["prochaine"] or {}).get("date")) for e in r["equipes"]]
+       == [(1, True, 5, "2030-01-19"), (2, False, 5, None), (3, False, 5, None), (4, False, 5, None)], f"accueil : places et résultats de la phase finie, prochaine rencontre de la suivante {r['equipes']}")
+    r = get("/championnat/dispos", tok("cap15"))
+    ok(r.status_code == 200 and r.json()["phase"] == 2 and get("/championnat/brulage", tok("cap15")).json()["phase"] == 2
+       and get("/championnat/dispos", tok("tit15")).status_code == 403, "un capitaine de la phase 1 prépare la suivante")
+    ok(next(x["equipe"] for x in get("/championnat/brulage", tok("cap15")).json()["joueurs"] if x["joueur_id"] == Q[1]) == 1, "brûlage à zéro : équipe habituelle de la phase 1")
+    d2_ = {"saison": S15, "phase": 2, "joueur_id": Q[1], "journee": 1, "statut": "dispo"}
+    ok(req("PUT", "/dispos", tok("cap15"), json=d2_).status_code == 200 and req("PUT", "/dispos", tok("jou15"), json=d2_).status_code == 403,
+       "il note une réponse reçue de vive voix ; un autre joueur ne le peut pas")
+    ok(get("/accueil", tok("tit15")).json()["a_faire"]["dispos"] == 1, "une dispo de moins à donner")
+    # Janvier : l'équipe habituelle vient encore de la première phase ; ses feuilles sont relues chaque jour jusqu'à la J2
+    H15[0] = datetime(2030, 1, 5, 10, 0, tzinfo=PARIS)
+    oublier_fftt()
+    faux_fftt.vider()
+    ok(tache(TASKS).json()["fftt_championnat"]["feuilles"] == 19, "début de la phase 2 : feuilles de la première")
+    sql("DELETE FROM equipe_joueurs")
+    r = get("/championnat/prevision", tok("bur")).json()
+    ok((r["phase"], len(r["journees"]), [j["joueur_id"] for j in r["journees"][0]["rencontres"][0]["joueurs"]]) == (2, 2, [Q[1], Q[2], Q[3], Q[4]]), f"phase 2 : équipes d'après la phase 1 {r['journees'][:1]}")
+    ok(all(x["brule_en"] is None for x in r["joueurs"]), "brûlage remis à zéro")
     faux_fftt.equipes.clear()
     oublier_fftt()
 

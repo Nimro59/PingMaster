@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { BilanEquipe, egaliteTxt } from '@/components/equipes/Bilan';
 import { divLabel } from '@/components/equipes/EquipeCard';
+import { Ouvertes } from '@/components/equipes/Ouvertes';
 import { PouleTable } from '@/components/equipes/PouleTable';
 import { RangSheet } from '@/components/equipes/RangSheet';
 import { RencontreRow } from '@/components/equipes/RencontreRow';
@@ -29,6 +30,7 @@ const membreSub = (m: MembreEquipe) =>
     catLabel(m.categorie),
     m.titulaire ? null : 'remplaçant',
     m.rencontres ? plural(m.rencontres, 'rencontre') : null,
+    m.brule_en ? `brûlé en ${m.brule_en}` : null,
   ]
     .filter(Boolean)
     .join(', ');
@@ -57,6 +59,12 @@ export default function EquipeScreen() {
   const off = e.fftt;
   const egalite = egaliteTxt(off);
   const next = Math.max(0, ...e.rencontres.map(r => r.journee)) + 1;
+  const toutes = [...new Set([e.numero, ...e.joueurs.flatMap(m => m.peut ?? [])])].sort((a, b) => a - b);
+  const isOuv = toutes.length > 1;
+  const aide = [
+    e.effectif_saisi ? null : 'D’après les feuilles de match, en attendant l’effectif du bureau.',
+    isOuv ? 'En vert, les équipes où chacun peut encore jouer.' : null,
+  ];
 
   return (
     <Screen edges={['top', 'bottom']}>
@@ -66,8 +74,8 @@ export default function EquipeScreen() {
           <BilanEquipe bilan={e.bilan} place={off} rang={e.rang} />
           {!!egalite && <Text style={[txt.sub, txt.num]}>{egalite}</Text>}
           <Text style={txt.sub}>
-            {e.capitaine ? `Capitaine : ${e.capitaine.nom}` : 'Capitaine à désigner'}. Équipe de {e.nb_joueurs} joueurs
-            {e.championnat === 'feminin' ? ', championnat féminin' : ''}.
+            Équipe de {e.nb_joueurs} joueurs{e.championnat === 'feminin' ? ', championnat féminin' : ''}.{' '}
+            {e.capitaine ? `Capitaine : ${e.capitaine.nom}` : 'Capitaine à désigner.'}
           </Text>
           {e.gere && !off?.classement && (
             <Btn label="Indiquer la place dans la poule" variant="secondary" size="sm" onPress={() => setRang(true)} />
@@ -109,7 +117,7 @@ export default function EquipeScreen() {
         </Section>
 
         {e.joueurs.length ? (
-          <Group title={plural(e.joueurs.length, 'joueur')}>
+          <Group title={plural(e.joueurs.length, 'joueur')} sub={aide.filter(Boolean).join(' ') || undefined}>
             {e.joueurs.map(m => (
               <PersonRow
                 key={m.joueur_id}
@@ -117,10 +125,15 @@ export default function EquipeScreen() {
                 sub={membreSub(m)}
                 onPress={() => router.push({ pathname: '/joueur/[id]', params: { id: String(m.joueur_id), nom: `${m.prenom} ${m.nom}` } })}
                 right={
-                  (m.etranger || m.mute) && (
-                    <View style={[gs.row, s.flags]}>
-                      {m.etranger && <Badge label="Étranger" tone="live" />}
-                      {m.mute && <Badge label="Muté" tone="accent" />}
+                  (m.peut || m.etranger || m.mute) && (
+                    <View style={s.end}>
+                      {isOuv && !!m.peut && <Ouvertes peut={m.peut} toutes={toutes} sienne={e.numero} />}
+                      {(m.etranger || m.mute) && (
+                        <View style={[gs.row, s.flags]}>
+                          {m.etranger && <Badge label="Étranger" tone="live" />}
+                          {m.mute && <Badge label="Muté" tone="accent" />}
+                        </View>
+                      )}
                     </View>
                   )
                 }
@@ -186,4 +199,5 @@ const s = StyleSheet.create({
   body: { padding: sp.lg, paddingTop: sp.xs, gap: sp.xl, paddingBottom: sp.xxl * 2 },
   head: { gap: sp.md },
   flags: { gap: sp.xs },
+  end: { gap: 6, alignItems: 'flex-end' },
 });

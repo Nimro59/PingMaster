@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/Input';
 import { Screen } from '@/components/ui/Screen';
 import { Sheet } from '@/components/ui/Sheet';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
-import { CANAL, MAX_MSG, tagOf, useCanal } from '@/hooks/useCanaux';
+import { CANAL, MAX_MSG, matchQuand, tagOf, useCanal } from '@/hooks/useCanaux';
 import { setBlocage } from '@/hooks/usePrives';
 import type { Membre, Message } from '@/types';
 import { ago } from '@/utils/fmt';
@@ -37,6 +37,16 @@ export default function CanalScreen() {
   const isClosed = isPrive && !canal.ouvert;
   const autre = canal?.autre ? { id: canal.autre, prenom: canal.nom, nom: '' } : null;
 
+  const matchId = canal?.match?.rencontre_id;
+  const vide =
+    canal?.type === 'match'
+      ? 'Rendez-vous, covoiturage, retard : ce que tu écris ici est lu par les joueurs de ce match, leurs parents et le capitaine.'
+      : canal?.type === 'journee'
+        ? 'Pour toutes les équipes de la journée : qui peut dépanner, qui ouvre la salle, qui reste après les matchs ?'
+        : isPrive
+          ? `Écris le premier message à ${canal.nom}.`
+          : 'Écris le premier message du canal.';
+
   const block = async (bloque: boolean) => {
     setMore(false);
     if (autre && (await setBlocage(autre, bloque))) c.reload();
@@ -61,7 +71,7 @@ export default function CanalScreen() {
     <Empty
       icon={canal ? CANAL[canal.type].icon : 'chatbubbles-outline'}
       title="Aucun message"
-      sub={isPrive ? `Écris le premier message à ${canal.nom}.` : 'Écris le premier message du canal.'}
+      sub={vide}
     />
   );
 
@@ -69,11 +79,18 @@ export default function CanalScreen() {
     <Screen edges={['top', 'bottom']}>
       <Header
         back
-        sub={canal ? CANAL[canal.type].sub : 'Discussion'}
+        sub={!canal ? 'Discussion' : canal.match ? matchQuand(canal.match) : CANAL[canal.type].sub}
         title={canal?.nom ?? 'Canal'}
         right={
           canal && (
             <>
+              {!!matchId && (
+                <IconBtn
+                  icon="information-circle-outline"
+                  label="Voir le match"
+                  onPress={() => router.push({ pathname: '/rencontre/[id]', params: { id: String(matchId) } })}
+                />
+              )}
               <IconBtn
                 icon={canal.suivi ? 'notifications' : 'notifications-off-outline'}
                 label={canal.suivi ? 'Couper les notifications' : 'Recevoir les notifications'}

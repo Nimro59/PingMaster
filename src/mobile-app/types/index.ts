@@ -748,7 +748,10 @@ export type Message = {
   epingle?: boolean;
 };
 
-export type CanalType = 'general' | 'equipe' | 'parents' | 'entraineurs' | 'bureau' | 'prive';
+export type CanalType = 'general' | 'equipe' | 'parents' | 'entraineurs' | 'bureau' | 'prive' | 'match' | 'journee';
+
+// A match, or a whole journée (rencontre_id null).
+export type CanalMatch = { rencontre_id: number | null; journee: number; date: string; heure: string | null };
 
 export type Canal = {
   id: number;
@@ -759,6 +762,7 @@ export type Canal = {
   suivi: boolean;
   epingler: boolean;
   dernier: { auteur: string; contenu: string; date: string } | null;
+  match?: CanalMatch;
 };
 
 // Private conversation: autre = the other member's account; ouvert false: one of the two left, or no longer allowed.
@@ -780,6 +784,7 @@ export type CanalVue = {
     autre?: number | null;
     ouvert?: boolean;
     bloque?: boolean;
+    match?: CanalMatch;
   };
   messages: Message[];
   epingles: Message[];
@@ -957,7 +962,8 @@ export type BilanPresences = TauxPeriode & {
 // Championnat par équipes (lot 5)
 // ---------------------------------------------------------------------------
 export type Championnat = 'masculin' | 'feminin';
-export type Dispo = 'dispo' | 'incertain' | 'indispo';
+// reserve: comes if someone is missing.
+export type Dispo = 'dispo' | 'reserve' | 'incertain' | 'indispo';
 export type Issue = 'exempt' | 'forfait_pour' | 'forfait_contre' | 'penalite';
 export type Resultat = 'victoire' | 'nul' | 'defaite' | 'forfait_pour' | 'forfait_contre' | 'penalite';
 export type Convoc = 'convoque' | 'confirme' | 'decline';
@@ -1022,7 +1028,7 @@ export type Convocation = Rencontre & { equipe: string; mes: MaConvoc[] };
 export type PhaseRef = { saison: string; phase: number };
 
 export type ChampVue = PhaseRef & {
-  courante: PhaseRef;
+  courante: PhaseRef & { en_cours: boolean };
   equipes: EquipeVue[];
   convocations: Convocation[];
   dispos_a_donner: number;
@@ -1041,12 +1047,15 @@ export type MembreEquipe = Partial<Statuts> & {
   categorie: string | null;
   titulaire: boolean;
   rencontres: number;
+  brule_en?: number | null;
+  peut?: number[] | null;
 };
 
 export type EquipeDetail = EquipeBase & {
   bilan: Bilan;
   gere: boolean;
   joueurs: MembreEquipe[];
+  effectif_saisi: boolean;
   rencontres: Rencontre[];
   fftt?: (Partial<RangFFTT> & { cle: string; classement?: LignePoule[]; egalites?: Egalite[] }) | null;
 };
@@ -1078,6 +1087,7 @@ export type RencontreDetail = Rencontre & {
   bureau: boolean;
   juge_arbitre: { joueur_id: number; nom: string } | null;
   compo: Aligne[];
+  compo_officielle?: boolean;
   mes: MaConvoc[];
   covoiturage: boolean;
   covoiturages: Covoit[];
@@ -1128,17 +1138,32 @@ export type Candidat = Statuts & {
   categorie: string | null;
   type_licence: TypeLicence | null;
   equipe: { id: number; numero: number; nom: string } | null;
+  habituelle: number | null;
   titulaire: boolean;
   dispo: Dispo | null;
   commentaire: string | null;
+  libre: boolean;
+  voiture: boolean;
   brule_en: number | null;
-  matchs: { journee: number; numero: number }[];
+  equipes: Ouverture[];
+  matchs: { journee: number; numero: number; type: TypeMatch }[];
   deja: string | null;
 };
 
 export type Candidats = { joueurs: Candidat[]; compo: { joueur_id: number; statut: Convoc }[]; alertes: Alerte[] };
 
+// How a match counts: played, on the sheet of a match won by forfeit or of a team without a match, or carried over from the
+// journée before (team without a match, no sheet sent).
+export type TypeMatch = 'feuille' | 'forfait' | 'exempt' | 'reconduite';
+
+export type MotifFerme = 'licence' | 'brulage' | 'meme_poule' | 'points' | 'mutation';
+
+// A team seen from a player: motif null, he can play in it; apres: team where one more match with it would burn him.
+export type Ouverture = { numero: number; motif: MotifFerme | null; apres: number | null };
+
 // prevu: published line-up of a match to come, not counted yet.
+export type MatchJoue = { journee: number; numero: number; prevu: boolean; type: TypeMatch };
+
 export type BrulageJoueur = {
   joueur_id: number;
   prenom: string;
@@ -1147,16 +1172,106 @@ export type BrulageJoueur = {
   championnat: Championnat;
   equipe: number | null;
   brule_en: number | null;
-  matchs: { journee: number; numero: number; prevu: boolean }[];
+  reste: number | null;
+  equipes: Ouverture[];
+  matchs: MatchJoue[];
 };
 
-export type Brulage = PhaseRef & { seuil: number | null; joueurs: BrulageJoueur[] };
+export type BrulageEquipe = Pick<EquipeBase, 'id' | 'championnat' | 'numero' | 'nom' | 'division'> & {
+  points_min: number | null;
+  points_max: number | null;
+};
 
-export type MaDispo = { journee: number; statut: Dispo; commentaire: string | null };
+// feuilles: matches played and sheets read from the FFTT; reconduites: matches whose sheet the captain can still enter.
+export type Brulage = PhaseRef & {
+  seuil: number | null;
+  joueurs: BrulageJoueur[];
+  equipes: BrulageEquipe[];
+  journees: { journee: number; date: string; passee: boolean }[];
+  feuilles: { jouees: number; lues: number };
+  reconduites: { rencontre_id: number; journee: number; issue: Issue; numero: number; gere: boolean }[];
+};
 
-export type DispoJoueur = { joueur_id: number; prenom: string; nom: string; equipe: string | null; dispos: MaDispo[] };
+// A moment when the club plays: « sam-ap », « dim-ma »…
+export type Creno = { code: string; date: string; heure: string | null; equipes: string[] };
 
-export type Dispos = PhaseRef & { joueurs: DispoJoueur[]; journees: { journee: number; date: string; passee: boolean }[] };
+export type ReponseDispo = { statut: Dispo; commentaire: string | null; sauf: string[]; voiture: boolean };
+
+export type MaDispo = ReponseDispo & { journee: number };
+
+// peut: teams still open to the player; null while an official sheet of the phase is missing.
+export type DispoJoueur = {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  equipe: string | null;
+  brule_en: number | null;
+  peut: number[] | null;
+  dispos: MaDispo[];
+};
+
+export type JourneeDispo = { journee: number; date: string; passee: boolean; creneaux: Creno[] };
+
+// encadre: captain of a team of the phase, or bureau.
+export type Dispos = PhaseRef & { encadre: boolean; joueurs: DispoJoueur[]; journees: JourneeDispo[] };
+
+// Captains and bureau: every player's answers. attendu: plays the championship; compte: can be reminded.
+export type DispoLigne = {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  points: number | null;
+  equipe: number | null;
+  feminin: boolean;
+  attendu: boolean;
+  compte: boolean;
+  peut: number[];
+  dispos: Record<string, ReponseDispo | undefined>;
+};
+
+export type TableauDispos = PhaseRef & {
+  joueurs: DispoLigne[];
+  journees: (JourneeDispo & { places: number; relance: boolean })[];
+};
+
+export type ModePrevision = 'equilibre' | 'niveau';
+
+type FichePrevue = { joueur_id: number; prenom: string; nom: string; points: number | null; equipe: number | null };
+
+// brule: team where this match burns the player, who can no longer play in his own.
+export type LignePrevue = FichePrevue & { dispo: Dispo | null; voiture: boolean; brule: number | null };
+
+export type RencontrePrevue = Rencontre & {
+  gardee: 'publiee' | 'brouillon' | null;
+  gere: boolean;
+  joueurs: LignePrevue[];
+  manque: number;
+  remplacants: LignePrevue[];
+  alertes: Alerte[];
+};
+
+export type JourneePrevue = { journee: number; date: string; rencontres: RencontrePrevue[] };
+
+// plan: journée to team number, for the matches to come.
+export type JoueurPrevu = FichePrevue & {
+  championnat: Championnat;
+  joues: number;
+  brule_en: number | null;
+  brule_fin: number | null;
+  plan: Record<string, number | undefined>;
+};
+
+// types: without a calendar, the starting teams of the phase `types_pour`.
+export type Prevision = PhaseRef & {
+  mode: ModePrevision;
+  garder: boolean;
+  seuil: number | null;
+  equipes: (EquipeBase & { gere: boolean })[];
+  journees: JourneePrevue[];
+  joueurs: JoueurPrevu[];
+  types: { equipe_id: number; titulaires: FichePrevue[]; remplacants: FichePrevue[] }[];
+  types_pour: PhaseRef | null;
+};
 
 export type Regle = {
   code: string;
@@ -1226,7 +1341,7 @@ export type Accueil = {
   };
   convocation: Convocation | null;
   rencontre: MaRencontre | null;
-  non_lus: { annonces: number; messages: number };
+  non_lus: { annonces: number; messages: number; matchs?: number };
   salle: { etat: SalleEtat | null; annoncer: boolean };
   criterium: CritAccueil | null;
   points?: MesPoints[];

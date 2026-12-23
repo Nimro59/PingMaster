@@ -1,7 +1,12 @@
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { JoueurSheet, ParEquipe, ParJoueur } from '@/components/equipes/BrulageViews';
+import { Btn } from '@/components/ui/Btn';
+import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
-import { List, Section } from '@/components/ui/Group';
+import { Fold } from '@/components/ui/Fold';
+import { List } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { LoadState } from '@/components/ui/LoadState';
 import { pull } from '@/components/ui/Pull';
@@ -13,31 +18,45 @@ import { useRefresh } from '@/hooks/useStats';
 import type { Brulage, BrulageJoueur, Championnat, PhaseRef } from '@/types';
 import { plural } from '@/utils/fmt';
 
-const CHAMPS: { key: Championnat; title: string }[] = [
-  { key: 'masculin', title: 'Championnat masculin' },
-  { key: 'feminin', title: 'Championnat féminin' },
-];
+type Vue = 'joueur' | 'equipe';
 
-// Captains and bureau: who played in which team at each journée, and the team where each player is burnt.
+// Captains and bureau: the teams still open to each player, before choosing a line-up.
 export default function BrulageScreen() {
   const [sel, setSel] = useState<PhaseRef | null>(null);
-  const { b, isLoad, isReady, err, reload } = useBrulage(sel?.saison, sel?.phase);
+  const [vue, setVue] = useState<Vue>('joueur');
+  const { b, isLoad, isReady, err, isPart, reload } = useBrulage(sel?.saison, sel?.phase);
   const { isRefresh, refresh } = useRefresh(() => reload(true));
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <Header back sub={b ? `Saison ${b.saison}` : undefined} title="Brûlage">
+      <Header back sub={b ? `${phaseLabel(b.phase)}, saison ${b.saison}` : undefined} title="Brûlage">
         {!!b && (
-          <Segmented
-            opts={[1, 2].map(p => ({ key: String(p), label: phaseLabel(p) }))}
-            value={String(sel?.phase ?? b.phase)}
-            onChange={k => setSel({ saison: b.saison, phase: Number(k) })}
-          />
+          <View style={s.tabs}>
+            <Segmented
+              opts={[1, 2].map(p => ({ key: String(p), label: phaseLabel(p) }))}
+              value={String(sel?.phase ?? b.phase)}
+              onChange={k => setSel({ saison: b.saison, phase: Number(k) })}
+            />
+            <Segmented
+              opts={[
+                { key: 'joueur', label: 'Par joueur' },
+                { key: 'equipe', label: 'Par équipe' },
+              ]}
+              value={vue}
+              onChange={setVue}
+            />
+          </View>
         )}
       </Header>
       {b ? (
-        <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false} refreshControl={pull(isRefresh, refresh)}>
-          <Body b={b} />
+        <ScrollView
+          contentContainerStyle={s.body}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+          refreshControl={pull(isRefresh, refresh)}
+        >
+          <Body b={b} vue={vue} isPart={isPart} />
         </ScrollView>
       ) : (
         <LoadState isReady={isReady} err={err} isLoad={isLoad} onRetry={() => reload()} empty={null} />
@@ -46,82 +65,116 @@ export default function BrulageScreen() {
   );
 }
 
-function Body({ b }: { b: Brulage }) {
-  if (!b.joueurs.length) {
-    return <Empty icon="flame-outline" title="Aucun joueur aligné" sub="Le tableau se remplit avec les compositions et les feuilles de match." />;
+function Body({ b, vue, isPart }: { b: Brulage; vue: Vue; isPart: boolean }) {
+  const router = useRouter();
+  const [champ, setChamp] = useState<Championnat>('masculin');
+  const [pick, setPick] = useState<BrulageJoueur | null>(null);
+  const hasF = b.equipes.some(e => e.championnat === 'feminin');
+  const list = b.joueurs.filter(j => j.championnat === (hasF ? champ : 'masculin'));
+
+  if (!b.equipes.length) {
+    return <Empty icon="flame-outline" title="Pas encore d’équipe" sub="Le tableau se remplit quand les équipes de la phase sont créées." />;
   }
   return (
     <>
-      <Text style={[txt.sub, txt.para]}>
-        {b.seuil
-          ? `Après ${plural(b.seuil, 'rencontre')} dans la phase, un joueur est brûlé : il ne peut plus jouer dans une équipe de numéro plus grand.`
-          : 'La règle du brûlage est désactivée : le tableau montre seulement qui a joué où.'}
-      </Text>
-      {CHAMPS.map(({ key, title }) => {
-        const list = b.joueurs.filter(j => j.championnat === key);
-        return !!list.length && <Grille key={key} title={title} list={list} />;
-      })}
-      <Text style={[txt.sub, txt.para]}>
-        Chaque case donne le numéro de l’équipe où le joueur a joué, d’après la feuille officielle de la FFTT, ou la
-        composition de l’application tant qu’elle n’est pas publiée. En pointillés : composition publiée, match à venir.
-      </Text>
+      {isPart && (
+        <Card style={[gs.row, s.lecture]}>
+          <ActivityIndicator color={C.live} />
+          <Text style={[txt.sub, txt.para, gs.fill]}>
+            Lecture des feuilles de la FFTT : {b.feuilles.lues} sur {b.feuilles.jouees}. Le tableau n’est pas encore complet.
+          </Text>
+        </Card>
+      )}
+      {b.reconduites.map(r => (
+        <Card key={r.rencontre_id} style={s.exempt}>
+          <Text style={[txt.sub, txt.para]}>
+            Journée {r.journee}, équipe {r.numero} {r.issue === 'exempt' ? 'exempte' : 'gagnante par forfait'} : sans feuille, ses
+            joueurs de la journée précédente sont comptés d’office.
+          </Text>
+          {r.gere && (
+            <Btn
+              label="Saisir la feuille envoyée"
+              size="sm"
+              variant="secondary"
+              onPress={() => router.push({ pathname: '/compo/[id]', params: { id: String(r.rencontre_id) } })}
+            />
+          )}
+        </Card>
+      ))}
+      <View style={[gs.row, s.legende]}>
+        <Repere style={s.oui} label="peut jouer" />
+        <Repere style={s.non} label="ne peut plus" isBarre />
+        <Repere style={s.sienne} label="son équipe" />
+        {list.some(j => j.matchs.some(m => m.type !== 'feuille')) && <Repere style={s.vide} label="inscrit, sans jouer" />}
+      </View>
+      {hasF && (
+        <Segmented
+          opts={[
+            { key: 'masculin', label: 'Masculin' },
+            { key: 'feminin', label: 'Féminin' },
+          ]}
+          value={champ}
+          onChange={setChamp}
+        />
+      )}
+      {vue === 'joueur' ? (
+        <ParJoueur key={champ} b={b} list={list} onPick={setPick} />
+      ) : (
+        <ParEquipe key={champ} b={b} list={list} onPick={setPick} />
+      )}
+      <Regle b={b} />
+      <Text style={txt.sub}>Source : FFTT, feuilles de rencontre officielles. Touche un joueur pour voir le détail.</Text>
+      <JoueurSheet b={b} j={pick} onClose={() => setPick(null)} />
     </>
   );
 }
 
-// One line per player, one column per journée, the team number in each cell.
-function Grille({ title, list }: { title: string; list: BrulageJoueur[] }) {
-  const jours = [...new Set(list.flatMap(j => j.matchs.map(m => m.journee)))].sort((x, y) => x - y);
-  return (
-    <Section title={title}>
-      <List isFull>
-        <View style={[gs.row, s.line, s.head]}>
-          <View style={gs.fill} />
-          {jours.map(n => (
-            <Text key={n} style={[txt.sub, txt.num, s.cell]}>
-              J{n}
-            </Text>
-          ))}
-        </View>
-        {list.map(j => (
-          <View key={j.joueur_id} style={[gs.row, s.line]}>
-            <View style={gs.fill}>
-              <Text style={txt.body} numberOfLines={1}>
-                {j.prenom} {j.nom}
-              </Text>
-              <Text style={txt.sub} numberOfLines={1}>
-                {j.brule_en ? `Brûlé en équipe ${j.brule_en}` : 'Pas brûlé'}
-              </Text>
-            </View>
-            {jours.map(n => {
-              const ici = j.matchs.filter(m => m.journee === n);
-              return (
-                <View
-                  key={n}
-                  style={[gs.center, s.cell]}
-                  accessible={ici.length > 0}
-                  accessibilityLabel={ici.map(m => `Journée ${n}, équipe ${m.numero}${m.prevu ? ', prévu' : ''}`).join('. ')}
-                >
-                  {ici.map(m => (
-                    <View key={m.numero} style={[gs.center, s.match, m.prevu && s.prevu]}>
-                      <Text style={[txt.body, txt.num]}>{m.numero}</Text>
-                    </View>
-                  ))}
-                </View>
-              );
-            })}
-          </View>
-        ))}
-      </List>
-    </Section>
-  );
-}
+const Repere = ({ style, label, isBarre }: { style: object; label: string; isBarre?: boolean }) => (
+  <View style={[gs.row, s.repere]}>
+    <View style={[gs.center, s.carre, style]}>
+      <Text style={[txt.sub, txt.num, isBarre && s.barre]}>3</Text>
+    </View>
+    <Text style={txt.sub}>{label}</Text>
+  </View>
+);
+
+const Regle = ({ b }: { b: Brulage }) => (
+  <List isFull>
+    <Fold title="Comment marche le brûlage ?">
+      {b.seuil ? (
+        <>
+          <Text style={[txt.sub, txt.para]}>
+            Après {plural(b.seuil, 'match')} dans la phase, un joueur ne peut plus descendre. Un match en équipe 2 et un en
+            équipe 3 : il est brûlé en 3, il joue encore en 1, 2 ou 3, plus en 4.
+          </Text>
+          <Text style={[txt.sub, txt.para]}>
+            Un seul match compte par journée. Adversaire forfait ou équipe exempte : les joueurs inscrits sur la feuille comptent,
+            même sans avoir joué (case au contour vide).
+          </Text>
+          <Text style={[txt.sub, txt.para]}>
+            À la 2e journée, une équipe de quatre ne prend qu’un joueur qui a joué la 1re dans une équipe au-dessus. Tout repart à
+            zéro à la phase suivante.
+          </Text>
+          <Text style={txt.sub}>Règlements sportifs de la FFTT, article II.112.</Text>
+        </>
+      ) : (
+        <Text style={[txt.sub, txt.para]}>La règle est coupée dans les réglages du championnat : le tableau montre seulement qui a joué où.</Text>
+      )}
+    </Fold>
+  </List>
+);
 
 const s = StyleSheet.create({
-  body: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl, gap: sp.xl },
-  line: { gap: sp.xxs, minHeight: 52, paddingLeft: sp.lg, paddingRight: sp.sm, paddingVertical: sp.sm },
-  head: { minHeight: 0 },
-  cell: { width: 28, textAlign: 'center', gap: sp.xxs },
-  match: { width: 24, height: 26, borderRadius: rad.xs, borderWidth: 1, borderColor: C.bgElevated, backgroundColor: C.bgElevated },
-  prevu: { borderStyle: 'dashed', borderColor: C.textMuted, backgroundColor: 'transparent' },
+  body: { paddingHorizontal: sp.lg, paddingBottom: sp.xxl, gap: sp.lg },
+  tabs: { gap: sp.sm },
+  lecture: { gap: sp.md },
+  exempt: { gap: sp.md },
+  legende: { columnGap: sp.lg, rowGap: sp.sm, flexWrap: 'wrap' },
+  repere: { gap: 6 },
+  carre: { width: 24, height: 25, borderRadius: rad.xs + 2, borderWidth: 1.5, borderColor: 'transparent' },
+  oui: { backgroundColor: C.successMuted },
+  non: {},
+  sienne: { borderColor: C.primary },
+  vide: { borderColor: C.border, borderWidth: 1 },
+  barre: { textDecorationLine: 'line-through', color: C.textMuted },
 });

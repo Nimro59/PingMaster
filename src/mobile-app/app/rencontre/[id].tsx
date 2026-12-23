@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AccordBox } from '@/components/club/AccordBox';
+import { CanalRow } from '@/components/club/CanalRow';
 import { AddPhotosBtn, PhotoGrid } from '@/components/club/PhotoGrid';
 import { CovoitSheet } from '@/components/equipes/CovoitSheet';
 import { campOf, quand } from '@/components/equipes/MatchHero';
@@ -32,6 +33,7 @@ import {
   useRencontre,
 } from '@/hooks/useEquipes';
 import { errMsg } from '@/hooks/useApi';
+import { useDiscussions } from '@/hooks/useCanaux';
 import { pickPhotos, sendPhotos } from '@/hooks/usePhotos';
 import { useSession } from '@/hooks/useSession';
 import type { Covoit, RencontreDetail } from '@/types';
@@ -44,8 +46,9 @@ export default function RencontreScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const rid = Number(id) || 0;
-  const { can, club } = useSession();
+  const { can, club, moi } = useSession();
   const { r, isReady, err, reload } = useRencontre(rid);
+  const discussions = useDiscussions(rid);
   const { officiels } = useOfficiels(can('bureau'));
   const { busy, answer } = useAnswer(() => reload(true));
   const [isRes, setRes] = useState(false);
@@ -176,6 +179,19 @@ export default function RencontreScreen() {
           {!!r.compte_rendu && <Text style={[txt.body, s.para]}>{r.compte_rendu}</Text>}
         </Card>
 
+        {discussions.length > 0 && (
+          <Group title="Discussion" sub={isPlayed ? undefined : 'Rendez-vous, covoiturage, imprévu : à écrire ici'}>
+            {discussions.map(c => (
+              <CanalRow
+                key={c.id}
+                c={c}
+                moi={moi ? `${moi.prenom} ${moi.nom}` : ''}
+                onPress={() => router.push({ pathname: '/canal/[id]', params: { id: String(c.id) } })}
+              />
+            ))}
+          </Group>
+        )}
+
         {!isExempt && (
           <Group title="Infos pratiques">
             {(!!where || !!gps) && (
@@ -218,7 +234,7 @@ export default function RencontreScreen() {
           </Group>
         )}
 
-        <Section title="Composition" sub={r.compo.length ? `${r.compo.length} sur ${r.equipe.nb_joueurs}` : undefined}>
+        <Section title="Composition" sub={compoSub(r)}>
           {r.compo.length ? (
             <List isFull>
               {r.compo.map(c => (
@@ -244,7 +260,7 @@ export default function RencontreScreen() {
           )}
           {r.gere && !isPlayed && (
             <Btn
-              label={r.compo.length ? 'Modifier la composition' : 'Composer l’équipe'}
+              label={isExempt ? 'Saisir la feuille de l’équipe exempte' : r.compo.length ? 'Modifier la composition' : 'Composer l’équipe'}
               variant={r.compo.length ? 'secondary' : 'primary'}
               onPress={() => router.push({ pathname: '/compo/[id]', params: { id: String(rid) } })}
             />
@@ -386,6 +402,13 @@ export default function RencontreScreen() {
       />
     </Screen>
   );
+}
+
+function compoSub(r: RencontreDetail) {
+  if (!r.compo.length) return undefined;
+  if (r.resultat === 'forfait_pour') return 'Inscrits sur la feuille : l’adversaire a déclaré forfait';
+  if (r.compo_officielle) return 'D’après la feuille officielle, source : FFTT';
+  return `${r.compo.length} sur ${r.equipe.nb_joueurs}`;
 }
 
 // The two teams on the table: places before the match, score once played.

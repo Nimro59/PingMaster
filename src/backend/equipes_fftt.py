@@ -206,6 +206,15 @@ def noms_du_cote(f: dict, libelle: str) -> List[str]:
     return [j[cote_] for j in f["joueurs"] if cote_ and j[cote_].strip()]
 
 
+def forfait_de(f: dict, cote_: Optional[str]) -> Optional[str]:
+    """Feuille sans aucun joueur d'un seul côté : ce côté a déclaré forfait (« forfait_pour » : l'adversaire,
+    « forfait_contre » : l'équipe du côté cote_). La FFTT note alors la rencontre comme gagnée sans partie perdue."""
+    if cote_ is None or not f["joueurs"]:
+        return None
+    ici, face = (any(cle(j[c]) and "absent" not in cle(j[c]) for j in f["joueurs"]) for c in (cote_, "b" if cote_ == "a" else "a"))
+    return None if ici == face else "forfait_pour" if ici else "forfait_contre"
+
+
 VIDE = {"rencontres": 0, "victoires": 0, "defaites": 0, "doubles_v": 0, "doubles_d": 0, "perfs": 0}
 
 
@@ -430,10 +439,18 @@ def salle(club: Optional[str], equipe: Optional[str], depart: Optional[str]) -> 
 class Officiel(NamedTuple):
     rencontres: Dict[int, dict]  # rencontre de l'app -> résultat officiel, joueurs de la feuille
     equipes: Dict[int, dict]  # équipe de l'app -> équipe FFTT (cle) et classement de sa poule
+    jouees: int = 0  # rencontres jouées du club
+    lues: int = 0  # dont la feuille est connue
+
+    @property
+    def complet(self) -> bool:
+        """Toutes les feuilles sont connues : le brûlage est sûr."""
+        return self.lues >= self.jouees
 
 
-def officiel(cursor, club_id: int, ctx) -> Officiel:
-    """Pour un championnat.Contexte de la saison en cours : rien n'est appelé, seul le cache sert."""
+def officiel(cursor, club_id: int, ctx, budget: float = 0.0) -> Officiel:
+    """Pour un championnat.Contexte de la saison en cours, d'après le cache seul : rien n'est appelé. budget : secondes
+    pour lire à la FFTT les feuilles qui manquent (écrans du brûlage : une feuille absente fausserait le compte)."""
     vide = Officiel({}, {})
     numero = smartping.numero_club(cursor, club_id)
     if not ctx.equipes or numero is None or ctx.saison != ent.saison(ent.aujourdhui()):
@@ -464,22 +481,43 @@ def officiel(cursor, club_id: int, ctx) -> Officiel:
             if r is None:
                 continue
             autre = "b" if s == "a" else "a"
-            rs[r["id"]] = {"renc": x["id"], "equipe": e["cle"], "libelle": x[s], "feuille": False, "joueurs": None,
+            rs[r["id"]] = {"renc": x["id"], "equipe": e["cle"], "libelle": x[s], "feuille": False, "joueurs": None, "issue": None,
                            "score_pour": x[f"score_{s}"] if x["jouee"] else None,
                            "score_contre": x[f"score_{autre}"] if x["jouee"] else None,
                            "adversaire": {"club": x[f"club_{autre}"], "equipe": x[f"equipe_{autre}"]}}
             if x["jouee"] and x["id"] and x["lien"]:
                 a_lire[r["id"]] = x["lien"]
+    lues = 0
     if a_lire:
-        c3 = smartping.en_cache(cursor, [("xml_chp_renc", lien) for lien in a_lire.values()])
+        demandes = [("xml_chp_renc", lien) for lien in a_lire.values()]
+        c3 = smartping.en_cache(cursor, demandes)
+        if budget and len(c3) < len(demandes):
+            try:
+                c3.update({k: recs for k, (recs, _) in smartping.lire_lot(demandes, budget).items()})
+            except smartping.Indisponible:
+                pass
         noms = index_noms(cursor, club_id, c1.get(k_lic, []))
         for rid, lien in a_lire.items():
             recs = c3.get(smartping.cle("xml_chp_renc", **lien))
             if recs:
-                ids = [noms.get(cle(n)) for n in noms_du_cote(feuille_de(recs), rs[rid]["libelle"])]
-                rs[rid]["feuille"] = True
-                rs[rid]["joueurs"] = list(dict.fromkeys(j for j in ids if j)) or None
-    return Officiel(rs, eqs)
+                f = feuille_de(recs)
+                ids = [noms.get(cle(n)) for n in noms_du_cote(f, rs[rid]["libelle"])]
+                rs[rid].update(feuille=True, joueurs=list(dict.fromkeys(j for j in ids if j)) or None,
+                               issue=forfait_de(f, cote_feuille(f, rs[rid]["libelle"])))
+                lues += 1
+    return Officiel(rs, eqs, len(a_lire), lues)
+
+
+def resultat(r: dict, o: dict) -> dict:
+    """Champs d'une rencontre remplacés par le résultat officiel. Un forfait se lit sur la feuille ; tant qu'elle manque, celui
+    qu'a saisi le capitaine reste s'il va avec le score."""
+    if o["score_pour"] is None:
+        return {}
+    issue = o["issue"] if o["feuille"] else None
+    if not o["feuille"] and r["issue"] in ("forfait_pour", "forfait_contre", "penalite"):
+        issue = r["issue"] if (r["issue"] == "forfait_pour") == (o["score_pour"] > o["score_contre"]) else None
+    return {"statut": "jouee", "score_pour": o["score_pour"], "score_contre": o["score_contre"],
+            "issue": "exempt" if r["issue"] == "exempt" else issue}
 
 
 def appliquer(ctx, off: Officiel):
@@ -489,13 +527,27 @@ def appliquer(ctx, off: Officiel):
         r = ctx.rencontres.get(rid)
         if r is None:
             continue
-        if o["score_pour"] is not None:
-            r.update(statut="jouee", score_pour=o["score_pour"], score_contre=o["score_contre"],
-                     issue="exempt" if r["issue"] == "exempt" else None)
+        r.update(resultat(r, o))
         r["officiel"] = o["score_pour"] is not None
         if o["joueurs"]:
             ctx.compos[rid] = [{"rencontre_id": rid, "joueur_id": j, "position": i + 1, "statut": "confirme"}
                                for i, j in enumerate(o["joueurs"])]
+
+
+def contexte(cursor, club_id: int, saison: str, phase: int, budget: float = 0.0) -> Tuple[champ.Contexte, Officiel]:
+    """Une phase du championnat avec les données officielles : résultats, joueurs des feuilles (voir officiel())."""
+    ctx = champ.Contexte(cursor, club_id, saison, phase)
+    off = officiel(cursor, club_id, ctx, budget)
+    appliquer(ctx, off)
+    return ctx, off
+
+
+def phase_precedente(cursor, club_id: int, saison: str, phase: int, budget: float = 0.0) -> List[champ.Participation]:
+    """Pour la phase 2, participations de la première : l'équipe de chacun tant qu'il n'a pas rejoué. Vide pour la phase 1
+    (les équipes et les niveaux ont changé pendant l'été)."""
+    if phase != 2:
+        return []
+    return champ.participations(contexte(cursor, club_id, saison, 1, budget)[0], ent.aujourdhui())
 
 
 # ---------------------------------------------------------------------------
@@ -640,8 +692,8 @@ def prevenir(cursor, club_id: int, rencontre_ids: Sequence[int]) -> List[Tuple[L
 # ---------------------------------------------------------------------------
 def quotidien(club_id: int = 1) -> dict:
     """Synchronisation (avec notification des convoqués), puis cache rempli pour la journée : classements et
-    calendriers de toutes les équipes du club, feuilles des rencontres jouées du club tant que la phase n'est pas
-    finie (contrôles des compositions). Une FFTT indisponible ne fait pas échouer les autres tâches."""
+    calendriers de toutes les équipes du club, feuilles des rencontres jouées du club dans la phase en cours, même finie
+    (brûlage, contrôles et prévision des compositions). Une FFTT indisponible ne fait pas échouer les autres tâches."""
     if smartping.identifiants() is None:
         return {}
     conn = get_db_connection()
@@ -661,15 +713,21 @@ def quotidien(club_id: int = 1) -> dict:
     for comptes, titre, corps, rid in avis:
         push.diffuser(club_id, "championnat", titre, corps, f"/rencontre/{rid}", comptes, (), f"rencontre-{rid}")
     feuilles = 0
+    phase = champ.phase_courante()[1]
     auj = ent.aujourdhui().isoformat()
+    jouees: Dict[str, List[dict]] = {}
     try:
         for e in eqs:
             rs, recu = poule(e)
             classement(e, recu)
-            if not e["championnat"] or not any(x["date"] and x["date"] >= auj and not x["jouee"] for x in rs):
-                continue
-            for x in rs:
-                if x["jouee"] and x["id"] and cote(x, e):
+            jouees[e["cle"]] = [x for x in rs if x["jouee"] and x["id"] and cote(x, e)]
+            if any(x["date"] and x["date"] >= auj and not x["jouee"] for x in rs):
+                phase = max(phase, e["phase"] or 0)
+        # Début de la phase 2 : l'équipe habituelle de chaque joueur se lit encore sur les feuilles de la première
+        debut = phase == 2 and all(len(jouees[e["cle"]]) < 2 for e in eqs if e["championnat"] and e["phase"] == 2)
+        for e in eqs:
+            if e["championnat"] and (e["phase"] == phase or (debut and e["phase"] == 1)):
+                for x in jouees[e["cle"]]:
                     smartping.lire("xml_chp_renc", **x["lien"])
                     feuilles += 1
     except smartping.Indisponible:

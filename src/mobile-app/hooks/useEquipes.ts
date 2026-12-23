@@ -14,24 +14,32 @@ import type {
   EquipeDetail,
   IconName,
   ImportCal,
+  MaDispo,
+  ModePrevision,
   Officiel,
+  Prevision,
   Regle,
   Rencontre,
   RencontreDetail,
+  RencontrePrevue,
+  ReponseDispo,
   Resultat,
   StatutJoueur,
   Statuts,
   Suggestion,
   SyncFFTT,
+  TableauDispos,
 } from '@/types';
-import { ask } from '@/utils/ask';
+import { ask, tell } from '@/utils/ask';
 import { type Fichier, toForm } from '@/utils/fichier';
-import { parseDay } from '@/utils/fmt';
+import { parseDay, plural } from '@/utils/fmt';
 
-export const DISPO: Record<Dispo, { label: string; tone: Tone; icon: IconName }> = {
-  dispo: { label: 'Dispo', tone: 'success', icon: 'checkmark-circle' },
-  incertain: { label: 'Incertain', tone: 'live', icon: 'help-circle' },
-  indispo: { label: 'Indispo', tone: 'danger', icon: 'close-circle' },
+// court: on its tile; label: anywhere else.
+export const DISPO: Record<Dispo, { court: string; label: string; aide: string; tone: Tone; icon: IconName }> = {
+  dispo: { court: 'Dispo', label: 'Disponible', aide: 'Tu joues si on te choisit', tone: 'success', icon: 'checkmark-circle' },
+  reserve: { court: 'Réserve', label: 'En réserve', aide: 'Tu viens s’il manque quelqu’un', tone: 'accent', icon: 'hand-left' },
+  incertain: { court: 'Incertain', label: 'Incertain', aide: 'Tu ne sais pas encore', tone: 'live', icon: 'help-circle' },
+  indispo: { court: 'Indispo', label: 'Indisponible', aide: 'Tu ne peux pas venir', tone: 'danger', icon: 'close-circle' },
 };
 
 export const DISPOS = Object.keys(DISPO) as Dispo[];
@@ -83,9 +91,25 @@ export const useEquipe = (id: number) => {
   return { e: data, isReady, err, reload: run };
 };
 
+const TOURS = 8;
+
+// Official sheets missing from the server's cache are read a few seconds at a time: asked again until all of them count.
 export const useBrulage = (saison?: string | null, phase?: number | null) => {
   const { data, isLoad, isReady, err, run } = useFocused<Brulage | null>(`/championnat/brulage${qs(saison, phase)}`, null);
-  return { b: data, isLoad, isReady, err, reload: run };
+  const tours = useRef(0);
+  const lues = data?.feuilles.lues ?? 0;
+  const isPart = !!data && lues < data.feuilles.jouees;
+
+  useEffect(() => {
+    if (!isPart || tours.current >= TOURS) return;
+    const t = setTimeout(() => {
+      tours.current += 1;
+      run(true);
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [isPart, data, run]);
+
+  return { b: data, isLoad, isReady, err, isPart, reload: run };
 };
 
 export const useRencontre = (id: number) => {
@@ -101,38 +125,80 @@ export const useCandidats = (id: number) => {
   return { c: data, isReady, err, reload: run };
 };
 
+type Details = Partial<Omit<ReponseDispo, 'statut'>>;
+
 export function useDispos(saison?: string | null, phase?: number | null) {
   const { data, setData, isReady, err, run } = useFocused<Dispos | null>(`/dispos${qs(saison, phase)}`, null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const set = async (jid: number, journee: number, statut: Dispo | null, commentaire: string | null = null) => {
+  const patch = (jid: number, next: (l: MaDispo[]) => MaDispo[]) =>
+    setData(d => d && { ...d, joueurs: d.joueurs.map(j => (j.joueur_id === jid ? { ...j, dispos: next(j.dispos) } : j)) });
+
+  // Details left out (moments, car, comment) keep their value on the server.
+  const set = async (jid: number, journee: number, statut: Dispo | null, plus: Details = {}) => {
     if (!data) return false;
     setBusy(`${jid}-${journee}`);
-    const ok = await done(
-      () => api.put('/dispos', { saison: data.saison, phase: data.phase, joueur_id: jid, journee, statut, commentaire }),
-      'Réponse impossible',
-    );
+    const body = { saison: data.saison, phase: data.phase, joueur_id: jid, journee, statut, ...plus };
+    const r = await act(() => api.put<MaDispo | { statut: null }>('/dispos', body), 'Réponse impossible');
     setBusy(null);
-    if (ok) {
-      setData({
-        ...data,
-        joueurs: data.joueurs.map(j =>
-          j.joueur_id !== jid
-            ? j
-            : {
-                ...j,
-                dispos: [
-                  ...j.dispos.filter(d => d.journee !== journee),
-                  ...(statut ? [{ journee, statut, commentaire: commentaire?.trim() || null }] : []),
-                ],
-              },
-        ),
-      });
-    }
+    if (!r) return false;
+    patch(jid, l => [...l.filter(d => d.journee !== journee), ...(r.statut ? [r] : [])]);
+    return true;
+  };
+
+  const setPhase = async (jid: number, statut: Dispo, toutes: boolean) => {
+    if (!data) return false;
+    const body = { saison: data.saison, phase: data.phase, joueur_id: jid, statut, toutes };
+    const r = await act(() => api.put<{ dispos: MaDispo[] }>('/dispos/phase', body), 'Réponse impossible');
+    if (r) patch(jid, () => r.dispos);
+    return !!r;
+  };
+
+  return { d: data, isReady, err, busy, set, setPhase, reload: run };
+}
+
+// Captains and bureau: who is free, journée by journée; answering for a player who told them by word of mouth.
+export function useTableauDispos(saison?: string | null, phase?: number | null) {
+  const { data, isLoad, isReady, err, run } = useFocused<TableauDispos | null>(`/championnat/dispos${qs(saison, phase)}`, null);
+
+  const set = async (jid: number, journee: number, statut: Dispo | null) => {
+    if (!data) return false;
+    const body = { saison: data.saison, phase: data.phase, joueur_id: jid, journee, statut };
+    const ok = await done(() => api.put('/dispos', body), 'Réponse impossible');
+    if (ok) await run(true);
     return ok;
   };
 
-  return { d: data, isReady, err, busy, set, reload: run };
+  const relancer = async (journee: number) => {
+    if (!data) return;
+    const body = { saison: data.saison, phase: data.phase, journee };
+    const r = await act(() => api.post<{ relances: number; sans_compte: number }>('/championnat/dispos/relance', body), 'Relance impossible');
+    if (!r) return;
+    const reste = r.sans_compte ? ` ${plural(r.sans_compte, 'joueur')} sans compte dans l’app : à appeler.` : '';
+    tell('Relance envoyée', `${plural(r.relances, 'joueur prévenu', 'joueurs prévenus')}.${reste}`);
+    run(true);
+  };
+
+  return { t: data, isLoad, isReady, err, reload: run, set, relancer };
+}
+
+export function usePrevision(mode: ModePrevision, garder: boolean) {
+  const { data, isLoad, isReady, err, run } = useFocused<Prevision | null>(`/championnat/prevision?mode=${mode}&garder=${garder}`, null);
+  const [isSave, setSave] = useState(false);
+
+  const keep = async (rs: RencontrePrevue[]) => {
+    setSave(true);
+    const compositions = rs.map(r => ({ rencontre_id: r.id, joueurs: r.joueurs.map(j => j.joueur_id) }));
+    const r = await act(
+      () => api.post<{ enregistrees: number }>('/championnat/prevision/brouillons', { compositions }),
+      'Enregistrement impossible',
+    );
+    setSave(false);
+    if (r) await run(true);
+    return r?.enregistrees ?? 0;
+  };
+
+  return { p: data, isLoad, isReady, err, reload: run, isSave, keep };
 }
 
 // Warnings for a line-up being edited, debounced; null until the first answer.

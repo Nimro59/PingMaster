@@ -1,5 +1,6 @@
 """Championnat par équipes : équipes d'une phase, calendrier (formulaire ou fichier), disponibilités par journée,
-compositions et convocations, contrôles réglementaires, résultats, covoiturage, officiels, règles.
+compositions et convocations, contrôles réglementaires, résultats, covoiturage, officiels, règles. Tableau des
+disponibilités et prévision des équipes : routers/prevision.py.
 
 Données de la FFTT (lot 11, equipes_fftt.py) : équipes et calendrier synchronisés, résultat officiel prioritaire sur
 celui du capitaine, joueurs des feuilles officielles pour les contrôles, classement de poule ; lus dans le cache seul.
@@ -20,10 +21,12 @@ from typing import Annotated, Dict, List, Literal, Optional, Tuple
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
+import canaux
 import championnat as champ
 import entrainements as ent
 import equipes_fftt as ef
 import feuille
+import prevision
 import push
 import smartping
 from comptes import joueurs_rattaches
@@ -47,6 +50,7 @@ R_CHAMPS = ("id", "equipe_id", "journee", "date", "heure", "adversaire", "lieu",
 E_CHAMPS = ("id", "saison", "phase", "championnat", "numero", "nom", "division", "poule", "nb_joueurs", "rang")
 RANG_DISPO = champ.RANG_DISPO
 TENU_FFTT = "Statut tenu par la FFTT (usages internes) : il se corrige dans SPID."
+BUDGET = 8.0  # secondes de lecture des feuilles qui manquent au cache, par requête : l'app redemande la suite
 
 Court = Annotated[Optional[str], Field(max_length=60), AfterValidator(_lieu)]
 Long = Annotated[Optional[str], Field(max_length=200), AfterValidator(_lieu)]
@@ -145,13 +149,29 @@ class ResultatModel(BaseModel):
     joueurs: Optional[List[int]] = Field(default=None, max_length=6)
 
 
+Statut = Literal["dispo", "reserve", "incertain", "indispo"]
+Creneau = Annotated[str, StringConstraints(pattern=r"^(lun|mar|mer|jeu|ven|sam|dim)-(ma|ap|so)$")]
+
+
 class DispoModel(BaseModel):
+    """commentaire, sauf (créneaux où le joueur n'est pas libre) et voiture : absents, ils restent tels qu'ils étaient."""
     joueur_id: int
     saison: Annotated[str, StringConstraints(pattern=SAISON)]
     phase: Phase
     journee: int = Field(ge=1, le=30)
-    statut: Optional[Literal["dispo", "incertain", "indispo"]] = None
+    statut: Optional[Statut] = None
     commentaire: Long = None
+    sauf: Optional[List[Creneau]] = Field(default=None, max_length=21)
+    voiture: Optional[bool] = None
+
+
+class DispoPhaseModel(BaseModel):
+    """La même réponse pour les journées à venir : celles sans réponse, ou toutes."""
+    joueur_id: int
+    saison: Annotated[str, StringConstraints(pattern=SAISON)]
+    phase: Phase
+    statut: Statut
+    toutes: bool = False
 
 
 class CovoitModel(BaseModel):
@@ -202,6 +222,11 @@ def _phase(saison: Optional[str], phase: Optional[int]) -> Tuple[str, int]:
     return s, p
 
 
+def _phase_a_jouer(cursor, u: dict, saison: Optional[str], phase: Optional[int]) -> Tuple[str, int]:
+    """Phase demandée ; sans précision, celle des prochaines rencontres."""
+    return champ.phase_a_jouer(cursor, u["club_id"]) if saison is None and phase is None else _phase(saison, phase)
+
+
 def _equipe(cursor, equipe_id: int, club_id: int) -> dict:
     cursor.execute("SELECT * FROM equipes WHERE id = ? AND club_id = ?", (equipe_id, club_id))
     e = one(cursor)
@@ -236,6 +261,12 @@ def _encadre(cursor, u: dict, saison: str, phase: int) -> bool:
     return cursor.fetchone() is not None
 
 
+def _prepare(cursor, u: dict, saison: str, phase: int) -> bool:
+    """_encadre, ou capitaine de la phase en cours qui prépare la suivante (les capitaines n'y sont pas encore tous nommés)."""
+    ici = champ.phase_courante()
+    return _encadre(cursor, u, saison, phase) or ((saison, phase) == champ.phase_suivante(*ici) and _encadre(cursor, u, *ici))
+
+
 def _joueurs(cursor, club_id: int, points: bool = False) -> Dict[int, dict]:
     """points : ceux de la FFTT (smartping.avec_points), jamais pendant une écriture non validée (cache écrit à part)."""
     cursor.execute(f"SELECT {J_CHAMPS} FROM joueurs WHERE club_id = ?", (club_id,))
@@ -251,9 +282,25 @@ def _actifs(joueurs: Dict[int, dict], ids) -> None:
 
 
 def _dispos(cursor, club_id: int, saison: str, phase: int) -> Dict[Tuple[int, int], dict]:
-    cursor.execute("SELECT joueur_id, journee, statut, commentaire FROM disponibilites WHERE club_id = ? AND saison = ? "
-                   "AND phase = ?", (club_id, saison, phase))
+    cursor.execute("SELECT joueur_id, journee, statut, commentaire, sauf, voiture FROM disponibilites WHERE club_id = ? "
+                   "AND saison = ? AND phase = ?", (club_id, saison, phase))
     return {(d["joueur_id"], d["journee"]): d for d in rows(cursor)}
+
+
+def _dispo_json(d: dict) -> dict:
+    return {"statut": d["statut"], "commentaire": d["commentaire"], "sauf": champ.sauf(d), "voiture": bool(d["voiture"])}
+
+
+def _creneaux(ctx: champ.Contexte) -> Dict[int, List[dict]]:
+    """Moments où le club joue, par journée : {code, date, heure, equipes: [nom]} (hors exempts)."""
+    res: Dict[int, Dict[str, dict]] = defaultdict(dict)
+    for r in sorted(ctx.rencontres.values(), key=lambda x: (x["date"], x["heure"] or "", ctx.equipes[x["equipe_id"]]["numero"])):
+        if r["issue"] == "exempt":
+            continue
+        code = champ.creneau(r["date"], r["heure"])
+        c = res[r["journee"]].setdefault(code, {"code": code, "date": r["date"], "heure": r["heure"], "equipes": []})
+        c["equipes"].append(ctx.equipes[r["equipe_id"]]["nom"])
+    return {k: list(v.values()) for k, v in res.items()}
 
 
 def _equipe_pub(e: dict, noms: Dict[int, str]) -> dict:
@@ -264,13 +311,6 @@ def _equipe_pub(e: dict, noms: Dict[int, str]) -> dict:
 def _resume(r: dict) -> dict:
     return {**{k: r[k] for k in R_CHAMPS}, "domicile": bool(r["domicile"]), "resultat": champ.issue_de(r),
             "publiee": bool(r["compo_publiee_le"]), "officiel": bool(r.get("officiel"))}
-
-
-def _officiel(cursor, club_id: int, ctx: champ.Contexte) -> ef.Officiel:
-    """Données FFTT du cache appliquées au contexte (résultats officiels, joueurs des feuilles)."""
-    off = ef.officiel(cursor, club_id, ctx)
-    ef.appliquer(ctx, off)
-    return off
 
 
 def _off_rencontre(cursor, club_id: int, r: dict, e: dict) -> Tuple[Optional[dict], Optional[dict]]:
@@ -324,6 +364,7 @@ def _effacer_rencontres(cursor, ids: List[int]):
     cursor.execute(f"DELETE FROM covoiturages WHERE rencontre_id IN ({m})", tuple(ids))
     cursor.execute(f"DELETE FROM compositions WHERE rencontre_id IN ({m})", tuple(ids))
     photos.effacer(cursor, "rencontre", ids)
+    canaux.effacer_matchs(cursor, ids)
     cursor.execute(f"DELETE FROM rencontres WHERE id IN ({m})", tuple(ids))
 
 
@@ -342,8 +383,7 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
     proches = joueurs_rattaches(cursor, u["id"])
     off, eq = _off_rencontre(cursor, u["club_id"], r, e)
     if off and off["score_pour"] is not None:
-        r = {**r, "statut": "jouee", "score_pour": off["score_pour"], "score_contre": off["score_contre"], "officiel": True,
-             "issue": "exempt" if r["issue"] == "exempt" else None}
+        r = {**r, **ef.resultat(r, off), "officiel": True}
     cursor.execute("SELECT c.joueur_id, c.position, c.statut, j.prenom, j.nom, j.licence FROM compositions c "
                    "JOIN joueurs j ON j.id = c.joueur_id WHERE c.rencontre_id = ? ORDER BY c.position", (r["id"],))
     compo = rows(cursor)
@@ -368,6 +408,8 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
             passagers[p["covoiturage_id"]].append({"joueur_id": p["joueur_id"], "nom": push.nom_court(p["prenom"], p["nom"]),
                                                    "mien": p["joueur_id"] in proches})
     ajout = photos.ajout_rencontre(cursor, u, r, e)
+    # Feuille officielle connue : ce sont ses joueurs qui ont joué, pas ceux qu'avait prévus le capitaine
+    joue = _feuille(cursor, u["club_id"], off["joueurs"]) if off and off["joueurs"] and r["statut"] == "jouee" else None
     ja = None
     if r["juge_arbitre_id"]:
         cursor.execute("SELECT prenom, nom FROM joueurs WHERE id = ?", (r["juge_arbitre_id"],))
@@ -379,14 +421,15 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
         "fftt": {"equipe": off["equipe"], "rencontre": off["renc"] if off["score_pour"] is not None else None,
                  "feuille": off["feuille"]} if off else None,
         "places": {"nous": _rang(eq), "eux": _adverse(eq, r["adversaire"])},
-        "compo": [{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "nom": c["nom"], "points": c["points"],
-                   "position": c["position"], **({"statut": c["statut"]} if gere or c["joueur_id"] in proches else {})}
-                  for c in compo] if publiee or gere else [],
+        "compo": joue or ([{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "nom": c["nom"], "points": c["points"],
+                            "position": c["position"], **({"statut": c["statut"]} if gere or c["joueur_id"] in proches else {})}
+                           for c in compo] if publiee or gere else []),
+        "compo_officielle": bool(joue),
         "mes": [{"joueur_id": c["joueur_id"], "prenom": c["prenom"], "statut": c["statut"]}
                 for c in compo if c["joueur_id"] in proches] if publiee else [],
         "photos": photos.photos_de(cursor, u, "rencontre", [r["id"]])[r["id"]],
         "photos_ajout": ajout,
-        **({"sans_accord": photos.sans_accord(cursor, [c["joueur_id"] for c in compo])} if ajout else {}),
+        **({"sans_accord": photos.sans_accord(cursor, [c["joueur_id"] for c in joue or compo])} if ajout else {}),
         "covoiturage": voit_covoit,
         "covoiturages": [{"id": c["id"], "conducteur": noms.get(c["conducteur_id"], ""), "moi": c["conducteur_id"] == u["id"],
                           "telephone": tels.get(c["conducteur_id"]),
@@ -397,9 +440,18 @@ def _detail(cursor, u: dict, r: dict, e: dict) -> dict:
     }
 
 
+def _feuille(cursor, club_id: int, ids: List[int]) -> List[dict]:
+    """Joueurs d'une feuille officielle, dans son ordre."""
+    marques = ", ".join("?" * len(ids))
+    cursor.execute(f"SELECT id AS joueur_id, prenom, nom, licence FROM joueurs WHERE id IN ({marques})", tuple(ids))
+    js = {j["joueur_id"]: j for j in rows(cursor)}
+    liste = [js[i] for i in ids if i in js]
+    smartping.avec_points(cursor, club_id, liste)
+    return [{**{k: j[k] for k in ("joueur_id", "prenom", "nom", "points")}, "position": i + 1} for i, j in enumerate(liste)]
+
+
 def _controle(cursor, u: dict, r: dict, e: dict, alignes: List[int]) -> List[dict]:
-    ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
-    _officiel(cursor, u["club_id"], ctx)
+    ctx, _ = ef.contexte(cursor, u["club_id"], e["saison"], e["phase"])
     return champ.controler(ctx, ctx.rencontres[r["id"]], alignes, _joueurs(cursor, u["club_id"], points=True),
                            champ.regles(cursor, u["club_id"]), _dispos(cursor, u["club_id"], e["saison"], e["phase"]),
                            ent.aujourdhui())
@@ -412,37 +464,41 @@ def _controle(cursor, u: dict, r: dict, e: dict, alignes: List[int]) -> List[dic
 def vue_championnat(saison: Optional[str] = Query(None, pattern=SAISON), phase: Optional[int] = Query(None, ge=1, le=2),
                     u: dict = Depends(utilisateur_courant)):
     """Équipes de la phase (bilan, prochaine et dernière rencontre), mes convocations à venir, nombre de dispos à
-    donner pour mes joueurs des équipes, journées du calendrier."""
-    s, p = _phase(saison, phase)
+    donner pour mes joueurs des équipes, journées du calendrier. courante : phase des prochaines rencontres, celle que l'on
+    renvoie sans précision ; en_cours est faux si elle ne commence qu'en janvier (ou en juillet)."""
     jour = ent.aujourdhui()
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        ctx = champ.Contexte(cursor, u["club_id"], s, p)
-        off = _officiel(cursor, u["club_id"], ctx)
+        cs, cp = champ.phase_a_jouer(cursor, u["club_id"], jour)
+        s, p = _phase_a_jouer(cursor, u, saison, phase)
+        ctx, off = ef.contexte(cursor, u["club_id"], s, p)
+        avant = ef.phase_precedente(cursor, u["club_id"], s, p)
         proches = joueurs_rattaches(cursor, u["id"])
         joueurs = _joueurs(cursor, u["club_id"])
         dispos = _dispos(cursor, u["club_id"], s, p)
         noms = noms_comptes(cursor, [e["capitaine_id"] for e in ctx.equipes.values()])
     finally:
         conn.close()
-    cs, cp = champ.phase_courante(jour)
-    return {"saison": s, "phase": p, "courante": {"saison": cs, "phase": cp},
+    miennes = prevision.equipes_de(ctx, jour, avant, proches)
+    return {"saison": s, "phase": p, "courante": {"saison": cs, "phase": cp, "en_cours": (cs, cp) == champ.phase_courante(jour)},
             "equipes": [{**_equipe_pub(e, noms), "bilan": champ.bilan(rs), "capitaine_moi": e["capitaine_id"] == u["id"], **vue}
-                        for e, rs, vue in _apercu(ctx, off, proches)],
-            "convocations": _convocations(ctx, proches, joueurs), "dispos_a_donner": _a_donner(ctx, proches, joueurs, dispos),
+                        for e, rs, vue in _apercu(ctx, off, miennes)],
+            "convocations": _convocations(ctx, proches, joueurs),
+            "dispos_a_donner": _a_donner(ctx, proches, joueurs, dispos, avant),
             "capitaine": any(e["capitaine_id"] == u["id"] for e in ctx.equipes.values()),
             "journees": [{"journee": k, "date": d} for k, d in ctx.journees().items()]}
 
 
-def _apercu(ctx: champ.Contexte, off: ef.Officiel, proches: set):
-    """(équipe, ses rencontres, place dans la poule, prochaine et dernière rencontre) de chaque équipe de la phase."""
+def _apercu(ctx: champ.Contexte, off: ef.Officiel, miennes: Dict[int, set]):
+    """(équipe, ses rencontres, place dans la poule, prochaine et dernière rencontre) de chaque équipe de la phase ; miennes :
+    prevision.equipes_de pour les joueurs du compte."""
     for e in ctx.equipes.values():
         rs = [r for r in ctx.rencontres.values() if r["equipe_id"] == e["id"]]
         prochaine = next((r for r in sorted(rs, key=lambda x: (x["date"], x["journee"])) if _a_venir(r)), None)
         jouees = [r for r in rs if r["statut"] == "jouee"]
         eq = off.equipes.get(e["id"])
-        yield e, rs, {"mienne": bool(proches & set(ctx.membres[e["id"]])), "fftt": _rang(eq),
+        yield e, rs, {"mienne": e["id"] in miennes, "fftt": _rang(eq),
                       "prochaine": {**_resume(prochaine), "adverse": _adverse(eq, prochaine["adversaire"])} if prochaine else None,
                       "derniere": _resume(jouees[-1]) if jouees else None}
 
@@ -459,75 +515,96 @@ def _convocations(ctx: champ.Contexte, proches: set, joueurs: Dict[int, dict]) -
     return res
 
 
-def _a_donner(ctx: champ.Contexte, proches: set, joueurs: Dict[int, dict], dispos: Dict[Tuple[int, int], dict]) -> int:
-    """Dispos manquantes des joueurs du compte, membres d'une équipe, pour les journées à venir."""
-    auj = ent.aujourdhui().isoformat()
-    concernes = {j for m in ctx.membres.values() for j in m if j in proches and joueurs.get(j, {}).get("actif")}
-    return sum(1 for j in concernes for k, d in ctx.journees().items() if d >= auj and (j, k) not in dispos)
+def _a_donner(ctx: champ.Contexte, proches: set, joueurs: Dict[int, dict], dispos: Dict[Tuple[int, int], dict],
+              avant: List[champ.Participation]) -> int:
+    """Dispos manquantes des joueurs du compte qui jouent le championnat, pour les journées à venir."""
+    auj = ent.aujourdhui()
+    concernes = {j for j in prevision.concernes(ctx, auj, avant) & proches if joueurs.get(j, {}).get("actif")}
+    return sum(1 for j in concernes for k, d in ctx.journees().items() if d >= auj.isoformat() and (j, k) not in dispos)
 
 
 def accueil(cursor, u: dict) -> dict:
-    """Championnat de la phase en cours pour l'accueil, d'après le cache seul de la FFTT : équipes du club (place, dernier
-    résultat, prochaine rencontre), dispos à donner, convocations à confirmer, prochaine convocation, prochaine rencontre
-    des équipes du compte (ses joueurs et leur dispo pour la journée)."""
-    s, p = champ.phase_courante()
-    ctx = champ.Contexte(cursor, u["club_id"], s, p)
-    vide = {"dispos": 0, "convocations": 0, "convocation": None, "rencontre": None, "equipes": []}
-    if not ctx.equipes:
-        return vide
-    off = _officiel(cursor, u["club_id"], ctx)
+    """Championnat pour l'accueil, d'après le cache seul de la FFTT. Équipes du club dans la phase en cours (place, dernier
+    résultat, prochaine rencontre) ; et, dans la phase des prochaines rencontres : dispos à donner, convocations à confirmer,
+    prochaine convocation, prochaine rencontre des équipes du compte (ses joueurs et leur dispo pour la journée)."""
+    jour = ent.aujourdhui()
+    s, p = champ.phase_courante(jour)
+    ctx, off = ef.contexte(cursor, u["club_id"], s, p)
     proches = joueurs_rattaches(cursor, u["id"])
+    avant = ef.phase_precedente(cursor, u["club_id"], s, p)
+    equipes = [{**{k: e[k] for k in ("id", "nom", "numero", "championnat", "division")}, **vue}
+               for e, _, vue in _apercu(ctx, off, prevision.equipes_de(ctx, jour, avant, proches))]
+    a_jouer = champ.phase_a_jouer(cursor, u["club_id"], jour)
+    if a_jouer != (s, p):
+        avant = champ.participations(ctx, jour) if a_jouer[1] == 2 else []
+        s, p = a_jouer
+        ctx, off = ef.contexte(cursor, u["club_id"], s, p)
+        suites = {(e["championnat"], e["numero"]): vue["prochaine"] for e, _, vue in _apercu(ctx, off, {})}
+        for e in equipes:
+            e["prochaine"] = e["prochaine"] or suites.get((e["championnat"], e["numero"]))
+    vide = {"dispos": 0, "convocations": 0, "convocation": None, "rencontre": None, "equipes": equipes}
     capitaine = {e["id"] for e in ctx.equipes.values() if e["capitaine_id"] == u["id"]}
-    equipes = {e["id"]: {**{k: e[k] for k in ("id", "nom", "numero", "championnat", "division")}, **vue}
-               for e, _, vue in _apercu(ctx, off, proches)}
-    vide["equipes"] = list(equipes.values())
-    if not (proches or capitaine):
+    if not ctx.equipes or not (proches or capitaine):
         return vide
     joueurs = _joueurs(cursor, u["club_id"])
     dispos = _dispos(cursor, u["club_id"], s, p)
     convocations = _convocations(ctx, proches, joueurs)
-    miennes = capitaine | {e_id for e_id, m in ctx.membres.items() if proches & set(m)}
-    prochaines = sorted((r for r in ctx.rencontres.values() if r["equipe_id"] in miennes and _a_venir(r)
+    siens = prevision.equipes_de(ctx, jour, avant, proches)
+    prochaines = sorted((r for r in ctx.rencontres.values() if r["equipe_id"] in capitaine | set(siens) and _a_venir(r)
                          and r["issue"] != "exempt"), key=lambda x: (x["date"], x["heure"] or "", x["id"]))
     rencontre = None
     if prochaines:
         r = prochaines[0]
-        mes = sorted((j for j in ctx.membres[r["equipe_id"]] if j in proches and joueurs.get(j, {}).get("actif")),
+        mes = sorted((j for j in siens.get(r["equipe_id"], ()) if joueurs.get(j, {}).get("actif")),
                      key=lambda j: joueurs[j]["prenom"].lower())
         rencontre = {**_resume(r), "equipe": ctx.equipes[r["equipe_id"]]["nom"], "saison": s, "phase": p,
                      "mes": [{"joueur_id": j, "prenom": joueurs[j]["prenom"],
                               "dispo": (dispos.get((j, r["journee"])) or {}).get("statut")} for j in mes]}
-    return {**vide, "dispos": _a_donner(ctx, proches, joueurs, dispos),
+    return {**vide, "dispos": _a_donner(ctx, proches, joueurs, dispos, avant),
             "convocations": sum(1 for c in convocations for m in c["mes"] if m["statut"] == "convoque"),
             "convocation": convocations[0] if convocations else None, "rencontre": rencontre}
 
 
 @router.get("/equipes/{equipe_id}")
 def lire_equipe(equipe_id: int, u: dict = Depends(utilisateur_courant)):
-    """Effectif (rencontres jouées dans l'équipe), calendrier et bilan ; statuts étranger et muté pour l'encadrement."""
+    """Effectif (rencontres jouées dans l'équipe), calendrier et bilan ; pour l'encadrement, statuts étranger et muté, brûlage
+    et équipes où chacun peut encore jouer (null tant qu'une feuille de la phase manque au cache). effectif_saisi : faux tant
+    que le bureau ne l'a pas choisi, joueurs donne alors ceux qui y jouent d'habitude."""
+    jour = ent.aujourdhui()
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
         e = _equipe(cursor, equipe_id, u["club_id"])
-        ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
-        eq = _officiel(cursor, u["club_id"], ctx).equipes.get(e["id"])
+        ctx, off = ef.contexte(cursor, u["club_id"], e["saison"], e["phase"])
+        eq = off.equipes.get(e["id"])
+        saisi = ctx.membres[e["id"]]
+        avant = [] if saisi else ef.phase_precedente(cursor, u["club_id"], e["saison"], e["phase"])
         joueurs = _joueurs(cursor, u["club_id"], points=True)
         voit = _encadre(cursor, u, e["saison"], e["phase"])
         noms = noms_comptes(cursor, [e["capitaine_id"]])
+        vals = champ.regles(cursor, u["club_id"]) if voit else None
     finally:
         conn.close()
-    jouees = Counter(p.joueur_id for p in champ.participations(ctx, ent.aujourdhui()) if p.equipe_id == e["id"])
-    membres = ctx.membres[e["id"]]
+    jouees = Counter(p.joueur_id for p in champ.participations(ctx, jour) if p.equipe_id == e["id"])
+    faites = _faites(ctx, jour)
+
+    def encadrement(j: int) -> dict:
+        ps = faites[(e["championnat"], j)]
+        return {**_statuts(joueurs[j], e["saison"]),
+                "brule_en": champ.brule_en([p.numero for p in ps], vals("brulage")) if off.complet else None,
+                "peut": _peut(ctx, e["championnat"], joueurs[j], ps, vals) if off.complet else None}
+
+    membres = saisi or dict.fromkeys(prevision.effectifs(ctx, jour, avant)[e["id"]], 1)
     effectif = [{"joueur_id": j, "prenom": joueurs[j]["prenom"], "nom": joueurs[j]["nom"], "points": joueurs[j]["points"],
                  "categorie": joueurs[j]["categorie"], "titulaire": bool(t), "rencontres": jouees[j],
-                 **(_statuts(joueurs[j], e["saison"]) if voit else {})}
+                 **(encadrement(j) if voit else {})}
                 for j, t in membres.items() if j in joueurs and joueurs[j]["actif"]]
     effectif.sort(key=lambda x: (not x["titulaire"], -(x["points"] or 0), x["nom"].lower(), x["prenom"].lower()))
     rs = [r for r in ctx.rencontres.values() if r["equipe_id"] == e["id"]]
     poule = [{k: c[k] for k in ef.POULE} | {"club": bool(eq["idequipe"]) and c["idequipe"] == eq["idequipe"]}
              for c in eq["classement"] or []] if eq else []
     return {**_equipe_pub(e, noms), "bilan": champ.bilan(rs), "gere": _gere(u, e), "joueurs": effectif,
-            "rencontres": [_resume(r) for r in sorted(rs, key=lambda x: (x["journee"], x["date"]))],
+            "effectif_saisi": bool(saisi), "rencontres": [_resume(r) for r in sorted(rs, key=lambda x: (x["journee"], x["date"]))],
             "fftt": {**_rang(eq), "classement": poule, "egalites": eq["egalites"]} if eq and eq["classement"]
             else ({"cle": eq["cle"]} if eq else None)}
 
@@ -576,28 +653,56 @@ def feuille_xlsx(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
 @router.get("/dispos")
 def lire_dispos(saison: Optional[str] = Query(None, pattern=SAISON), phase: Optional[int] = Query(None, ge=1, le=2),
                 u: dict = Depends(utilisateur_courant)):
-    """Journées de la phase et dispos de mes joueurs (soi, ses enfants rattachés)."""
-    s, p = _phase(saison, phase)
-    auj = ent.aujourdhui().isoformat()
+    """Journées de la phase (et moments où le club joue), dispos de mes joueurs (soi, ses enfants rattachés) et équipes où
+    chacun peut encore jouer (peut ; null tant qu'une feuille de la phase manque au cache). encadre : capitaine ou bureau.
+    Sans précision, la phase des prochaines rencontres."""
+    jour = ent.aujourdhui()
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        ctx = champ.Contexte(cursor, u["club_id"], s, p)
-        joueurs = _joueurs(cursor, u["club_id"])
+        s, p = _phase_a_jouer(cursor, u, saison, phase)
+        ctx, off = ef.contexte(cursor, u["club_id"], s, p)
+        joueurs = _joueurs(cursor, u["club_id"], points=True)
         proches = [j for j in joueurs_rattaches(cursor, u["id"]) if j in joueurs and joueurs[j]["actif"]]
         dispos = _dispos(cursor, u["club_id"], s, p)
+        vals = champ.regles(cursor, u["club_id"])
+        encadre = _prepare(cursor, u, s, p)
     finally:
         conn.close()
-    journees = ctx.journees()
+    journees, creneaux = ctx.journees(), _creneaux(ctx)
+    faites = _faites(ctx, jour)
     res = []
     for j in sorted(proches, key=lambda x: (joueurs[x]["prenom"].lower(), x)):
         sienne = ctx.equipe_de(j, "masculin") or ctx.equipe_de(j, "feminin")
+        ps = faites[("masculin", j)]
         res.append({"joueur_id": j, "prenom": joueurs[j]["prenom"], "nom": joueurs[j]["nom"],
                     "equipe": sienne["nom"] if sienne else None,
-                    "dispos": [{"journee": k, "statut": dispos[(j, k)]["statut"], "commentaire": dispos[(j, k)]["commentaire"]}
-                               for k in journees if (j, k) in dispos]})
-    return {"saison": s, "phase": p, "joueurs": res,
-            "journees": [{"journee": k, "date": d, "passee": d < auj} for k, d in journees.items()]}
+                    "brule_en": champ.brule_en([x.numero for x in ps], vals("brulage")) if off.complet else None,
+                    "peut": _peut(ctx, "masculin", joueurs[j], ps, vals) if off.complet else None,
+                    "dispos": [{"journee": k, **_dispo_json(dispos[(j, k)])} for k in journees if (j, k) in dispos]})
+    return {"saison": s, "phase": p, "encadre": encadre, "joueurs": res,
+            "journees": [{"journee": k, "date": d, "passee": d < jour.isoformat(), "creneaux": creneaux.get(k, [])}
+                         for k, d in journees.items()]}
+
+
+def _peut_repondre(cursor, u: dict, saison: str, phase: int, joueur_id: int) -> bool:
+    """Vrai pour l'encadrement (tout joueur, à tout moment) ; 403 si ce n'est ni soi, ni son enfant."""
+    encadre = _prepare(cursor, u, saison, phase)
+    if not encadre and joueur_id not in joueurs_rattaches(cursor, u["id"]):
+        raise HTTPException(status_code=403, detail="Tu ne peux répondre que pour toi ou tes enfants rattachés.")
+    _actifs(_joueurs(cursor, u["club_id"]), [joueur_id])
+    return encadre
+
+
+def _ecrire_dispo(cursor, u: dict, joueur_id: int, saison: str, phase: int, journee: int, statut: str,
+                  commentaire: Optional[str], sauf: List[str], voiture: bool):
+    cursor.execute(
+        "INSERT INTO disponibilites (club_id, joueur_id, saison, phase, journee, statut, commentaire, sauf, voiture, maj_par, "
+        "maj_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (joueur_id, saison, phase, journee) DO UPDATE "
+        "SET statut = excluded.statut, commentaire = excluded.commentaire, sauf = excluded.sauf, voiture = excluded.voiture, "
+        "maj_par = excluded.maj_par, maj_le = excluded.maj_le",
+        (u["club_id"], joueur_id, saison, phase, journee, statut, commentaire, ",".join(dict.fromkeys(sauf)) or None,
+         int(voiture), u["id"], push.horodatage()))
 
 
 @router.put("/dispos")
@@ -605,71 +710,129 @@ def donner_dispo(data: DispoModel, u: dict = Depends(utilisateur_courant)):
     """Pour soi et ses enfants, jusqu'au jour de la journée ; un capitaine de la phase ou le bureau, pour tout joueur et
     à tout moment (réponse reçue de vive voix). statut null : retour à « pas de réponse »."""
     _phase(data.saison, data.phase)
-    texte = data.commentaire if data.statut else None
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        encadre = _encadre(cursor, u, data.saison, data.phase)
-        if not encadre and data.joueur_id not in joueurs_rattaches(cursor, u["id"]):
-            raise HTTPException(status_code=403, detail="Tu ne peux répondre que pour toi ou tes enfants rattachés.")
-        _actifs(_joueurs(cursor, u["club_id"]), [data.joueur_id])
-        if not encadre:
+        if not _peut_repondre(cursor, u, data.saison, data.phase, data.joueur_id):
             date_j = champ.Contexte(cursor, u["club_id"], data.saison, data.phase).journees().get(data.journee)
             if date_j and date_j < ent.aujourdhui().isoformat():
                 raise HTTPException(status_code=409, detail="Journée passée.")
         if data.statut is None:
             cursor.execute("DELETE FROM disponibilites WHERE joueur_id = ? AND saison = ? AND phase = ? AND journee = ?",
                            (data.joueur_id, data.saison, data.phase, data.journee))
+            d = {"statut": None, "commentaire": None, "sauf": [], "voiture": False}
         else:
-            cursor.execute(
-                "INSERT INTO disponibilites (club_id, joueur_id, saison, phase, journee, statut, commentaire, maj_par, "
-                "maj_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (joueur_id, saison, phase, journee) DO UPDATE "
-                "SET statut = excluded.statut, commentaire = excluded.commentaire, maj_par = excluded.maj_par, "
-                "maj_le = excluded.maj_le",
-                (u["club_id"], data.joueur_id, data.saison, data.phase, data.journee, data.statut, texte, u["id"],
-                 push.horodatage()))
+            avant = _dispos(cursor, u["club_id"], data.saison, data.phase).get((data.joueur_id, data.journee))
+            mot = data.commentaire if "commentaire" in data.model_fields_set or not avant else avant["commentaire"]
+            d = {"statut": data.statut, "commentaire": mot,
+                 "sauf": champ.sauf(avant) if data.sauf is None else list(dict.fromkeys(data.sauf)),
+                 "voiture": bool(avant and avant["voiture"]) if data.voiture is None else data.voiture}
+            if data.statut == "indispo":
+                d.update(sauf=[], voiture=False)
+            _ecrire_dispo(cursor, u, data.joueur_id, data.saison, data.phase, data.journee, **d)
         conn.commit()
     finally:
         conn.close()
-    return {"joueur_id": data.joueur_id, "journee": data.journee, "statut": data.statut, "commentaire": texte}
+    return {"joueur_id": data.joueur_id, "journee": data.journee, **d}
+
+
+@router.put("/dispos/phase")
+def donner_dispo_phase(data: DispoPhaseModel, u: dict = Depends(utilisateur_courant)):
+    """La même réponse pour toutes les journées à venir de la phase, ou seulement pour celles sans réponse. Un mot déjà
+    écrit, des créneaux et une voiture sont gardés. Renvoie les dispos du joueur."""
+    _phase(data.saison, data.phase)
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        _peut_repondre(cursor, u, data.saison, data.phase, data.joueur_id)
+        journees = champ.Contexte(cursor, u["club_id"], data.saison, data.phase).journees()
+        dispos = _dispos(cursor, u["club_id"], data.saison, data.phase)
+        for k, d in journees.items():
+            avant = dispos.get((data.joueur_id, k))
+            if d < ent.aujourdhui().isoformat() or (avant and not data.toutes):
+                continue
+            non = data.statut == "indispo"
+            _ecrire_dispo(cursor, u, data.joueur_id, data.saison, data.phase, k, data.statut,
+                          avant["commentaire"] if avant else None, [] if non else champ.sauf(avant),
+                          bool(avant and avant["voiture"] and not non))
+        conn.commit()
+        dispos = _dispos(cursor, u["club_id"], data.saison, data.phase)
+    finally:
+        conn.close()
+    return {"joueur_id": data.joueur_id, "dispos": [{"journee": k, **_dispo_json(dispos[(data.joueur_id, k)])}
+                                                    for k in journees if (data.joueur_id, k) in dispos]}
+
+
+def _peut(ctx: champ.Contexte, championnat: str, j: dict, ps: List[champ.Participation], vals: champ.Regles) -> List[int]:
+    """Équipes où le joueur peut encore jouer après ses participations ps."""
+    return [o["numero"] for o in champ.ouvertures(ctx, championnat, j, ps, vals) if o["motif"] is None]
+
+
+def _faites(ctx: champ.Contexte, jour: dt.date) -> Dict[Tuple[str, int], List[champ.Participation]]:
+    """Participations déjà acquises de chaque joueur, par championnat : sans les compositions des rencontres à venir."""
+    res: Dict[Tuple[str, int], List[champ.Participation]] = defaultdict(list)
+    for x in champ.participations(ctx, jour):
+        if not _prevu(ctx, x, jour):
+            res[(x.championnat, x.joueur_id)].append(x)
+    return res
+
+
+def _prevu(ctx: champ.Contexte, x: champ.Participation, jour: dt.date) -> bool:
+    r = ctx.rencontres[x.rencontre_id]
+    return x.origine == "feuille" and r["statut"] != "jouee" and r["date"] >= jour.isoformat()
 
 
 @router.get("/championnat/brulage")
 def tableau_brulage(saison: Optional[str] = Query(None, pattern=SAISON), phase: Optional[int] = Query(None, ge=1, le=2),
                     u: dict = Depends(utilisateur_courant)):
-    """Pour les capitaines et le bureau : joueurs alignés dans la phase (feuilles officielles d'abord), équipe de chaque
-    journée et équipe où chacun est brûlé (il ne joue plus dans une équipe de numéro supérieur). prevu : composition
-    publiée d'une rencontre à venir, pas encore comptée."""
-    s, p = _phase(saison, phase)
+    """Pour les capitaines et le bureau : chaque joueur de compétition, les équipes où il peut encore jouer (equipes : motif
+    null) et ce qui le brûlerait, ses rencontres de la phase (feuilles officielles d'abord). type d'une rencontre : « feuille »
+    (il a joué), « forfait » ou « exempt » (inscrit sur la feuille sans jouer), « reconduite » (équipe exempte sans feuille :
+    joueurs de la journée précédente) ; prevu : composition publiée d'une rencontre à venir, pas encore comptée. reconduites :
+    rencontres dont le capitaine peut encore saisir la feuille. feuilles : rencontres jouées et feuilles lues ; tant qu'il en
+    manque, l'app redemande."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        if not _encadre(cursor, u, s, p):
+        s, p = _phase_a_jouer(cursor, u, saison, phase)
+        if not _prepare(cursor, u, s, p):
             raise HTTPException(status_code=403, detail="Tableau réservé aux capitaines et au bureau.")
-        ctx = champ.Contexte(cursor, u["club_id"], s, p)
-        _officiel(cursor, u["club_id"], ctx)
+        ctx, off = ef.contexte(cursor, u["club_id"], s, p, BUDGET)
+        avant = ef.phase_precedente(cursor, u["club_id"], s, p)
         joueurs = _joueurs(cursor, u["club_id"], points=True)
-        seuil = champ.regles(cursor, u["club_id"])("brulage")
+        vals = champ.regles(cursor, u["club_id"])
     finally:
         conn.close()
     jour = ent.aujourdhui()
     par_joueur: Dict[Tuple[str, int], List[champ.Participation]] = defaultdict(list)
     for x in champ.participations(ctx, jour):
         par_joueur[(x.championnat, x.joueur_id)].append(x)
-
-    def prevu(x: champ.Participation) -> bool:
-        r = ctx.rencontres[x.rencontre_id]
-        return r["statut"] != "jouee" and r["date"] >= jour.isoformat()
-    res = []
-    for (championnat, j), xs in par_joueur.items():
-        sienne = ctx.equipe_de(j, championnat)
-        xs.sort(key=lambda x: (x.journee, x.numero))
+    championnats = {e["championnat"] for e in ctx.equipes.values()}
+    lignes = set(par_joueur) | {(c, j) for c in championnats for j, x in joueurs.items() if x["actif"]
+                                and x["type_licence"] == "competition" and (c == "masculin" or x["sexe"] == "F")}
+    toutes = [x for xs in par_joueur.values() for x in xs]
+    habituelles = {c: prevision.equipes_habituelles(ctx, c, toutes, avant) for c in championnats}
+    seuil, res = vals("brulage"), []
+    for championnat, j in lignes:
+        xs = sorted(par_joueur.get((championnat, j), []), key=lambda x: (x.journee, x.numero))
+        faits = [x for x in xs if not _prevu(ctx, x, jour)]
         res.append({"joueur_id": j, "prenom": joueurs[j]["prenom"], "nom": joueurs[j]["nom"], "points": joueurs[j]["points"],
-                    "championnat": championnat, "equipe": sienne["numero"] if sienne else None,
-                    "brule_en": champ.brule_en([x.numero for x in xs if not prevu(x)], seuil),
-                    "matchs": [{"journee": x.journee, "numero": x.numero, "prevu": prevu(x)} for x in xs]})
+                    "championnat": championnat, "equipe": habituelles[championnat].get(j),
+                    "brule_en": champ.brule_en([x.numero for x in faits], seuil),
+                    "reste": max(0, seuil - len(faits)) if seuil else None,
+                    "equipes": champ.ouvertures(ctx, championnat, joueurs[j], faits, vals),
+                    "matchs": [{"journee": x.journee, "numero": x.numero, "prevu": _prevu(ctx, x, jour), "type": x.origine}
+                               for x in xs]})
     res.sort(key=lambda x: (x["championnat"] != "masculin", x["brule_en"] or 99, -(x["points"] or 0), x["nom"], x["prenom"]))
-    return {"saison": s, "phase": p, "seuil": seuil, "joueurs": res}
+    reconduites = {x.rencontre_id for xs in par_joueur.values() for x in xs if x.origine == "reconduite"}
+    return {"saison": s, "phase": p, "seuil": seuil, "joueurs": res, "feuilles": {"jouees": off.jouees, "lues": off.lues},
+            "reconduites": [{"rencontre_id": i, "journee": ctx.rencontres[i]["journee"], "issue": ctx.rencontres[i]["issue"],
+                             "numero": ctx.equipes[ctx.rencontres[i]["equipe_id"]]["numero"],
+                             "gere": _gere(u, ctx.equipes[ctx.rencontres[i]["equipe_id"]])} for i in sorted(reconduites)],
+            "equipes": [{**{k: e[k] for k in ("id", "championnat", "numero", "nom", "division")},
+                         "points_min": vals("points_min", e["division"]), "points_max": vals("points_max", e["division"])}
+                        for e in ctx.equipes.values()],
+            "journees": [{"journee": k, "date": d, "passee": d < jour.isoformat()} for k, d in ctx.journees().items()]}
 
 
 # ---------------------------------------------------------------------------
@@ -677,16 +840,17 @@ def tableau_brulage(saison: Optional[str] = Query(None, pattern=SAISON), phase: 
 # ---------------------------------------------------------------------------
 @router.get("/rencontres/{rencontre_id}/candidats")
 def candidats(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
-    """Tableau du capitaine : joueurs de l'équipe d'abord, puis tous les licenciés (dispo, brûlage, déjà alignés
-    ailleurs pour la journée), composition actuelle et ses avertissements."""
+    """Tableau du capitaine : joueurs de l'équipe d'abord (habituelle : son effectif, sinon celle où il joue le plus), puis tous
+    les licenciés (dispo, équipes où chacun peut encore jouer, déjà alignés ailleurs pour la journée), composition actuelle et
+    ses avertissements."""
     jour = ent.aujourdhui()
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
         r, e = _rencontre(cursor, rencontre_id, u["club_id"])
         _exiger_gere(u, e)
-        ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
-        _officiel(cursor, u["club_id"], ctx)
+        ctx, _ = ef.contexte(cursor, u["club_id"], e["saison"], e["phase"], BUDGET)
+        phase_1 = ef.phase_precedente(cursor, u["club_id"], e["saison"], e["phase"], BUDGET)
         joueurs = _joueurs(cursor, u["club_id"], points=True)
         dispos = _dispos(cursor, u["club_id"], e["saison"], e["phase"])
         vals = champ.regles(cursor, u["club_id"])
@@ -694,6 +858,7 @@ def candidats(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
         conn.close()
     r = ctx.rencontres[r["id"]]
     avant, ailleurs = champ.anterieures(ctx, r, jour), champ.deja_alignes(ctx, r)
+    habituelles = prevision.equipes_habituelles(ctx, e["championnat"], champ.participations(ctx, jour), phase_1)
     liste = []
     for j in joueurs.values():
         if not j["actif"] or j["type_licence"] == "non_licencie":
@@ -706,12 +871,14 @@ def candidats(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
         liste.append({"joueur_id": j["id"], "prenom": j["prenom"], "nom": j["nom"], "points": j["points"],
                       "categorie": j["categorie"], "type_licence": j["type_licence"],
                       "equipe": {"id": sienne["id"], "numero": sienne["numero"], "nom": sienne["nom"]} if sienne else None,
-                      "titulaire": bool(sienne and ctx.membres[sienne["id"]][j["id"]]),
+                      "titulaire": bool(sienne and ctx.membres[sienne["id"]][j["id"]]), "habituelle": habituelles.get(j["id"]),
                       "dispo": d["statut"] if d else None, "commentaire": d["commentaire"] if d else None,
+                      "libre": champ.libre(d, r), "voiture": bool(d and d["voiture"]),
                       "brule_en": champ.brule_en([x.numero for x in ps], vals("brulage")),
-                      "matchs": [{"journee": x.journee, "numero": x.numero} for x in ps], "deja": deja,
+                      "equipes": champ.ouvertures(ctx, e["championnat"], j, ps, vals),
+                      "matchs": [{"journee": x.journee, "numero": x.numero, "type": x.origine} for x in ps], "deja": deja,
                       **_statuts(j, e["saison"])})
-    liste.sort(key=lambda x: (not (x["equipe"] and x["equipe"]["id"] == e["id"]), not x["titulaire"], RANG_DISPO[x["dispo"]],
+    liste.sort(key=lambda x: (x["habituelle"] != e["numero"], not x["titulaire"], RANG_DISPO[x["dispo"]],
                               -(x["points"] or 0), x["nom"].lower(), x["prenom"].lower()))
     return {"joueurs": liste, "compo": [{"joueur_id": c["joueur_id"], "statut": c["statut"]} for c in ctx.compos[r["id"]]],
             "alertes": champ.controler(ctx, r, ctx.alignes(r["id"]), joueurs, vals, dispos, jour)}
@@ -719,23 +886,23 @@ def candidats(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
 
 @router.get("/rencontres/{rencontre_id}/suggestion")
 def suggestion(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
-    """Composition proposée (rien n'est enregistré) et ses avertissements : derniers joueurs de l'équipe d'abord, en
-    respectant brûlage, disponibilités et compositions déjà faites pour la journée (championnat.suggerer)."""
+    """Composition proposée (rien n'est enregistré) et ses avertissements, avec les autres équipes de la journée : leurs
+    compositions déjà faites sont gardées (prevision.py)."""
     jour = ent.aujourdhui()
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
         r, e = _rencontre(cursor, rencontre_id, u["club_id"])
         _exiger_gere(u, e)
-        ctx = champ.Contexte(cursor, u["club_id"], e["saison"], e["phase"])
-        _officiel(cursor, u["club_id"], ctx)
+        ctx, _ = ef.contexte(cursor, u["club_id"], e["saison"], e["phase"], BUDGET)
         joueurs = _joueurs(cursor, u["club_id"], points=True)
         dispos = _dispos(cursor, u["club_id"], e["saison"], e["phase"])
         vals = champ.regles(cursor, u["club_id"])
+        avant = ef.phase_precedente(cursor, u["club_id"], e["saison"], e["phase"], BUDGET)
     finally:
         conn.close()
     r = ctx.rencontres[r["id"]]
-    choisis = champ.suggerer(ctx, r, joueurs, vals, dispos, jour)
+    choisis = prevision.proposer(ctx, r, joueurs, vals, dispos, jour, avant)
     return {"joueurs": choisis, "alertes": champ.controler(ctx, r, choisis, joueurs, vals, dispos, jour)}
 
 
@@ -755,7 +922,7 @@ def controler(rencontre_id: int, data: CompoModel, u: dict = Depends(utilisateur
 @router.put("/rencontres/{rencontre_id}/composition")
 def composer(rencontre_id: int, data: CompoModel, taches: BackgroundTasks, u: dict = Depends(utilisateur_courant)):
     """Brouillon, ou publication (publier, ou composition déjà publiée) : convocation des joueurs ajoutés, message aux
-    joueurs retirés ; une réponse déjà donnée est gardée."""
+    joueurs retirés ; une réponse déjà donnée est gardée. Équipe exempte : la feuille envoyée, personne n'est convoqué."""
     if len(set(data.joueurs)) != len(data.joueurs):
         raise HTTPException(status_code=400, detail="Un joueur figure deux fois.")
     conn = get_db_connection()
@@ -783,7 +950,7 @@ def composer(rencontre_id: int, data: CompoModel, taches: BackgroundTasks, u: di
             cursor.execute("UPDATE rencontres SET compo_publiee_le = ?, maj_le = ? WHERE id = ?",
                            (r["compo_publiee_le"], r["compo_publiee_le"], r["id"]))
         conn.commit()
-        if publier and _a_venir(r):
+        if publier and _a_venir(r) and r["issue"] != "exempt":
             lieu = "domicile" if r["domicile"] else "extérieur"
             ajoutes = [j for j in data.joueurs if not deja or j not in avant]
             retires = [j for j in avant if j not in data.joueurs and avant[j]["statut"] != "decline"] if deja else []

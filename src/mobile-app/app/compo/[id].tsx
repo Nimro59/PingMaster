@@ -3,9 +3,11 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AlertesBox } from '@/components/equipes/AlertesBox';
+import { Ouvertes } from '@/components/equipes/Ouvertes';
 import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
+import { Fold } from '@/components/ui/Fold';
 import { List, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
 import { Screen } from '@/components/ui/Screen';
@@ -14,10 +16,9 @@ import { C, gs, sp, tone, txt } from '@/constants/theme';
 import { champApi, DISPO, useCandidats, useControle, useRencontre } from '@/hooks/useEquipes';
 import type { Candidat } from '@/types';
 import { ask, tell } from '@/utils/ask';
-import { catLabel, plural, ptsLabel, search } from '@/utils/fmt';
+import { isPerte, motifLabel, peutOf } from '@/utils/brulage';
+import { plural, ptsLabel, search } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
-
-const matchsLabel = (c: Candidat) => c.matchs.map(m => `J${m.journee} en ${m.numero}`).join(', ');
 
 export default function CompoScreen() {
   const router = useRouter();
@@ -49,8 +50,12 @@ export default function CompoScreen() {
   }
 
   const nb = r.equipe.nb_joueurs;
-  const mine = hits.filter(j => j.equipe?.id === r.equipe.id);
-  const others = hits.filter(j => j.equipe?.id !== r.equipe.id);
+  const isExempt = r.issue === 'exempt';
+  const ici = (j: Candidat) => j.equipes.find(o => o.numero === r.equipe.numero);
+  const isShut = (j: Candidat) => !!ici(j)?.motif && !sel.includes(j.joueur_id);
+  const mine = hits.filter(j => !isShut(j) && j.habituelle === r.equipe.numero);
+  const others = hits.filter(j => !isShut(j) && j.habituelle !== r.equipe.numero);
+  const shut = hits.filter(isShut);
 
   const flip = (jid: number) => {
     if (sel.includes(jid)) {
@@ -97,14 +102,14 @@ export default function CompoScreen() {
 
   const row = (j: Candidat) => {
     const isOn = sel.includes(j.joueur_id);
-    const isOther = j.equipe?.id !== r.equipe.id;
-    const brule = j.brule_en !== null && j.brule_en < r.equipe.numero;
-    const alertes = [
-      brule && { label: `Brûlé en ${j.brule_en}`, tone: 'danger' as const },
+    const o = ici(j);
+    const isPris = !!j.dispo && j.dispo !== 'indispo' && !j.libre;
+    const badges = [
+      o?.motif && { label: motifLabel(o.motif, { ...j, equipe: j.habituelle }), tone: 'danger' as const },
       j.deja && { label: `Déjà en ${j.deja}`, tone: 'live' as const },
       j.etranger && { label: 'Étranger', tone: 'live' as const },
       j.mute && { label: 'Muté', tone: 'live' as const },
-      j.type_licence === 'loisir' && { label: 'Loisir', tone: 'live' as const },
+      j.type_licence === 'loisir' && !o?.motif && { label: 'Loisir', tone: 'live' as const },
     ].filter(x => !!x);
     return (
       <Pressable
@@ -120,21 +125,30 @@ export default function CompoScreen() {
             {j.prenom} {j.nom}
           </Text>
           <Text style={[txt.sub, txt.num]}>
-            {[ptsLabel(j.points, true), isOther ? (j.equipe?.nom ?? 'sans équipe') : null, catLabel(j.categorie)].filter(Boolean).join(', ')}
+            {[ptsLabel(j.points, true), j.habituelle ? `équipe ${j.habituelle}` : 'sans équipe'].filter(Boolean).join(', ')}
           </Text>
-          {isOther && j.brule_en === null && !!j.matchs.length && <Text style={[txt.sub, txt.num]}>A joué {matchsLabel(j)}</Text>}
+          {isPris && <Text style={[txt.sub, s.hot]}>Pas libre au moment de ce match</Text>}
+          {!!o && !o.motif && isPerte(o, { ...j, equipe: j.habituelle }) && (
+            <Text style={[txt.sub, s.warn]}>Ce match le brûle : plus possible en équipe {j.habituelle}</Text>
+          )}
           {!!j.commentaire && <Text style={txt.sub}>« {j.commentaire} »</Text>}
-          {alertes.length > 0 && (
+          {badges.length > 0 && (
             <View style={[gs.row, s.badges]}>
-              {alertes.map(x => (
+              {badges.map(x => (
                 <Badge key={x.label} label={x.label} tone={x.tone} />
               ))}
             </View>
           )}
         </View>
-        <Text style={[txt.sub, s.dispo, !!j.dispo && { color: tone[DISPO[j.dispo].tone].fg }]}>
-          {j.dispo ? DISPO[j.dispo].label : 'Pas de réponse'}
-        </Text>
+        <View style={s.end}>
+          <View style={[gs.row, s.dispo]}>
+            {j.voiture && <Ionicons name="car-outline" size={17} color={C.textSub} accessibilityLabel="Peut conduire" />}
+            <Text style={[txt.sub, !!j.dispo && { color: tone[DISPO[j.dispo].tone].fg }]}>
+              {j.dispo ? DISPO[j.dispo].label : 'Pas de réponse'}
+            </Text>
+          </View>
+          {j.equipes.length > 1 && <Ouvertes peut={peutOf(j.equipes)} toutes={j.equipes.map(x => x.numero)} sienne={j.habituelle} />}
+        </View>
       </Pressable>
     );
   };
@@ -178,8 +192,8 @@ export default function CompoScreen() {
           )}
           <Btn label="Proposer une composition" variant="secondary" isLoad={isProp} onPress={propose} />
           <Text style={[txt.sub, txt.para]}>
-            D’après les derniers joueurs de l’équipe, les disponibilités, le brûlage et les autres compositions de la
-            journée. Rien n’est enregistré avant ton choix.
+            D’après les disponibilités, le brûlage, le niveau, le temps de jeu et les autres équipes de la journée. Rien n’est
+            enregistré avant ton choix.
           </Text>
         </Section>
 
@@ -194,21 +208,30 @@ export default function CompoScreen() {
           </Section>
         )}
         {!!others.length && (
-          <Section title="Autres joueurs du club">
+          <Section title="Autres joueurs possibles" sub="En vert, les équipes où chacun peut encore jouer">
             <List isFull>{others.map(row)}</List>
           </Section>
+        )}
+        {!!shut.length && (
+          <List isFull>
+            <Fold title={`${plural(shut.length, 'joueur')} ne ${shut.length > 1 ? 'peuvent' : 'peut'} pas jouer ici`}>
+              <View style={s.shut}>{shut.map(row)}</View>
+            </Fold>
+          </List>
         )}
       </ScrollView>
       <View style={s.foot}>
         <Text style={txt.sub}>
-          {r.publiee
-            ? 'Les joueurs ajoutés sont convoqués, les joueurs retirés sont prévenus.'
-            : 'Un brouillon reste invisible des joueurs. La publication les convoque.'}
+          {isExempt
+            ? 'Équipe exempte : coche les joueurs inscrits sur la feuille envoyée. Ils comptent pour le brûlage.'
+            : r.publiee
+              ? 'Les joueurs ajoutés sont convoqués, les joueurs retirés sont prévenus.'
+              : 'Un brouillon reste invisible des joueurs. La publication les convoque.'}
         </Text>
         <View style={[gs.row, s.actions]}>
-          {!r.publiee && <Btn label="Brouillon" variant="secondary" onPress={() => save(false)} />}
+          {!r.publiee && !isExempt && <Btn label="Brouillon" variant="secondary" onPress={() => save(false)} />}
           <Btn
-            label={r.publiee ? 'Enregistrer et prévenir' : 'Publier et convoquer'}
+            label={isExempt ? 'Enregistrer la feuille' : r.publiee ? 'Enregistrer et prévenir' : 'Publier et convoquer'}
             isLoad={isLoad}
             style={gs.fill}
             onPress={() => save(true)}
@@ -225,7 +248,11 @@ const s = StyleSheet.create({
   pos: { width: 22, color: C.textSub },
   cand: { gap: sp.md, paddingHorizontal: sp.lg, paddingVertical: sp.md, alignItems: 'flex-start' },
   candMid: { gap: sp.xxs },
-  dispo: { lineHeight: 21, textAlign: 'right' },
+  end: { gap: 6, alignItems: 'flex-end' },
+  dispo: { gap: sp.xs, minHeight: 21 },
+  hot: { color: C.danger },
+  warn: { color: C.live },
+  shut: { marginHorizontal: -sp.lg },
   badges: { gap: sp.xs, flexWrap: 'wrap', marginTop: sp.xxs },
   pressed: { backgroundColor: C.bgElevated },
   foot: { gap: sp.sm, padding: sp.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },

@@ -1,30 +1,22 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { DispoTiles } from '@/components/equipes/DispoTiles';
 import { Btn } from '@/components/ui/Btn';
-import { Chip } from '@/components/ui/Chip';
-import { C, gs, sp, tone, txt } from '@/constants/theme';
-import { DISPO, DISPOS } from '@/hooks/useEquipes';
+import { C, gs, sp, txt } from '@/constants/theme';
 import type { Dispo, MaConvoc, MaRencontre } from '@/types';
 
 type DispoProps = { mes: MaRencontre['mes']; busy: number | null; onDispo: (joueurId: number, statut: Dispo) => void };
 
 // Availability of my players for a match, in one tap each.
-export function DispoChips({ mes, busy, onDispo }: DispoProps) {
+export function DispoReponses({ mes, busy, onDispo }: DispoProps) {
   return mes.map(m => (
     <View key={m.joueur_id} style={s.who}>
       {mes.length > 1 && <Text style={txt.body}>{m.prenom}</Text>}
-      <View style={[gs.row, s.acts]} accessibilityRole="radiogroup" accessibilityLabel={`Disponibilité de ${m.prenom}`}>
-        {DISPOS.map(d => (
-          <Chip
-            key={d}
-            label={DISPO[d].label}
-            tint={tone[DISPO[d].tone]}
-            isOn={m.dispo === d}
-            isDot={false}
-            isFill
-            onPress={() => busy === null && m.dispo !== d && onDispo(m.joueur_id, d)}
-          />
-        ))}
-      </View>
+      <DispoTiles
+        value={m.dispo}
+        label={`Disponibilité de ${m.prenom}`}
+        isBusy={busy !== null}
+        onPick={d => m.dispo !== d && onDispo(m.joueur_id, d)}
+      />
     </View>
   ));
 }

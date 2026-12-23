@@ -1,35 +1,35 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Btn, IconBtn } from '@/components/ui/Btn';
-import { Chip } from '@/components/ui/Chip';
+import { DetailSheet, PhaseSheet, resume } from '@/components/equipes/DispoSheets';
+import { DispoTiles } from '@/components/equipes/DispoTiles';
+import { Btn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
-import { List, Section } from '@/components/ui/Group';
+import { List, Row, Section } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
-import { Input } from '@/components/ui/Input';
 import { Screen } from '@/components/ui/Screen';
-import { Sheet } from '@/components/ui/Sheet';
 import { gs, sp, tone, txt } from '@/constants/theme';
-import { DISPO, DISPOS, phaseLabel, useDispos } from '@/hooks/useEquipes';
-import type { Dispo, Dispos } from '@/types';
-import { dayLong, parseDay, plural } from '@/utils/fmt';
+import { DISPO, phaseLabel, useDispos } from '@/hooks/useEquipes';
+import type { DispoJoueur, JourneeDispo } from '@/types';
+import { dayLong, ouList, parseDay, plural } from '@/utils/fmt';
 
-type Journee = Dispos['journees'][number];
-type Joueur = Dispos['joueurs'][number];
-type Mot = { jid: number; journee: number; statut: Dispo; texte: string } | null;
+const curOf = (j: DispoJoueur, k: JourneeDispo) => j.dispos.find(x => x.journee === k.journee);
 
-const curOf = (j: Joueur, k: Journee) => j.dispos.find(x => x.journee === k.journee);
-
-const dayOf = (k: Journee) => {
+export const dayOf = (k: Pick<JourneeDispo, 'date'>) => {
   const day = parseDay(k.date);
   return day ? dayLong(day) : k.date;
 };
 
+const brulage = (j: DispoJoueur) =>
+  !j.peut?.length
+    ? null
+    : `${j.brule_en ? `Brûlé en équipe ${j.brule_en} : peut encore` : 'Pas encore brûlé : peut'} jouer en équipe ${ouList(j.peut)}.`;
+
 export default function DisposScreen() {
   const router = useRouter();
-  const { d, isReady, err, busy, set } = useDispos();
-  const [mot, setMot] = useState<Mot>(null);
-  const [isLoad, setLoad] = useState(false);
+  const { d, isReady, err, busy, set, setPhase } = useDispos();
+  const [detail, setDetail] = useState<{ jid: number; journee: number } | null>(null);
+  const [tout, setTout] = useState<number | null>(null);
   const [isPast, setPast] = useState(false);
 
   if (!d) {
@@ -43,14 +43,8 @@ export default function DisposScreen() {
 
   const next = d.journees.filter(k => !k.passee);
   const past = d.journees.filter(k => k.passee);
-
-  const saveMot = async () => {
-    if (!mot) return;
-    setLoad(true);
-    const ok = await set(mot.jid, mot.journee, mot.statut, mot.texte);
-    setLoad(false);
-    if (ok) setMot(null);
-  };
+  const joueur = d.joueurs.find(j => j.joueur_id === detail?.jid);
+  const journee = d.journees.find(k => k.journee === detail?.journee);
 
   return (
     <Screen edges={['top', 'bottom']}>
@@ -64,68 +58,83 @@ export default function DisposScreen() {
             action={<Btn label="Rattacher une licence" onPress={() => router.push('/qui')} />}
           />
         ) : !d.journees.length ? (
-          <Empty icon="calendar-clear-outline" title="Calendrier à venir" sub="Le bureau saisit les rencontres de la phase." />
+          <Empty
+            icon="calendar-clear-outline"
+            title="Calendrier à venir"
+            sub="Tu pourras répondre dès que la FFTT aura publié les rencontres de la phase."
+          />
         ) : (
-          d.joueurs.map(j => (
-            <Section key={j.joueur_id} title={`${j.prenom} ${j.nom}`} sub={j.equipe ?? undefined}>
-              {next.length ? (
-                <List isFull>
-                  {next.map(k => {
-                    const cur = curOf(j, k);
-                    const isBusy = busy === `${j.joueur_id}-${k.journee}`;
-                    return (
-                      <View key={k.journee} style={s.line}>
-                        <View style={[gs.row, s.top]}>
-                          <Text style={[txt.h3, gs.fill]}>{dayOf(k)}</Text>
-                          <Text style={[txt.sub, txt.num]}>Journée {k.journee}</Text>
+          <>
+            {next.length > 0 && (
+              <Text style={[txt.sub, txt.para]}>
+                Réponds même si tu n’es pas sûr de jouer. « Réserve » : tu viens s’il manque quelqu’un, dans ton équipe ou
+                dans une autre.
+              </Text>
+            )}
+            {d.joueurs.map(j => (
+              <Section
+                key={j.joueur_id}
+                title={`${j.prenom} ${j.nom}`}
+                sub={j.equipe ?? undefined}
+                more={next.length > 1 ? { label: 'Toute la phase', onPress: () => setTout(j.joueur_id) } : undefined}
+              >
+                {!!brulage(j) && <Text style={[txt.sub, txt.para]}>{brulage(j)}</Text>}
+                {next.length ? (
+                  <List isFull>
+                    {next.map(k => {
+                      const cur = curOf(j, k);
+                      const dit = cur ? resume(cur, k) : '';
+                      return (
+                        <View key={k.journee} style={s.line}>
+                          <View style={[gs.row, s.top]}>
+                            <Text style={[txt.h3, gs.fill]}>{dayOf(k)}</Text>
+                            <Text style={[txt.sub, txt.num]}>Journée {k.journee}</Text>
+                          </View>
+                          <DispoTiles
+                            value={cur?.statut ?? null}
+                            label={`${j.prenom}, journée ${k.journee}`}
+                            isBusy={busy === `${j.joueur_id}-${k.journee}`}
+                            onPick={st => set(j.joueur_id, k.journee, cur?.statut === st ? null : st)}
+                          />
                           {!!cur && (
-                            <IconBtn
-                              icon={cur.commentaire ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
-                              size={34}
-                              label="Ajouter un mot pour le capitaine"
-                              onPress={() =>
-                                setMot({ jid: j.joueur_id, journee: k.journee, statut: cur.statut, texte: cur.commentaire ?? '' })
-                              }
-                            />
+                            <View style={[gs.row, s.more]}>
+                              <Text style={[txt.sub, gs.fill]}>{dit || `${DISPO[cur.statut].aide}.`}</Text>
+                              <Btn
+                                label={dit ? 'Modifier' : 'Préciser'}
+                                size="sm"
+                                variant="ghost"
+                                onPress={() => setDetail({ jid: j.joueur_id, journee: k.journee })}
+                              />
+                            </View>
                           )}
                         </View>
-                        <View style={[gs.row, s.chips, isBusy && s.busy]}>
-                          {DISPOS.map(st => (
-                            <Chip
-                              key={st}
-                              label={DISPO[st].label}
-                              tint={tone[DISPO[st].tone]}
-                              isOn={cur?.statut === st}
-                              isFill
-                              onPress={() => !isBusy && set(j.joueur_id, k.journee, cur?.statut === st ? null : st, cur?.commentaire)}
-                            />
-                          ))}
+                      );
+                    })}
+                  </List>
+                ) : (
+                  <Text style={[txt.sub, txt.para]}>
+                    Toutes les journées de la phase sont jouées. Tu répondras pour la suivante dès que la FFTT aura publié son
+                    calendrier.
+                  </Text>
+                )}
+                {isPast && (
+                  <List isFull>
+                    {past.map(k => {
+                      const cur = curOf(j, k);
+                      return (
+                        <View key={k.journee} style={[gs.row, s.past]}>
+                          <Text style={[txt.sub, txt.num, gs.fill]}>{dayOf(k)}</Text>
+                          <Text style={[txt.sub, !!cur && { color: tone[DISPO[cur.statut].tone].fg }]}>
+                            {cur ? DISPO[cur.statut].label : 'Sans réponse'}
+                          </Text>
                         </View>
-                        {!!cur?.commentaire && <Text style={txt.sub}>« {cur.commentaire} »</Text>}
-                      </View>
-                    );
-                  })}
-                </List>
-              ) : (
-                <Text style={txt.sub}>Toutes les journées de la phase sont jouées.</Text>
-              )}
-              {isPast && (
-                <List isFull>
-                  {past.map(k => {
-                    const cur = curOf(j, k);
-                    return (
-                      <View key={k.journee} style={[gs.row, s.past]}>
-                        <Text style={[txt.sub, txt.num, gs.fill]}>{dayOf(k)}</Text>
-                        <Text style={[txt.sub, !!cur && { color: tone[DISPO[cur.statut].tone].fg }]}>
-                          {cur ? DISPO[cur.statut].label : 'Sans réponse'}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </List>
-              )}
-            </Section>
-          ))
+                      );
+                    })}
+                  </List>
+                )}
+              </Section>
+            ))}
+          </>
         )}
         {past.length > 0 && !!d.joueurs.length && (
           <Btn
@@ -136,31 +145,45 @@ export default function DisposScreen() {
           />
         )}
         <Text style={[txt.sub, txt.para]}>
-          Les capitaines voient tes réponses et ton mot. Sans réponse, tu reçois un rappel 7 jours puis 3 jours avant.
+          Seuls les capitaines et le bureau voient tes réponses. Sans réponse, tu reçois un rappel 7 jours puis 3 jours avant.
         </Text>
+        {d.encadre && (
+          <List>
+            <Row
+              icon="people-outline"
+              label="Qui est disponible ?"
+              sub="Les réponses de tout le club, journée par journée"
+              onPress={() => router.push('/disponibles')}
+            />
+          </List>
+        )}
       </ScrollView>
 
-      <Sheet visible={!!mot} onClose={() => setMot(null)} title="Un mot pour le capitaine" sub={mot ? `Journée ${mot.journee}` : undefined}>
-        <View style={s.sheet}>
-          <Input
-            placeholder="Dispo seulement le samedi…"
-            value={mot?.texte ?? ''}
-            onChangeText={t => setMot(m => (m ? { ...m, texte: t } : m))}
-            maxLength={200}
-          />
-          <Btn label="Enregistrer" size="lg" isLoad={isLoad} onPress={saveMot} />
-        </View>
-      </Sheet>
+      {!!joueur && !!journee && (
+        <DetailSheet
+          key={`${joueur.joueur_id}-${journee.journee}`}
+          journee={journee}
+          cur={curOf(joueur, journee)}
+          onSave={(st, plus) => set(joueur.joueur_id, journee.journee, st, plus)}
+          onClose={() => setDetail(null)}
+        />
+      )}
+      {tout !== null && (
+        <PhaseSheet
+          nom={d.joueurs.find(j => j.joueur_id === tout)?.prenom ?? ''}
+          nb={next.length}
+          onSave={(st, toutes) => setPhase(tout, st, toutes)}
+          onClose={() => setTout(null)}
+        />
+      )}
     </Screen>
   );
 }
 
 const s = StyleSheet.create({
   body: { paddingHorizontal: sp.lg, gap: sp.xl, paddingBottom: sp.xxl },
-  line: { gap: sp.sm, padding: sp.lg },
+  line: { gap: sp.sm, padding: sp.lg, paddingBottom: sp.md },
   past: { gap: sp.md, paddingHorizontal: sp.lg, paddingVertical: sp.md },
-  top: { gap: sp.sm, minHeight: 34 },
-  chips: { gap: sp.sm },
-  busy: { opacity: 0.5 },
-  sheet: { gap: sp.lg },
+  top: { gap: sp.sm, minHeight: 26 },
+  more: { gap: sp.sm },
 });

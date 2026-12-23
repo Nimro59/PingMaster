@@ -2,12 +2,12 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { POLL } from '@/constants/config';
 import type { Tone } from '@/constants/theme';
-import { api, errMsg, useApi } from '@/hooks/useApi';
+import { api, errMsg, useApi, useFocused } from '@/hooks/useApi';
 import { act } from '@/hooks/useSubmit';
 import { useSession } from '@/hooks/useSession';
-import type { Canal, CanalType, CanalVue, IconName, Membre, Message } from '@/types';
+import type { Canal, CanalMatch, CanalType, CanalVue, IconName, Membre, Message } from '@/types';
 import { ask } from '@/utils/ask';
-import { fold } from '@/utils/fmt';
+import { dayLong, fold, parseDay } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
 export const MAX_MSG = 2000;
@@ -23,10 +23,18 @@ export const CANAL: Record<CanalType, { icon: IconName; tone: Tone; sub: string 
   entraineurs: { icon: 'fitness-outline', tone: 'live', sub: 'Entraîneurs et bureau' },
   bureau: { icon: 'briefcase-outline', tone: 'muted', sub: 'Membres du bureau' },
   prive: { icon: 'lock-closed-outline', tone: 'muted', sub: 'Vous deux seulement' },
+  match: { icon: 'tennisball-outline', tone: 'accent', sub: 'Joueurs du match, parents, capitaine et bureau' },
+  journee: { icon: 'people-outline', tone: 'primary', sub: 'Tous les joueurs du championnat et leurs capitaines' },
 };
 
+// « Samedi 16 janvier à 18:00 »: when the match or the journée of a discussion takes place.
+export function matchQuand(m: CanalMatch) {
+  const d = parseDay(m.date);
+  return `${d ? dayLong(d) : m.date}${m.heure ? ` à ${m.heure}` : ''}`;
+}
+
 export function useCanaux() {
-  const { data, isReady, err, run } = useApi<Canal[]>('/canaux', []);
+  const { data, isReady, err, run } = useApi<Canal[]>('/canaux?matchs=true', []);
 
   useFocusEffect(
     useCallback(() => {
@@ -37,6 +45,12 @@ export function useCanaux() {
   );
 
   return { canaux: data, isReady, err, reload: run, nonLus: data.reduce((n, c) => n + c.non_lus, 0) };
+}
+
+// Discussions of a match page: its own, then the one of the journée.
+export function useDiscussions(rencontreId: number) {
+  const { data } = useFocused<Canal[]>(rencontreId ? `/rencontres/${rencontreId}/discussions` : null, []);
+  return data;
 }
 
 const merge = (old: Message[], last: Message[]) => [...old.filter(m => !last.length || m.id < last[0].id), ...last];

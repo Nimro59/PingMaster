@@ -12,7 +12,8 @@ de la table regles (défauts : REGLES).
 - R4 deux équipes du club dans la même poule : un joueur qui a joué pour l'une ne joue pas pour l'autre ;
 - R5 forfaits (RS II.112.2) : forfait de l'équipe en J1, alors en J2 personne qui a joué la J1 ailleurs ; forfait à
   une autre journée, alors ses joueurs de la journée précédente ne descendent pas ; exempt ou victoire par forfait :
-  la feuille saisie compte, sans feuille au bout de 8 jours ce sont les joueurs de la journée précédente ;
+  la feuille compte même si personne n'a joué, sans feuille au bout de 8 jours ce sont les joueurs de la journée
+  précédente, sauf ceux qui figurent ce jour-là sur la feuille d'une autre équipe ;
 - R6 étrangers (RG II.609) ; R7 mutés (RG II.610 : sans limite depuis 2025 ; RG II.608.1 : mutation exceptionnelle,
   pas dans une poule où joue le club quitté) ; R8 licence (Loisir à requalifier, sans licence) ; R9 équipe
   incomplète ; R10 points minimum ou maximum d'une division (CD71 : 550 au plus en D4) ; R11 disponibilité ;
@@ -34,14 +35,17 @@ from import_licencies import LIGNES_ENTETE, FichierInvalide, _texte, grille_fich
 
 CHAMPIONNATS = ("masculin", "feminin")
 LIBELLE_CHAMPIONNAT = {"masculin": "masculin", "feminin": "féminin"}
-DISPOS = ("dispo", "incertain", "indispo")
-RANG_DISPO = {"dispo": 0, "incertain": 1, None: 2, "indispo": 3}
+DISPOS = ("dispo", "reserve", "incertain", "indispo")  # reserve : vient dépanner s'il manque quelqu'un
+RANG_DISPO = {"dispo": 0, "reserve": 1, "incertain": 2, None: 3, "indispo": 4}
+JOURS_SEMAINE = ("lun", "mar", "mer", "jeu", "ven", "sam", "dim")
 ISSUES = ("exempt", "forfait_pour", "forfait_contre", "penalite")
 POINTS = {"victoire": 3, "nul": 2, "defaite": 1, "penalite": 0, "forfait_contre": 0, "forfait_pour": 3}
 LIBELLE_ISSUE = {"victoire": "victoire", "nul": "nul", "defaite": "défaite", "forfait_pour": "victoire par forfait",
                  "forfait_contre": "forfait", "penalite": "défaite par pénalité"}
 SANS_FEUILLE = timedelta(days=8)
+SANS_JOUER = ("exempt", "forfait_pour")  # une feuille se remplit quand même, et compte pour le brûlage
 GARDE_RAPPELS = timedelta(days=400)
+BUDGET_RAPPEL = 30.0  # secondes de lecture des feuilles qui manquent, pour savoir à qui demander ses dispos
 
 
 class Regle(NamedTuple):
@@ -97,10 +101,57 @@ def regles(cursor, club_id: int) -> Regles:
     return Regles((r[0], r[1], r[2]) for r in cursor.fetchall())
 
 
+# ---------------------------------------------------------------------------
+# Disponibilités : une réponse par journée, avec les créneaux où le joueur n'est pas libre
+# ---------------------------------------------------------------------------
+MOMENTS = {"ma": "matin", "ap": "après-midi", "so": "soir"}
+JOURS_DITS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+
+
+def creneau(jour: str, heure: Optional[str]) -> str:
+    """Moment d'une rencontre dans la semaine : « sam-ap », « sam-so », « dim-ap ». Un report au même moment d'une autre
+    semaine garde la réponse du joueur ; un nouveau moment lui est ouvert. Sans heure : l'après-midi."""
+    h = int((heure or "14").split(":")[0])
+    return f"{JOURS_SEMAINE[date.fromisoformat(jour).weekday()]}-{'ma' if h < 12 else 'ap' if h < 17 else 'so'}"
+
+
+def dit_creneau(code: str) -> str:
+    """« sam-so » -> « le samedi soir »."""
+    j, m = code.split("-")
+    return f"le {JOURS_DITS[JOURS_SEMAINE.index(j)]} {MOMENTS[m]}"
+
+
+def sauf(d: Optional[dict]) -> List[str]:
+    """Créneaux où le joueur n'est pas libre, malgré sa réponse."""
+    return [x for x in ((d or {}).get("sauf") or "").split(",") if x]
+
+
+def libre(d: Optional[dict], r: dict) -> bool:
+    """La réponse du joueur n'écarte pas cette rencontre : ni indisponible, ni pris à ce moment-là."""
+    return not d or (d["statut"] != "indispo" and creneau(r["date"], r.get("heure")) not in sauf(d))
+
+
 def phase_courante(jour: Optional[date] = None) -> Tuple[str, int]:
     """(« 2026-2027 », 1) : phase 1 de juillet à décembre, phase 2 de janvier à juin (fftt.py)."""
     jour = jour or ent.aujourdhui()
     return ent.saison(jour), phase_de(jour).numero
+
+
+def phase_suivante(saison: str, phase: int) -> Tuple[str, int]:
+    a = int(saison[:4])
+    return (saison, 2) if phase == 1 else (f"{a + 1}-{a + 2}", 1)
+
+
+def phase_a_jouer(cursor, club_id: int, jour: Optional[date] = None) -> Tuple[str, int]:
+    """Phase des prochaines rencontres du club : celle en cours, ou la suivante dès que la première est finie et que le
+    calendrier de la seconde est connu (la FFTT le publie pendant les vacances de Noël)."""
+    jour = jour or ent.aujourdhui()
+    ici = phase_courante(jour)
+    cursor.execute("""SELECT e.saison, e.phase FROM rencontres r JOIN equipes e ON e.id = r.equipe_id
+        WHERE e.club_id = ? AND r.statut <> 'jouee' AND r.date >= ? AND COALESCE(r.issue, '') <> 'exempt'
+        ORDER BY r.date, r.id LIMIT 1""", (club_id, jour.isoformat()))
+    r = cursor.fetchone()
+    return (r[0], r[1]) if r and (r[0], r[1]) == phase_suivante(*ici) else ici
 
 
 # ---------------------------------------------------------------------------
@@ -150,35 +201,59 @@ class Contexte:
 
 
 class Participation(NamedTuple):
+    """origine : « feuille » (a joué, ou jouera d'après une composition publiée), « forfait » (l'adversaire a déclaré
+    forfait) et « exempt » (inscrit sur la feuille sans jouer), « reconduite » (sans feuille au bout de 8 jours)."""
     joueur_id: int
     rencontre_id: int
     equipe_id: int
     numero: int
     championnat: str
     journee: int
+    origine: str = "feuille"
+
+
+ORIGINE = {"exempt": "exempt", "forfait_pour": "forfait"}
+SANS_MATCH = {"forfait": " par forfait", "exempt": " exempte", "reconduite": " exempte"}
 
 
 def _compte(r: dict) -> bool:
     return r["statut"] != "reportee" and r["issue"] != "forfait_contre"
 
 
+def _chronologie(r: dict):
+    return r["date"], r.get("heure") or "", r["id"]
+
+
 def participations(ctx: Contexte, jour: date) -> List[Participation]:
-    """Joueurs sur la feuille de chaque rencontre de la phase : jouée, ou à venir avec une composition publiée."""
+    """Joueurs sur la feuille de chaque rencontre de la phase : jouée, ou à venir avec une composition publiée. Au titre
+    d'une journée, un joueur ne compte que pour une équipe (RS II.112.1) : celle de sa première rencontre jouée. Une
+    composition reconduite faute de feuille ne reprend donc pas un joueur déjà sur la feuille d'une autre équipe."""
     limite = (jour - SANS_FEUILLE).isoformat()
-    res = []
-    for r in ctx.rencontres.values():
+    res: List[Participation] = []
+    faits, prevus, sans_feuille = set(), set(), []
+
+    def noter(r: dict, joueurs: Iterable[int], origine: str):
+        e = ctx.equipes[r["equipe_id"]]
+        fait = r["statut"] == "jouee" or origine != "feuille"
+        for j in joueurs:
+            titre = (e["championnat"], r["journee"], j)
+            if fait and (titre in faits or (origine == "reconduite" and titre in prevus)):
+                continue
+            (faits if fait else prevus).add(titre)
+            res.append(Participation(j, r["id"], e["id"], e["numero"], e["championnat"], r["journee"], origine))
+
+    for r in sorted(ctx.rencontres.values(), key=_chronologie):
         if not _compte(r):
             continue
         joueurs = ctx.alignes(r["id"])
-        if joueurs:
-            if not (r["statut"] == "jouee" or r["compo_publiee_le"] or r["issue"] == "exempt"):
-                continue
-        elif r["issue"] in ("exempt", "forfait_pour") and r["date"] <= limite:
-            prec = ctx.par_journee.get((r["equipe_id"], r["journee"] - 1))
-            if prec and _compte(prec) and (prec["statut"] == "jouee" or prec["compo_publiee_le"]):
-                joueurs = ctx.alignes(prec["id"])
-        e = ctx.equipes[r["equipe_id"]]
-        res.extend(Participation(j, r["id"], e["id"], e["numero"], e["championnat"], r["journee"]) for j in joueurs)
+        if joueurs and (r["statut"] == "jouee" or r["compo_publiee_le"] or r["issue"] == "exempt"):
+            noter(r, joueurs, ORIGINE.get(r["issue"], "feuille"))
+        elif not joueurs and r["issue"] in SANS_JOUER and r["date"] <= limite:
+            sans_feuille.append(r)
+    for r in sans_feuille:
+        prec = ctx.par_journee.get((r["equipe_id"], r["journee"] - 1))
+        if prec and _compte(prec) and (prec["statut"] == "jouee" or prec["compo_publiee_le"]):
+            noter(r, ctx.alignes(prec["id"]), "reconduite")
     return res
 
 
@@ -210,6 +285,51 @@ def deja_alignes(ctx: Contexte, r: dict) -> Dict[int, List[dict]]:
     return res
 
 
+def soeurs(ctx: Contexte, e: dict) -> set:
+    """Autres équipes du club dans la même poule : un joueur qui a joué pour l'une ne joue pas pour l'autre (R4)."""
+    poule, division = cle(e["poule"] or ""), cle(e["division"] or "")
+    return {x["id"] for x in ctx.equipes.values() if x["id"] != e["id"] and x["championnat"] == e["championnat"] and poule
+            and cle(x["poule"] or "") == poule and cle(x["division"] or "") == division}
+
+
+def _contre_ancien_club(ctx: Contexte, e: dict, jj: dict) -> bool:
+    """Mutation exceptionnelle de la saison, et le club quitté est dans la poule de l'équipe (R7)."""
+    if not (jj.get("mutation_exceptionnelle") and jj.get("mute_saison") == ctx.saison and cle(jj.get("club_quitte") or "")):
+        return False
+    ancien = cle(jj["club_quitte"])
+    return any(ancien in cle(x["adversaire"]) for x in ctx.rencontres.values() if x["equipe_id"] == e["id"])
+
+
+def refus(ctx: Contexte, e: dict, jj: dict, ps: Sequence[Participation], vals: Regles) -> Optional[str]:
+    """Pourquoi un joueur ne peut plus jouer dans l'équipe e après ses participations ps de la phase (licence, brulage,
+    meme_poule, points, mutation) ; None s'il le peut. Ce qui dépend d'une journée (déjà aligné, 2e journée, forfaits)
+    ou de toute l'équipe (étrangers) reste à controler()."""
+    if vals.actif("licence") and (not jj["actif"] or jj["type_licence"] in ("loisir", "non_licencie")):
+        return "licence"
+    b = brule_en([p.numero for p in ps], vals("brulage"))
+    if b is not None and e["numero"] > b:
+        return "brulage"
+    if vals.actif("meme_poule") and {p.equipe_id for p in ps} & soeurs(ctx, e):
+        return "meme_poule"
+    pmin, pmax, points = vals("points_min", e["division"]), vals("points_max", e["division"]), jj["points"]
+    if points is not None and ((pmax is not None and points > pmax) or (pmin is not None and points < pmin)):
+        return "points"
+    if vals.actif("mutation_exceptionnelle") and _contre_ancien_club(ctx, e, jj):
+        return "mutation"
+    return None
+
+
+def ouvertures(ctx: Contexte, championnat: str, jj: dict, ps: Sequence[Participation], vals: Regles) -> List[dict]:
+    """Équipes du championnat, par numéro : {numero, motif, apres}. motif None : le joueur peut y jouer ; apres : équipe où
+    une rencontre de plus avec elle le brûlerait (None : il ne serait pas encore brûlé)."""
+    numeros, seuil = [p.numero for p in ps], vals("brulage")
+    res = []
+    for e in sorted((x for x in ctx.equipes.values() if x["championnat"] == championnat), key=lambda x: x["numero"]):
+        motif = refus(ctx, e, jj, ps, vals)
+        res.append({"numero": e["numero"], "motif": motif, "apres": None if motif else brule_en(numeros + [e["numero"]], seuil)})
+    return res
+
+
 def _pts(v: float) -> str:
     return str(round(v))
 
@@ -230,10 +350,7 @@ def controler(ctx: Contexte, r: dict, alignes: Sequence[int], joueurs: Dict[int,
 
     avant = anterieures(ctx, r, jour)
     ailleurs = deja_alignes(ctx, r)
-    n_brulage = vals("brulage")
-    poule, division = cle(e["poule"] or ""), cle(e["division"] or "")
-    soeurs = {x["id"] for x in ctx.equipes.values() if x["id"] != e["id"] and x["championnat"] == champ and poule
-              and cle(x["poule"] or "") == poule and cle(x["division"] or "") == division}
+    n_brulage, memes = vals("brulage"), soeurs(ctx, e)
     pmin, pmax = vals("points_min", e["division"]), vals("points_max", e["division"])
     for j in alignes:
         jj = joueurs.get(j)
@@ -243,7 +360,7 @@ def controler(ctx: Contexte, r: dict, alignes: Sequence[int], joueurs: Dict[int,
         numeros = [p.numero for p in ps]
         b = brule_en(numeros, n_brulage)
         if b is not None and n > b:
-            detail = ", ".join(f"J{p.journee} en {p.numero}" for p in ps)
+            detail = ", ".join(f"J{p.journee} en {p.numero}{SANS_MATCH.get(p.origine, '')}" for p in ps)
             noter(alertes, "brulage", f"{nom(j)} est brûlé en équipe {b} ({detail}) : il ne peut plus jouer en équipe {n}.", j)
         else:
             apres, sienne = brule_en(numeros + [n], n_brulage), ctx.equipe_de(j, champ)
@@ -263,7 +380,7 @@ def controler(ctx: Contexte, r: dict, alignes: Sequence[int], joueurs: Dict[int,
             elif vals.actif("une_par_journee"):
                 noter(alertes, "meme_jour", f"{nom(j)} joue déjà ce jour-là en {ex['nom']}{brouillon}.", j)
         if vals.actif("meme_poule"):
-            autre = next((p for p in ps if p.equipe_id in soeurs), None)
+            autre = next((p for p in ps if p.equipe_id in memes), None)
             if autre:
                 noter(alertes, "meme_poule", f"{nom(j)} a joué en {ctx.equipes[autre.equipe_id]['nom']}, dans la même "
                                              f"poule : il ne peut pas jouer en {e['nom']}.", j)
@@ -277,12 +394,9 @@ def controler(ctx: Contexte, r: dict, alignes: Sequence[int], joueurs: Dict[int,
                 if p.journee == k - 1 and p.numero < n and fx and fx["issue"] == "forfait_contre":
                     noter(alertes, "forfait", f"{ctx.equipes[p.equipe_id]['nom']} déclare forfait en J{k} : {nom(j)}, "
                                               f"aligné avec elle en J{k - 1}, ne peut pas jouer en équipe {n}.", j)
-        if (vals.actif("mutation_exceptionnelle") and jj.get("mutation_exceptionnelle")
-                and jj.get("mute_saison") == ctx.saison and cle(jj.get("club_quitte") or "")):
-            ancien = cle(jj["club_quitte"])
-            if any(ancien in cle(x["adversaire"]) for x in ctx.rencontres.values() if x["equipe_id"] == e["id"]):
-                noter(alertes, "mutation", f"{nom(j)} (mutation exceptionnelle) : son ancien club, {jj['club_quitte']}, "
-                                           f"est dans la poule de {e['nom']}.", j)
+        if vals.actif("mutation_exceptionnelle") and _contre_ancien_club(ctx, e, jj):
+            noter(alertes, "mutation", f"{nom(j)} (mutation exceptionnelle) : son ancien club, {jj['club_quitte']}, "
+                                       f"est dans la poule de {e['nom']}.", j)
         if vals.actif("licence"):
             if not jj["actif"] or jj["type_licence"] == "non_licencie":
                 noter(alertes, "licence", f"{nom(j)} n'a pas de licence pour la saison.", j)
@@ -300,6 +414,11 @@ def controler(ctx: Contexte, r: dict, alignes: Sequence[int], joueurs: Dict[int,
                 noter(infos, "dispo", f"{nom(j)} n'a pas donné sa dispo pour la J{k}.", j)
             elif d["statut"] == "indispo":
                 noter(alertes, "dispo", f"{nom(j)} s'est dit indisponible pour la J{k}.", j)
+            elif not libre(d, r):
+                quand = dit_creneau(creneau(r["date"], r.get("heure")))
+                noter(alertes, "dispo", f"{nom(j)} n'est pas libre {quand} pour la J{k}.", j)
+            elif d["statut"] == "reserve":
+                noter(infos, "dispo", f"{nom(j)} est en réserve pour la J{k} : à prévenir qu'on compte sur lui.", j)
             elif d["statut"] == "incertain":
                 noter(infos, "dispo", f"{nom(j)} est incertain pour la J{k}.", j)
 
@@ -322,84 +441,6 @@ def controler(ctx: Contexte, r: dict, alignes: Sequence[int], joueurs: Dict[int,
         noter(alertes, "incomplete", f"Équipe incomplète : {len(alignes)} joueur{'s' if len(alignes) > 1 else ''} "
                                      f"sur {nb}.")
     return alertes + infos
-
-
-def derniers(ctx: Contexte, e: dict, journee: int) -> List[int]:
-    """Joueurs de la dernière rencontre de l'équipe avant cette journée (feuille officielle si elle est connue)."""
-    for r in sorted((x for x in ctx.rencontres.values() if x["equipe_id"] == e["id"] and x["journee"] < journee
-                     and _compte(x) and (x["statut"] == "jouee" or x["compo_publiee_le"])),
-                    key=lambda x: x["journee"], reverse=True):
-        if ctx.alignes(r["id"]):
-            return ctx.alignes(r["id"])
-    return []
-
-
-def suggerer(ctx: Contexte, r: dict, joueurs: Dict[int, dict], vals: Regles, dispos: Dict[Tuple[int, int], dict],
-             jour: date) -> List[int]:
-    """Composition proposée pour r. Les équipes de la journée (même championnat) sont servies par numéro croissant ;
-    une composition déjà faite (de cette journée, ou du même jour dans l'autre championnat) est gardée. Pour chaque
-    équipe : ses joueurs de la dernière rencontre, puis ses titulaires, ses remplaçants, les joueurs des équipes de
-    numéro supérieur (les meilleurs d'abord), les joueurs sans équipe, enfin ceux des équipes de numéro inférieur ;
-    jamais un joueur indisponible, brûlé pour l'équipe, déjà retenu, sans licence compétition, hors des points de la
-    division, ni plus de venus d'une équipe inférieure qu'en autorise la 2e journée. Les avertissements restent ceux de
-    controler()."""
-    e0 = ctx.equipes[r["equipe_id"]]
-    k, champ = r["journee"], e0["championnat"]
-    pris = set()
-    for x in ctx.rencontres.values():
-        if x["id"] != r["id"] and x["issue"] != "forfait_contre" and (x["journee"] == k or x["date"] == r["date"]):
-            pris.update(ctx.alignes(x["id"]))
-    journee = sorted((x for x in ctx.rencontres.values() if x["journee"] == k and x["issue"] not in ("exempt", "forfait_contre")
-                      and ctx.equipes[x["equipe_id"]]["championnat"] == champ
-                      and (x["id"] == r["id"] or not ctx.alignes(x["id"]))),
-                     key=lambda x: ctx.equipes[x["equipe_id"]]["numero"])
-    for x in journee:
-        e = ctx.equipes[x["equipe_id"]]
-        n = e["numero"]
-        avant = anterieures(ctx, x, jour)
-        habituels = set(derniers(ctx, e, k))
-        membres = ctx.membres[e["id"]]
-        pmin, pmax = vals("points_min", e["division"]), vals("points_max", e["division"])
-        maxi_j2 = vals("j2_max_4" if e["nb_joueurs"] <= 4 else "j2_max_6") if k == 2 else None
-
-        def groupe(j: int) -> int:
-            if j in habituels:
-                return 0
-            if j in membres:
-                return 1 if membres[j] else 2
-            sienne = ctx.equipe_de(j, champ)
-            return 3 if sienne and sienne["numero"] > n else 4 if sienne is None else 5
-
-        def possible(j: int) -> bool:
-            jj = joueurs[j]
-            if j in pris or not jj["actif"] or jj["type_licence"] in ("loisir", "non_licencie"):
-                return False
-            if (dispos.get((j, k)) or {}).get("statut") == "indispo":
-                return False
-            b = brule_en([p.numero for p in avant.get(j, [])], vals("brulage"))
-            if b is not None and n > b:
-                return False
-            pts = jj["points"]
-            return pts is None or not ((pmax is not None and pts > pmax) or (pmin is not None and pts < pmin))
-
-        candidats = sorted((j for j in joueurs if possible(j)),
-                           key=lambda j: (groupe(j), RANG_DISPO[(dispos.get((j, k)) or {}).get("statut")],
-                                          -(joueurs[j]["points"] or 0), joueurs[j]["nom"].lower(), j))
-        choisis: List[int] = []
-        venus = 0
-        for j in candidats:
-            if len(choisis) == e["nb_joueurs"]:
-                break
-            if maxi_j2 is not None and any(p.journee == 1 and p.numero < n for p in avant.get(j, [])):
-                if venus >= maxi_j2:
-                    continue
-                venus += 1
-            choisis.append(j)
-        choisis.sort(key=lambda j: (-(joueurs[j]["points"] or 0), j))
-        pris.update(choisis)
-        if x["id"] == r["id"]:
-            return choisis
-    return []
 
 
 # ---------------------------------------------------------------------------
@@ -482,8 +523,9 @@ def _marquer(cursor, cle_rappel: str) -> bool:
 
 
 def rappels() -> dict:
-    """Tâche quotidienne : dispos à donner à J-7 (puis J-3) aux joueurs des équipes qui n'ont pas répondu pour la
+    """Tâche quotidienne : dispos à donner à J-7 (puis J-3) aux joueurs du championnat qui n'ont pas répondu pour la
     journée ; la veille, rappel aux convoqués et au capitaine."""
+    import prevision  # qui importe ce module
     envoyes = {"rappels_dispos": 0, "rappels_veille": 0}
     jour = ent.aujourdhui()
     conn = get_db_connection()
@@ -505,13 +547,8 @@ def rappels() -> dict:
             etape = 7 if (date.fromisoformat(premiere) - jour).days >= 4 else 3
             if not _marquer(cursor, f"dispos{etape}:{club}:{saison}:{phase}:{journee}"):
                 continue
-            cursor.execute("""SELECT DISTINCT ej.joueur_id FROM equipe_joueurs ej JOIN equipes e ON e.id = ej.equipe_id
-                JOIN joueurs j ON j.id = ej.joueur_id
-                WHERE e.club_id = ? AND e.saison = ? AND e.phase = ? AND j.actif = 1 AND NOT EXISTS (
-                    SELECT 1 FROM disponibilites d WHERE d.joueur_id = ej.joueur_id AND d.saison = ? AND d.phase = ?
-                    AND d.journee = ?)""", (club, saison, phase, saison, phase, journee))
-            comptes = comptes_de(cursor, [x[0] for x in cursor.fetchall()])
             conn.commit()
+            comptes = comptes_de(cursor, prevision.sans_reponse(cursor, club, saison, phase, journee, jour, BUDGET_RAPPEL))
             if comptes:
                 push.diffuser(club, "championnat", "Disponibilités",
                               f"Donne tes dispos pour la J{journee} ({push.quand(date.fromisoformat(premiere))}).",

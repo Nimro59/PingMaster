@@ -1,5 +1,5 @@
 """Tâches quotidiennes du lot 7 : rappel la veille des événements où l'on vient, anonymisation des joueurs inactifs ;
-messages privés effacés après un an (lot 14).
+messages privés (lot 14) et discussions des matchs (lot 15) effacés après un an.
 
 Anonymisation (RGPD, décision de Gabriel du 09/11/2026) : une fiche sans licence depuis 3 saisons est anonymisée, jamais
 supprimée (présences, compositions et résultats de tournoi y font référence). La saison de la désactivation compte :
@@ -15,7 +15,7 @@ from database import get_db_connection, rows
 from fftt import saison_de
 
 SAISONS = 3
-GARDE_PRIVES = timedelta(days=365)
+GARDE_MESSAGES = timedelta(days=365)
 ANONYME = ("Ancien", "Licencié")
 # Ce qui ne sert qu'à la personne : effacé ; présences, compositions, tournois et passagers restent, anonymes
 EFFACES = ("points_historique", "utilisateur_joueurs", "joueur_groupes", "officiels", "droit_image", "dossiers",
@@ -48,14 +48,15 @@ def rappels_agenda(jour: Optional[date] = None) -> int:
     return envoyes
 
 
-def purger_prives(jour: Optional[date] = None) -> int:
-    """Efface les messages privés de plus d'un an."""
-    limite = f"{(jour or ent.aujourdhui()) - GARDE_PRIVES} 00:00:00"
+def purger_messages(jour: Optional[date] = None) -> int:
+    """Efface les messages de plus d'un an des conversations privées et des discussions de match ; les canaux gardent les
+    leurs."""
+    limite = f"{(jour or ent.aujourdhui()) - GARDE_MESSAGES} 00:00:00"
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM messages WHERE date < ? AND canal_id IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL)",
-                       (limite,))
+        cursor.execute("DELETE FROM messages WHERE date < ? AND canal_id IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL "
+                       "OR code LIKE ? OR code LIKE ?)", (limite, "match:%", "journee:%"))
         n = cursor.rowcount
         conn.commit()
     finally:

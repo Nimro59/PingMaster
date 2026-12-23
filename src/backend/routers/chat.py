@@ -1,5 +1,5 @@
-"""Messagerie du club : canaux (lot 7), messages privés entre adultes (lot 14 ; règles dans canaux.py). /chat reste le canal
-Général des versions précédentes de l'application."""
+"""Messagerie du club : canaux (lot 7), messages privés entre adultes (lot 14), discussions des matchs et des journées (lot 15) ;
+règles dans canaux.py. /chat reste le canal Général des versions précédentes de l'application."""
 from typing import Annotated, List, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
@@ -51,15 +51,15 @@ def _message(m: dict) -> dict:
 def _suivi(cursor, u: dict, c: dict) -> bool:
     cursor.execute("SELECT suivi FROM canal_etats WHERE utilisateur_id = ? AND canal_id = ?", (u["id"], c["id"]))
     r = cursor.fetchone()
-    return can.suivi_defaut(c["code"]) if r is None or r[0] is None else bool(r[0])
+    return can.suivi_defaut(c) if r is None or r[0] is None else bool(r[0])
 
 
 def _canal(conn, u: dict, canal_id: int) -> dict:
     """Canal ouvert que voit le compte (404 sinon : un canal invisible n'existe pas pour lui)."""
     cursor = conn.cursor()
     vus = can.visibles(cursor, u)
+    c = next((x for x in vus if x["id"] == canal_id), None) or can.par_id(cursor, u, canal_id)
     conn.commit()
-    c = next((x for x in vus if x["id"] == canal_id), None)
     if c is None:
         raise HTTPException(status_code=404, detail=INTROUVABLE)
     return c
@@ -126,23 +126,41 @@ def _resumes(cursor, u: dict, canaux: List[dict]) -> List[dict]:
                        f"({', '.join('?' * len(ids))}) GROUP BY canal_id)", tuple(ids))
         derniers = {m["canal_id"]: m for m in rows(cursor)}
     return [{"id": c["id"], "code": c["code"], "type": c["type"], "nom": c["nom"], "non_lus": nl.get(c["id"], 0),
-             "suivi": choix.get(c["id"], can.suivi_defaut(c["code"])), "epingler": c["epingler"],
+             "suivi": choix.get(c["id"], can.suivi_defaut(c)), "epingler": c["epingler"],
              "dernier": {"id": d["id"], "auteur": d["auteur"], "contenu": d["contenu"][:EXTRAIT], "date": d["date"]}
-             if (d := derniers.get(c["id"])) else None} for c in canaux]
+             if (d := derniers.get(c["id"])) else None, **({"match": c["match"]} if "match" in c else {})} for c in canaux]
 
 
 # ---------------------------------------------------------------------------
 # Canaux
 # ---------------------------------------------------------------------------
 @router.get("/canaux")
-def lister_canaux(u: dict = Depends(utilisateur_courant)):
-    """Canaux ouverts que voit le compte (conversations privées à part : /prives)."""
+def lister_canaux(matchs: bool = False, u: dict = Depends(utilisateur_courant)):
+    """Canaux ouverts que voit le compte (conversations privées à part : /prives). matchs : aussi les discussions des matchs
+    et des journées proches, que les versions précédentes de l'app ne savent pas afficher ; celles où l'on ne joue pas
+    (bureau) n'y sont que si quelqu'un y a écrit."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        vus = can.visibles(cursor, u)
+        vus = [c for c in can.visibles(cursor, u) if c["type"] != "prive"]
+        proches = can.du_moment(cursor, u) if matchs else []
         conn.commit()
-        return _resumes(cursor, u, [c for c in vus if c["type"] != "prive"])
+        res = _resumes(cursor, u, vus + proches)
+        return res[:len(vus)] + [r for r, c in zip(res[len(vus):], proches) if c["direct"] or r["dernier"]]
+    finally:
+        conn.close()
+
+
+@router.get("/rencontres/{rencontre_id}/discussions")
+def lire_discussions(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
+    """Discussion du match, puis de sa journée : joueurs de l'équipe et convoqués (et leurs parents), capitaine, bureau ; pour
+    la journée, ceux de toutes les équipes. Vide si le compte n'en voit aucune."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        vus = can.de_la_rencontre(cursor, u, rencontre_id)
+        conn.commit()
+        return _resumes(cursor, u, vus)
     finally:
         conn.close()
 
@@ -169,7 +187,8 @@ def lire_canal(canal_id: int, avant: Optional[int] = Query(None, ge=1), u: dict 
     finally:
         conn.close()
     return {"canal": {"id": c["id"], "code": c["code"], "type": c["type"], "nom": c["nom"], "suivi": suivi,
-                      "epingler": c["epingler"], "moderer": a_le_role(u, "bureau") and not prive, **prive},
+                      "epingler": c["epingler"], "moderer": a_le_role(u, "bureau") and not prive, **prive,
+                      **({"match": c["match"]} if "match" in c else {})},
             "messages": [_message(m) for m in msgs], "epingles": [_message(m) for m in epingles],
             "plus": len(msgs) == PAGE}
 
