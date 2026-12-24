@@ -33,6 +33,7 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         vus = canaux.visibles(cursor, u)
         messages = sum(canaux.non_lus(cursor, u, [c["id"] for c in vus]).values())
         matchs = canaux.non_lus_matchs(cursor, u)
+        canaux.marquer_recus(cursor, u)
         conn.commit()
         annonces = vestiaire.nouveaux(cursor, u)
         a_voter = sondages.a_repondre(cursor, u)

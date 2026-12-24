@@ -100,6 +100,12 @@ function Body({ vue, reload }: { vue: ChampVue; reload: () => void }) {
             onPress={() => router.push('/prevision')}
           />
           <Row
+            icon="people-outline"
+            label="Doubles conseillés"
+            sub="Les paires qui ont le plus de chances"
+            onPress={() => router.push('/doubles')}
+          />
+          <Row
             icon="hand-left-outline"
             label="Qui est disponible ?"
             sub="Les réponses de tous, et la relance"
@@ -145,6 +151,12 @@ function Body({ vue, reload }: { vue: ChampVue; reload: () => void }) {
           label="Bilan individuel"
           sub="Victoires, défaites et performances de chacun"
           onPress={() => router.push('/public/bilan')}
+        />
+        <Row
+          icon="people-outline"
+          label="Bilan des doubles"
+          sub="Les paires qui gagnent, joueur par joueur"
+          onPress={() => router.push('/public/doubles')}
         />
       </Group>
 

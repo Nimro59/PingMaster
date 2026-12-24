@@ -4,6 +4,7 @@ import { api, errMsg, errStatus, useApi, useFocused } from '@/hooks/useApi';
 import { useRefresh } from '@/hooks/useStats';
 import type {
   AdversaireFFTT,
+  BilanDoubles,
   BilanFFTT,
   ClubFFTT,
   CriteriumFFTT,
@@ -15,6 +16,7 @@ import type {
   FicheFFTT,
   GeneralCritFFTT,
   JoueursFFTT,
+  LectureFFTT,
   PouleFFTT,
   TourCritFFTT,
 } from '@/types';
@@ -98,8 +100,8 @@ export const useEquipesFFTT = () => usePublic<EquipesFFTT>('/public/equipes');
 export const useCriteriumFFTT = () => usePublic<CriteriumFFTT>('/public/criterium');
 
 // The server reads the match sheets a few seconds at a time: asked again while some are missing and more come in.
-export function useBilanFFTT() {
-  const res = usePublic<BilanFFTT>('/public/equipes/bilan');
+function useLecture<T extends Pick<LectureFFTT, 'incomplet' | 'lues'>>(path: string) {
+  const res = usePublic<T>(path);
   const { liste, run } = res;
   const vues = useRef(-1);
 
@@ -116,6 +118,9 @@ export function useBilanFFTT() {
 
   return { ...res, refresh };
 }
+
+export const useBilanFFTT = () => useLecture<BilanFFTT>('/public/equipes/bilan');
+export const useDoublesFFTT = () => useLecture<BilanDoubles>('/public/equipes/doubles');
 
 // cle: "<FFTT team id>-<poule id>"; renc: FFTT id of a played match of the club.
 const isCle = (cle?: string) => !!cle && /^\d{1,9}-\d{1,9}$/.test(cle);

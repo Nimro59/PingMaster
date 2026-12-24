@@ -2,11 +2,14 @@
 import re
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
 import mdp as politique
 import protections
+import push
+import qualites
+import salons
 from canaux import effacer_prives
 from comptes import admins_actifs, compte, profil
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one
@@ -45,6 +48,7 @@ class ProfilModel(BaseModel):
     telephone: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=25)]] = None
     annuaire: Optional[bool] = None
     prive: Optional[bool] = None
+    lecture: Optional[bool] = None
 
 
 class MdpModel(BaseModel):
@@ -170,7 +174,7 @@ def lire_moi(u: dict = Depends(utilisateur_courant)):
 @router.patch("/moi")
 def modifier_moi(data: ProfilModel, u: dict = Depends(utilisateur_courant)):
     """Téléphone et annuaire (lot 7) : le numéro n'est visible des autres membres que si annuaire est vrai. prive : accepte
-    les messages privés (lot 14)."""
+    les messages privés (lot 14) ; lecture : confirmations de lecture des messages (lot 16)."""
     champs = {k: getattr(data, k) for k in ("prenom", "nom") if getattr(data, k) is not None}
     if data.telephone is not None:
         tel = " ".join(data.telephone.split())
@@ -184,8 +188,9 @@ def modifier_moi(data: ProfilModel, u: dict = Depends(utilisateur_courant)):
         champs["annuaire"] = int(data.annuaire)
     if not telephone:
         champs["annuaire"] = 0
-    if data.prive is not None:
-        champs["prive"] = int(data.prive)
+    for k in ("prive", "lecture"):
+        if getattr(data, k) is not None:
+            champs[k] = int(getattr(data, k))
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -240,9 +245,9 @@ def deconnecter_ailleurs(request: Request, u: dict = Depends(utilisateur_courant
 
 
 @router.post("/moi/joueurs")
-def demander_rattachements(data: RattachementModel, u: dict = Depends(utilisateur_courant)):
-    """Rattache le compte à des licenciés (soi, ses enfants) : à valider par le bureau,
-    sauf si le demandeur est lui-même du bureau. Tout ou rien."""
+def demander_rattachements(data: RattachementModel, taches: BackgroundTasks, u: dict = Depends(utilisateur_courant)):
+    """Rattache le compte à des licenciés (soi, ses enfants) : à valider par le bureau, qui en est prévenu, sauf si le demandeur
+    en fait partie. Tout ou rien."""
     statut = "valide" if a_le_role(u, "bureau") else "en_attente"
     valide_par = u["id"] if statut == "valide" else None
     valide_le = "CURRENT_TIMESTAMP" if valide_par else "NULL"
@@ -294,6 +299,11 @@ def demander_rattachements(data: RattachementModel, u: dict = Depends(utilisateu
                     (u["id"], d.joueur_id, d.lien, statut, valide_par),
                 )
         conn.commit()
+        if statut == "en_attente" and push.DEMANDE.prendre(u["id"]):
+            n = len(data.joueurs)
+            push.notifier(taches, u["club_id"], "affiliations", "Rattachement à valider",
+                          f"{push.nom_court(u['prenom'], u['nom'])} demande à être relié à {n} licencié{'s' if n > 1 else ''}.",
+                          "/admin", comptes=qualites.comptes(cursor, u["club_id"], "bureau"), tag=f"rattachement-{u['id']}")
         return profil(cursor, u)
     finally:
         conn.close()
@@ -315,9 +325,9 @@ def retirer_rattachement(lien_id: int, u: dict = Depends(utilisateur_courant)):
 
 @router.delete("/moi")
 def supprimer_compte(data: SuppressionModel, request: Request, u: dict = Depends(utilisateur_courant)):
-    """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réponses aux événements, votes,
-    directs et conversations privées effacés ; messages des canaux, annonces et événements anonymisés. Les fiches licenciés
-    restent (données du club)."""
+    """Suppression du compte (RGPD) : rattachements, appareils, préférences, lectures, réactions, réponses aux événements, votes,
+    directs et conversations privées effacés ; messages des canaux et des groupes, annonces et événements anonymisés. Les fiches
+    licenciés restent (données du club)."""
     confirmer_mdp(request, u, data.mdp, "suppression du compte")
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -333,7 +343,8 @@ def supprimer_compte(data: SuppressionModel, request: Request, u: dict = Depends
         cursor.execute("DELETE FROM appareils WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM preferences_notif WHERE utilisateur_id = ?", (u["id"],))
         effacer_prives(cursor, u["id"])
-        for table in ("canal_etats", "reponses_evenement", "sondage_votes"):
+        salons.quitter_tous(cursor, u["id"])
+        for table in ("canal_etats", "reactions", "reponses_evenement", "sondage_votes"):
             cursor.execute(f"DELETE FROM {table} WHERE utilisateur_id = ?", (u["id"],))
         cursor.execute("DELETE FROM lives WHERE compte_id = ?", (u["id"],))
         cursor.execute("UPDATE evenements SET auteur_id = NULL WHERE auteur_id = ?", (u["id"],))

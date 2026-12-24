@@ -36,9 +36,9 @@ export function PhotoGrid({ photos, onRemoved }: Props) {
   );
 }
 
-type ViewerProps = { photos: Photo[]; start: number | null; onClose: () => void; onRemoved?: () => void };
+export type ViewerProps = { photos: Photo[]; start: number | null; onClose: () => void; onRemoved?: () => void };
 
-function Viewer({ photos, start, onClose, onRemoved }: ViewerProps) {
+export function Viewer({ photos, start, onClose, onRemoved }: ViewerProps) {
   const { width, height } = useWindowDimensions();
   const [i, setI] = useState(0);
   const cur = photos[i] ?? photos[0];

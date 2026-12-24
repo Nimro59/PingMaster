@@ -5,11 +5,17 @@ import { Badge } from '@/components/ui/Badge';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { CANAL, matchQuand } from '@/hooks/useCanaux';
 import type { Canal } from '@/types';
-import { ago, nomEquipe } from '@/utils/fmt';
+import { nomEquipe, quandCourt } from '@/utils/fmt';
 
 const SIZE = 44;
 
 type Props = { c: Canal; moi?: string; onPress: () => void };
+
+// « Loïc : On part à quelle heure ? »; alone when it is the other one of a private conversation, or the news of a group.
+const apercu = (d: NonNullable<Canal['dernier']>, moi: string | undefined, isDuo: boolean) => {
+  const qui = d.auteur === moi ? 'Toi' : isDuo ? '' : d.auteur.split(' ')[0];
+  return `${qui ? `${qui} : ` : ''}${d.contenu.replace(/\s+/g, ' ')}`;
+};
 
 // moi: « Prénom Nom » of this account, so that my own last message reads « Toi : … ».
 export function CanalRow({ c, moi, onPress }: Props) {
@@ -30,11 +36,11 @@ export function CanalRow({ c, moi, onPress }: Props) {
             {nomEquipe(c.nom)}
           </Text>
           {!c.suivi && <Ionicons name="notifications-off-outline" size={14} color={C.textMuted} accessibilityLabel="Sans notification" />}
-          {!!d && <Text style={[txt.sub, txt.num]}>{ago(d.date)}</Text>}
+          {!!d && <Text style={[txt.sub, txt.num]}>{quandCourt(d.date)}</Text>}
         </View>
         <View style={[gs.row, s.top]}>
           <Text style={[txt.sub, gs.fill, isNew && s.unread]} numberOfLines={1}>
-            {d ? `${d.auteur === moi ? 'Toi' : d.auteur.split(' ')[0]} : ${d.contenu}` : c.match ? matchQuand(c.match) : CANAL[c.type].sub}
+            {d ? apercu(d, moi, c.type === 'prive') : c.match ? matchQuand(c.match) : CANAL[c.type].sub}
           </Text>
           {isNew && <Badge label={c.non_lus > 99 ? '99+' : c.non_lus} tone="live" />}
         </View>

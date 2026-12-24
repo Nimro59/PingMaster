@@ -1,5 +1,5 @@
 """Tâches quotidiennes du lot 7 : rappel la veille des événements où l'on vient, anonymisation des joueurs inactifs ;
-messages privés (lot 14) et discussions des matchs (lot 15) effacés après un an.
+messages privés (lot 14), discussions des matchs (lot 15) et groupes (lot 16) effacés après un an.
 
 Anonymisation (RGPD, décision de Gabriel du 09/11/2026) : une fiche sans licence depuis 3 saisons est anonymisée, jamais
 supprimée (présences, compositions et résultats de tournoi y font référence). La saison de la désactivation compte :
@@ -8,6 +8,7 @@ un joueur absent de l'import de septembre 2026 est anonymisé le 1er juillet 202
 from datetime import date, timedelta
 from typing import List, Optional
 
+import canaux
 import entrainements as ent
 import push
 from championnat import _marquer
@@ -49,15 +50,14 @@ def rappels_agenda(jour: Optional[date] = None) -> int:
 
 
 def purger_messages(jour: Optional[date] = None) -> int:
-    """Efface les messages de plus d'un an des conversations privées et des discussions de match ; les canaux gardent les
-    leurs."""
+    """Efface les messages de plus d'un an des conversations privées, des groupes et des discussions de match ; les canaux
+    gardent les leurs."""
     limite = f"{(jour or ent.aujourdhui()) - GARDE_MESSAGES} 00:00:00"
     conn = get_db_connection()
     try:
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM messages WHERE date < ? AND canal_id IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL "
-                       "OR code LIKE ? OR code LIKE ?)", (limite, "match:%", "journee:%"))
-        n = cursor.rowcount
+        n = canaux.effacer_messages(conn.cursor(), "date < ? AND canal_id IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL "
+                                                   "OR code LIKE ? OR code LIKE ? OR code LIKE ?)",
+                                    (limite, "match:%", "journee:%", "salon:%"))
         conn.commit()
     finally:
         conn.close()

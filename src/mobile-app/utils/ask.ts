@@ -1,4 +1,4 @@
-import { Alert, Platform, Share } from 'react-native';
+import { Alert, Clipboard, Platform, Share, ToastAndroid } from 'react-native';
 
 // react-native-web turns Alert.alert into a no-op, so the web build falls back to the browser dialogs.
 const isWeb = Platform.OS === 'web';
@@ -30,6 +30,18 @@ export async function shareLink(title: string, url: string) {
   } catch {
     tell(title, url);
   }
+}
+
+// React Native's own clipboard: marked as leaving the core one day, but in every installed APK. expo-clipboard, a native module,
+// would need a new one.
+export async function copyText(text: string) {
+  try {
+    if (isWeb) await navigator.clipboard.writeText(text);
+    else Clipboard.setString(text);
+  } catch {
+    return tell('Texte à recopier', text);
+  }
+  if (Platform.OS === 'android') ToastAndroid.show('Message copié', ToastAndroid.SHORT);
 }
 
 // Web only: the address, ready to paste in another browser.

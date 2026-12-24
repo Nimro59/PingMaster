@@ -28,6 +28,7 @@ import equipes_fftt as ef
 import feuille
 import prevision
 import push
+import qualites
 import smartping
 from comptes import joueurs_rattaches
 from database import INTEGRITY_ERRORS, get_db_connection, insert, one, rows
@@ -966,7 +967,7 @@ def composer(rencontre_id: int, data: CompoModel, taches: BackgroundTasks, u: di
 
 @router.post("/rencontres/{rencontre_id}/reponse")
 def repondre(rencontre_id: int, data: ReponseModel, taches: BackgroundTasks, u: dict = Depends(utilisateur_courant)):
-    """Le convoqué (ou son parent) confirme ou décline ; un refus prévient le capitaine."""
+    """Le convoqué (ou son parent) confirme ou décline ; un refus prévient le capitaine et le bureau."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -983,11 +984,12 @@ def repondre(rencontre_id: int, data: ReponseModel, taches: BackgroundTasks, u: 
         cursor.execute("UPDATE compositions SET statut = ?, repondu_le = ? WHERE rencontre_id = ? AND joueur_id = ?",
                        (data.statut, push.horodatage(), r["id"], data.joueur_id))
         conn.commit()
-        cap = e["capitaine_id"]
-        if data.statut == "decline" and c["statut"] != "decline" and cap and cap != u["id"]:
-            push.notifier(taches, u["club_id"], "championnat", f"Refus : {e['nom']}",
+        if data.statut == "decline" and c["statut"] != "decline":
+            comptes = {*qualites.comptes(cursor, u["club_id"], "bureau"), e["capitaine_id"]} - {None}
+            push.notifier(taches, u["club_id"], "organisation", f"Refus : {e['nom']}",
                           f"{push.nom_court(c['prenom'], c['nom'])} ne pourra pas jouer la J{r['journee']} contre "
-                          f"{r['adversaire']}.", f"/rencontre/{r['id']}", comptes=[cap], tag=f"rencontre-{r['id']}")
+                          f"{r['adversaire']}.", f"/rencontre/{r['id']}", comptes=comptes, sauf=(u["id"],),
+                          tag=f"rencontre-{r['id']}")
     finally:
         conn.close()
     return {"joueur_id": data.joueur_id, "statut": data.statut}
@@ -1373,7 +1375,8 @@ def importer_calendrier(fichier: UploadFile = File(...), saison: Optional[str] =
 @router.post("/championnat/fftt")
 def synchroniser_fftt(taches: BackgroundTasks, simulation: bool = True, u: dict = Depends(exiger("bureau"))):
     """Équipes et calendrier de la saison d'après la FFTT (equipes_fftt.synchroniser) : aperçu, puis application ; la
-    tâche quotidienne fait de même chaque soir. Convoqués prévenus d'un changement de date ou d'heure."""
+    tâche quotidienne fait de même chaque soir. Convoqués prévenus d'un changement de date ou d'heure ; capitaines et bureau,
+    des rencontres ajoutées ou déplacées."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
@@ -1387,10 +1390,12 @@ def synchroniser_fftt(taches: BackgroundTasks, simulation: bool = True, u: dict 
             for comptes, titre, corps, rid in ef.prevenir(cursor, u["club_id"], res["changees"]):
                 push.notifier(taches, u["club_id"], "championnat", titre, corps, f"/rencontre/{rid}", comptes=comptes,
                               sauf=(u["id"],), tag=f"rencontre-{rid}")
+            for a in ef.avis_calendrier(cursor, u["club_id"], res):
+                push.notifier(taches, u["club_id"], "organisation", a.titre, a.corps, a.lien, comptes=a.comptes,
+                              sauf=(u["id"],), tag=a.tag)
     finally:
         conn.close()
-    res.pop("changees")
-    return {"simulation": simulation, **res}
+    return {"simulation": simulation, **{k: v for k, v in res.items() if k not in ("changees", "deplacees")}}
 
 
 # ---------------------------------------------------------------------------

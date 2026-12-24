@@ -1,20 +1,22 @@
-"""Notifications push : appareils (jetons Expo des téléphones Android, abonnements Web Push des navigateurs),
-préférences par catégorie, notification d'essai.
+"""Notifications push : appareils (jetons Expo des téléphones Android, abonnements Web Push des navigateurs), préférences par
+rôle, par catégorie et par canal, notification d'essai.
 
 Jeton et abonnement ne sont jamais renvoyés ni écrits dans le journal. Présence, longueur et format sont vérifiés
 dans les routes : une erreur 422 de pydantic recopierait dans la réponse le corps reçu, jeton compris.
 """
 import json
 import re
-from typing import Any, Optional
+from typing import Any, List, Optional, Set
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StrictBool
 
+import canaux
 import push
+import qualites
 from database import get_db_connection
-from securite import a_le_role, adresse_ip, utilisateur_courant
+from securite import adresse_ip, utilisateur_courant
 
 router = APIRouter()
 
@@ -35,6 +37,7 @@ class AppareilModel(BaseModel):
     token: Optional[str] = None
     plateforme: Optional[str] = None
     cles: Any = None
+    bandeau: Any = None
 
 
 class RetraitModel(BaseModel):
@@ -46,12 +49,28 @@ class PrefModel(BaseModel):
 
 
 def _pref(cat: push.Categorie, active: bool) -> dict:
-    return {"categorie": cat.code, "libelle": cat.libelle, "active": active}
+    return {"categorie": cat.code, "libelle": cat.libelle, "detail": cat.detail, "active": active}
 
 
-def _categories(u: dict):
-    """Catégories que ce compte voit et règle (les alertes de sécurité : admins seulement)."""
-    return [c for c in push.CATEGORIES if a_le_role(u, c.role)]
+def _siennes(cursor, u: dict) -> Set[str]:
+    return qualites.du_club(cursor, u["club_id"]).get(u["id"], set())
+
+
+def _categories(siennes: Set[str]) -> List[push.Categorie]:
+    """Catégories qu'un compte voit et règle : celles de ses rôles, et celles qui sont à tout le monde."""
+    return [c for c in push.CATEGORIES if not c.qualites or siennes & set(c.qualites)]
+
+
+def _preferences(cursor, u: dict, siennes: Set[str]) -> List[dict]:
+    cats = _categories(siennes)
+    actives = push.actives(cursor, {u["id"]: siennes}, cats)[u["id"]]
+    return [_pref(c, c.code in actives) for c in cats]
+
+
+def _ecrire(cursor, utilisateur_id: int, code: str, active: bool):
+    cursor.execute("INSERT INTO preferences_notif (utilisateur_id, categorie, active) VALUES (?, ?, ?) "
+                   "ON CONFLICT (utilisateur_id, categorie) DO UPDATE SET active = excluded.active",
+                   (utilisateur_id, code, int(active)))
 
 
 def _connu(token: Optional[str]) -> bool:
@@ -85,8 +104,9 @@ def cle_web(u: dict = Depends(utilisateur_courant)):
 @router.post("/moi/appareils")
 def enregistrer_appareil(data: AppareilModel, u: dict = Depends(utilisateur_courant)):
     """Enregistre ou rafraîchit ce téléphone (jeton Expo) ou ce navigateur (abonnement Web Push). Un appareil déjà
-    connu passe au compte connecté (autre compte sur le même appareil), avec la version de sa session.
-    10 appareils au plus par compte : les plus anciens sont effacés."""
+    connu passe au compte connecté (autre compte sur le même appareil), avec la version de sa session. bandeau : l'application
+    a créé le canal Android « conversations » (absent : version précédente). 10 appareils au plus par compte : les plus anciens
+    sont effacés."""
     forme = {"android": JETON, "web": WEB}.get(data.plateforme or "")
     if data.token is None or len(data.token) > MAX_JETON or not (forme or JETON).fullmatch(data.token):
         raise HTTPException(status_code=422, detail=INVALIDE)
@@ -102,11 +122,11 @@ def enregistrer_appareil(data: AppareilModel, u: dict = Depends(utilisateur_cour
     cursor = conn.cursor()
     try:
         cursor.execute(
-            "INSERT INTO appareils (utilisateur_id, expo_token, plateforme, cles, version, actif, cree_le, maj_le) "
-            "VALUES (?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT (expo_token) DO UPDATE SET "
+            "INSERT INTO appareils (utilisateur_id, expo_token, plateforme, cles, version, bandeau, actif, cree_le, maj_le) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT (expo_token) DO UPDATE SET "
             "utilisateur_id = excluded.utilisateur_id, plateforme = excluded.plateforme, cles = excluded.cles, "
-            "version = excluded.version, actif = 1, maj_le = excluded.maj_le",
-            (u["id"], data.token, data.plateforme, cles, u["jeton_version"], t, t),
+            "version = excluded.version, bandeau = excluded.bandeau, actif = 1, maj_le = excluded.maj_le",
+            (u["id"], data.token, data.plateforme, cles, u["jeton_version"], int(data.bandeau is True), t, t),
         )
         cursor.execute("SELECT id FROM appareils WHERE utilisateur_id = ? ORDER BY maj_le DESC, id DESC", (u["id"],))
         push.effacer_appareils(cursor, [r[0] for r in cursor.fetchall()][MAX_APPAREILS:])
@@ -142,25 +162,64 @@ def lire_preferences(u: dict = Depends(utilisateur_courant)):
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT categorie, active FROM preferences_notif WHERE utilisateur_id = ?", (u["id"],))
-        choix = {r[0]: bool(r[1]) for r in cursor.fetchall()}
+        return _preferences(cursor, u, _siennes(cursor, u))
     finally:
         conn.close()
-    return [_pref(c, choix.get(c.code, c.defaut)) for c in _categories(u)]
+
+
+def _reglages(conn, u: dict) -> dict:
+    cursor = conn.cursor()
+    siennes = _siennes(cursor, u)
+    coupees = qualites.coupees(cursor, [u["id"]]).get(u["id"], set())
+    vus = [c for c in canaux.visibles(cursor, u) if c["type"] not in canaux.ENTRE_NOUS]
+    suivis = canaux.suivis(cursor, u, vus)
+    conn.commit()
+    return {"roles": [{**q._asdict(), "active": q.code not in coupees} for q in qualites.QUALITES if q.code in siennes],
+            "categories": _preferences(cursor, u, siennes),
+            "canaux": [{"id": c["id"], "nom": c["nom"], "type": c["type"], "suivi": suivis[c["id"]]} for c in vus]}
+
+
+@router.get("/moi/notifications/roles")
+def lire_reglages(u: dict = Depends(utilisateur_courant)):
+    """Ce que le compte reçoit : pour chacun de ses rôles, pour chaque catégorie et pour chaque canal du club."""
+    conn = get_db_connection()
+    try:
+        return _reglages(conn, u)
+    finally:
+        conn.close()
+
+
+@router.put("/moi/notifications/roles/{code}")
+def modifier_role(code: str, data: PrefModel, u: dict = Depends(utilisateur_courant)):
+    """Coupe ou rétablit tout ce qui vient d'un de ses rôles : les choix précis faits pour ses catégories et ses canaux
+    s'effacent (« Bureau seulement » : on coupe les autres rôles)."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        if code not in _siennes(cursor, u):
+            raise HTTPException(status_code=404, detail="Rôle inconnu.")
+        vus = [c["id"] for c in (*canaux.visibles(cursor, u), *canaux.du_moment(cursor, u)) if code in c["titres"]]
+        _ecrire(cursor, u["id"], f"{qualites.COUPE}{code}", data.active)
+        for c in push.CATEGORIES:
+            if code in c.qualites:
+                cursor.execute("DELETE FROM preferences_notif WHERE utilisateur_id = ? AND categorie = ?", (u["id"], c.code))
+        for canal_id in vus:
+            cursor.execute("UPDATE canal_etats SET suivi = NULL WHERE utilisateur_id = ? AND canal_id = ?", (u["id"], canal_id))
+        conn.commit()
+        return _reglages(conn, u)
+    finally:
+        conn.close()
 
 
 @router.put("/moi/notifications/{categorie}")
 def modifier_preference(categorie: str, data: PrefModel, u: dict = Depends(utilisateur_courant)):
-    cat = next((c for c in _categories(u) if c.code == categorie), None)
-    if cat is None:
-        raise HTTPException(status_code=404, detail="Catégorie inconnue.")
     conn = get_db_connection()
+    cursor = conn.cursor()
     try:
-        conn.cursor().execute(
-            "INSERT INTO preferences_notif (utilisateur_id, categorie, active) VALUES (?, ?, ?) "
-            "ON CONFLICT (utilisateur_id, categorie) DO UPDATE SET active = excluded.active",
-            (u["id"], cat.code, int(data.active)),
-        )
+        cat = next((c for c in _categories(_siennes(cursor, u)) if c.code == categorie), None)
+        if cat is None:
+            raise HTTPException(status_code=404, detail="Catégorie inconnue.")
+        _ecrire(cursor, u["id"], cat.code, data.active)
         conn.commit()
     finally:
         conn.close()

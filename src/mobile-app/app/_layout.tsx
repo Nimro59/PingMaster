@@ -104,6 +104,7 @@ function RootStack() {
         <Stack.Screen name="agenda" />
         <Stack.Screen name="chat" />
         <Stack.Screen name="canal/[id]" />
+        <Stack.Screen name="canal/infos/[id]" />
         <Stack.Screen name="annuaire" />
         <Stack.Screen name="documents" />
         <Stack.Screen name="dossiers" />
@@ -133,6 +134,7 @@ function RootStack() {
         <Stack.Screen name="brulage" />
         <Stack.Screen name="disponibles" />
         <Stack.Screen name="prevision" />
+        <Stack.Screen name="doubles" />
       </Stack.Protected>
       <Stack.Protected guard={isAuth}>
         <Stack.Screen name="mdp" />
@@ -152,6 +154,7 @@ function RootStack() {
       <Stack.Screen name="public/equipe/[id]" />
       <Stack.Screen name="public/adversaire/[id]" />
       <Stack.Screen name="public/bilan" />
+      <Stack.Screen name="public/doubles" />
       <Stack.Screen name="public/duel" />
       <Stack.Screen name="public/rencontre/[id]" />
       <Stack.Screen name="public/criterium" />

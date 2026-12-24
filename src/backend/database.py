@@ -995,6 +995,43 @@ def _disponibilites(cursor):
     ajouter_colonne(cursor, "disponibilites", "voiture INTEGER DEFAULT 0")
 
 
+def _lectures(cursor):
+    """Lot 16 : messages reçus (identifiant du dernier que l'application du compte a reçu) et confirmations de lecture ; les
+    messages privés ont leur propre catégorie de notifications, avec le choix fait pour les canaux."""
+    ajouter_colonne(cursor, "utilisateurs", "messages_recus INTEGER")
+    ajouter_colonne(cursor, "utilisateurs", "lecture INTEGER DEFAULT 1")
+    cursor.execute("""INSERT INTO preferences_notif (utilisateur_id, categorie, active)
+        SELECT utilisateur_id, 'prives', active FROM preferences_notif WHERE categorie = 'messages'
+        ON CONFLICT (utilisateur_id, categorie) DO NOTHING""")
+
+
+def _messagerie(cursor):
+    """Lot 16 : un message peut répondre à un autre (reponse_a), être modifié ou transféré, ou annoncer un changement du groupe
+    (systeme) ; cle : identifiant donné par l'application, pour qu'un envoi répété après une coupure ne le double pas. Un emoji
+    au plus par personne et par message. Groupes créés par les membres : des canaux de code « salon:… », ouverts à leurs seuls
+    membres ; gere : peut renommer, ajouter, retirer ; depuis : dernier message d'avant son arrivée, qu'il ne voit pas.
+    appareils.bandeau : son application a le canal Android « conversations », dont les messages s'affichent en haut de l'écran."""
+    ajouter_colonne(cursor, "appareils", "bandeau INTEGER DEFAULT 0")
+    for colonne in ("reponse_a INTEGER", "modifie_le TEXT", "transfere INTEGER DEFAULT 0", "systeme INTEGER DEFAULT 0", "cle TEXT"):
+        ajouter_colonne(cursor, "messages", colonne)
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_cle ON messages(auteur_id, cle)")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS reactions (
+        message_id INTEGER NOT NULL,
+        utilisateur_id INTEGER NOT NULL,
+        emoji TEXT NOT NULL,
+        le TEXT NOT NULL,
+        PRIMARY KEY (message_id, utilisateur_id)
+    )""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS salon_membres (
+        canal_id INTEGER NOT NULL,
+        utilisateur_id INTEGER NOT NULL,
+        gere INTEGER DEFAULT 0,
+        depuis INTEGER NOT NULL DEFAULT 0,
+        le TEXT NOT NULL,
+        PRIMARY KEY (canal_id, utilisateur_id)
+    )""")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -1024,6 +1061,8 @@ MIGRATIONS = [
     (13, "fftt", _fftt),
     (14, "messages_prives", _messages_prives),
     (15, "disponibilites", _disponibilites),
+    (16, "lectures", _lectures),
+    (17, "messagerie", _messagerie),
 ]
 
 

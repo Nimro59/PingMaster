@@ -24,20 +24,22 @@ TABLES = ("club", "utilisateurs", "joueurs", "utilisateur_joueurs", "preferences
           "groupes", "joueur_groupes", "creneaux", "fermetures", "seances", "presences",
           "equipes", "equipe_joueurs", "rencontres", "disponibilites", "compositions", "covoiturages", "passagers",
           "officiels", "regles", "matchs", "tournois", "participants_tournoi", "matchs_tournoi",
-          "posts", "evenements", "reponses_evenement", "canaux", "canal_etats", "messages", "documents", "photos",
+          "posts", "evenements", "reponses_evenement", "canaux", "canal_etats", "messages", "reactions", "documents", "photos",
           "droit_image", "dossiers", "tenues", "sondages", "sondage_options", "sondage_votes", "signalements")
 # Jetons d'envoi, journal, données de la FFTT (24 h au plus), états d'un jour ou d'un envoi : rien à remettre en place ;
-# blocages : ils ne regardent que ceux qui s'écrivent en privé
+# blocages et groupes des membres : ils ne regardent que ceux qui s'y écrivent
 ABSENTES = ("appareils", "tickets_push", "journal_securite", "fftt_cache", "points_historique", "reglages", "rappels",
-            "lives", "salle_etats", "schema_version", "blocages")
+            "lives", "salle_etats", "schema_version", "blocages", "salon_membres")
 # Secrets des comptes et du club ; motif d'une absence (« malade », « blessure »), qui ne sort jamais de l'application
 OMISES = {"club": {"code_invitation_hash"},
           "utilisateurs": {"mdp_hash", "mdp_temp_expire", "doit_changer_mdp"},
           "presences": {"motif", "motif_texte"}}
-# Un vote anonyme ne sort pas avec son auteur, ni un message privé
-_PRIVES = " WHERE canal_id IS NULL OR canal_id NOT IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL)"
+# Un vote anonyme ne sort pas avec son auteur, ni ce qui s'écrit en privé ou dans un groupe
+_PRIVES = " WHERE canal_id IS NULL OR canal_id NOT IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL OR code LIKE 'salon:%')"
+_DU_CLUB = f"(SELECT id FROM messages{_PRIVES})"
 FILTRES = {"sondage_votes": " WHERE sondage_id IN (SELECT id FROM sondages WHERE anonyme = 0)",
-           "canaux": " WHERE membre1_id IS NULL", "canal_etats": _PRIVES, "messages": _PRIVES}
+           "canaux": " WHERE membre1_id IS NULL AND code NOT LIKE 'salon:%'", "canal_etats": _PRIVES, "messages": _PRIVES,
+           "reactions": f" WHERE message_id IN {_DU_CLUB}", "photos": f" WHERE cible <> 'message' OR cible_id IN {_DU_CLUB}"}
 SANS_MDP = "!"  # empreinte qu'aucun mot de passe ne donne
 NEUVE = "La base contient déjà des comptes ou des licenciés : la remise en place demande une base neuve."
 
@@ -63,7 +65,7 @@ def _lire(cursor, table: str) -> dict:
 
 def exporter(club_id: int) -> dict:
     """Contenu du fichier. Un vote anonyme n'y est qu'un total : pas même l'admin ne sait qui a choisi quoi. Aucun message
-    privé."""
+    privé, ni d'un groupe."""
     conn = get_db_connection()
     try:
         cursor = conn.cursor()

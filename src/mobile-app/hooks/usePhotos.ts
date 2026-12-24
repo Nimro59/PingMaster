@@ -7,7 +7,7 @@ import { ask, tell } from '@/utils/ask';
 import { dropFile, type Fichier } from '@/utils/fichier';
 
 export const MAX_PHOTO = 10 * 1024 * 1024;
-export type Cible = 'post' | 'rencontre';
+export type Cible = 'post' | 'rencontre' | 'canal';
 
 // The photo library through the document picker (already in the APK): no camera, no new native module.
 export async function pickPhotos(max: number): Promise<Fichier[]> {
@@ -23,19 +23,21 @@ export async function pickPhotos(max: number): Promise<Fichier[]> {
   return ok.slice(0, max);
 }
 
-const formOf = (a: Fichier, cible: Cible, cibleId: number) => {
+// accord: the sender has just confirmed it on screen; the server refuses a photo without it.
+export const formPhoto = (a: Fichier, cible: Cible, cibleId: number, plus: Record<string, string | number | undefined> = {}) => {
   const form = new FormData();
   if (a.file) form.append('fichier', a.file, a.name);
   else form.append('fichier', { uri: a.uri, name: a.name, type: a.mimeType ?? 'image/jpeg' } as unknown as Blob);
   form.append('cible', cible);
   form.append('cible_id', String(cibleId));
   form.append('accord', 'true');
+  Object.entries(plus).forEach(([k, v]) => v !== undefined && form.append(k, String(v)));
   return form;
 };
 
 // Server busy with other uploads: the same photo is sent again, for a minute at most.
 const sendOne = (a: Fichier, cible: Cible, cibleId: number) =>
-  retrying(() => api.send<Photo>('/photos', formOf(a, cible, cibleId)), 60);
+  retrying(() => api.send<Photo>('/photos', formPhoto(a, cible, cibleId)), 60);
 
 // Sends one by one (a slow connection uploads them in turn); the local copies are removed afterwards.
 export async function sendPhotos(list: Fichier[], cible: Cible, cibleId: number, onStep?: (n: number) => void) {

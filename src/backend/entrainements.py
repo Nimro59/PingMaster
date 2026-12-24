@@ -162,17 +162,20 @@ def attendus(s: dict, groupes: Dict[int, Dict[int, str]]) -> set:
 
 
 def comptes_a_prevenir(cursor, club_id: int, groupe_ids: Optional[Iterable[int]]) -> Optional[List[int]]:
-    """Comptes rattachés (validés) aux joueurs des groupes ; None = tout le club (séance sans groupe)."""
+    """Comptes rattachés (validés) aux joueurs des groupes, et entraîneurs de leurs créneaux de la saison ; None = tout le club
+    (séance sans groupe)."""
     if groupe_ids is None:
         return None
     ids = list(groupe_ids)
     if not ids:
         return []
-    cursor.execute(f"""SELECT DISTINCT uj.utilisateur_id FROM utilisateur_joueurs uj
+    marques = ", ".join("?" * len(ids))
+    cursor.execute(f"""SELECT uj.utilisateur_id FROM utilisateur_joueurs uj
         JOIN joueur_groupes jg ON jg.joueur_id = uj.joueur_id
         JOIN joueurs j ON j.id = uj.joueur_id
-        WHERE uj.statut = 'valide' AND j.club_id = ? AND j.actif = 1 AND jg.groupe_id IN ({', '.join('?' * len(ids))})""",
-                   (club_id, *ids))
+        WHERE uj.statut = 'valide' AND j.club_id = ? AND j.actif = 1 AND jg.groupe_id IN ({marques})
+        UNION SELECT entraineur_id FROM creneaux WHERE entraineur_id IS NOT NULL AND actif = 1 AND saison = ?
+        AND groupe_id IN ({marques})""", (club_id, *ids, saison(aujourdhui()), *ids))
     return [r[0] for r in cursor.fetchall()]
 
 

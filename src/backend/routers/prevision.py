@@ -12,6 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
 
 import championnat as champ
+import doubles
 import entrainements as ent
 import equipes_fftt as ef
 import prevision
@@ -161,6 +162,12 @@ def _choisir_phase(cursor, u: dict, saison: Optional[str], phase: Optional[int],
     return choix
 
 
+def phase_preparee(ctx: champ.Contexte) -> Tuple[str, int]:
+    """Phase que préparent les équipes de départ, faute de rencontre à venir : la suivante si celle-ci s'est jouée."""
+    jouee = any(r["statut"] == "jouee" for r in ctx.rencontres.values())
+    return champ.phase_suivante(ctx.saison, ctx.phase) if jouee else (ctx.saison, ctx.phase)
+
+
 @router.get("/championnat/prevision")
 def prevoir(saison: Optional[str] = Query(None, pattern=SAISON), phase: Optional[int] = Query(None, ge=1, le=2),
             mode: Literal["equilibre", "niveau"] = "equilibre", garder: bool = True,
@@ -182,15 +189,16 @@ def prevoir(saison: Optional[str] = Query(None, pattern=SAISON), phase: Optional
         dispos = _dispos(cursor, u["club_id"], s, p)
         vals = champ.regles(cursor, u["club_id"])
         noms = noms_comptes(cursor, [e["capitaine_id"] for e in ctx.equipes.values()])
+        d = doubles.du_club(cursor, u["club_id"])
     finally:
         conn.close()
     pv = prevision.prevoir(ctx, joueurs, vals, dispos, jour, mode, garder, avant)
-    pour = champ.phase_suivante(s, p) if any(r["statut"] == "jouee" for r in ctx.rencontres.values()) else (s, p)
+    pour = phase_preparee(ctx)
     return {"saison": s, "phase": p, "mode": mode, "garder": garder, "seuil": vals("brulage"),
             "equipes": [{**_equipe_pub(e, noms), "gere": _gere(u, e)} for e in ctx.equipes.values()],
-            "journees": _journees(pv, joueurs, vals, dispos, jour, u) if a_faire else [],
+            "journees": _journees(pv, joueurs, vals, dispos, jour, u, d) if a_faire else [],
             "joueurs": _bilan_joueurs(ctx, pv, joueurs, vals, jour) if a_faire else [],
-            "types": [] if a_faire else _types(ctx, joueurs, vals, jour, mode, avant),
+            "types": [] if a_faire else _types(ctx, joueurs, vals, jour, mode, avant, d),
             "types_pour": None if a_faire else {"saison": pour[0], "phase": pour[1]}}
 
 
@@ -198,10 +206,14 @@ def _fiche(joueurs: Dict[int, dict], j: int) -> dict:
     return {"joueur_id": j, **{k: joueurs[j][k] for k in ("prenom", "nom", "sexe", "points")}}
 
 
+def _paires(joueurs: Dict[int, dict], js: List[int], d: doubles.Doubles, e: dict) -> List[List[int]]:
+    return doubles.paires({j: joueurs[j]["points"] for j in js}, d, e)
+
+
 def _journees(pv: prevision.Prevision, joueurs: Dict[int, dict], vals: champ.Regles, dispos: Dict[Tuple[int, int], dict],
-              jour: dt.date, u: dict) -> List[dict]:
-    """Journées à venir : leurs rencontres, la composition proposée et ses avertissements. brule : équipe où cette rencontre
-    brûle le joueur, s'il ne peut plus ensuite jouer dans la sienne."""
+              jour: dt.date, u: dict, d: doubles.Doubles) -> List[dict]:
+    """Journées à venir : leurs rencontres, la composition proposée, ses avertissements et ses doubles conseillés (paires de
+    joueurs). brule : équipe où cette rencontre brûle le joueur, s'il ne peut plus ensuite jouer dans la sienne."""
     ctx, seuil = pv.ctx, vals("brulage")
     parts = defaultdict(list)
     for x in champ.participations(ctx, jour):
@@ -231,6 +243,7 @@ def _journees(pv: prevision.Prevision, joueurs: Dict[int, dict], vals: champ.Reg
                                 "joueurs": [ligne(j, r, e) for j in x.joueurs],
                                 "manque": max(0, e["nb_joueurs"] - len(x.joueurs)),
                                 "remplacants": [ligne(j, r, e) for j in x.remplacants],
+                                "doubles": _paires(joueurs, x.joueurs, d, e),
                                 "alertes": [a for a in champ.controler(ctx, r, x.joueurs, joueurs, vals, dispos, jour)
                                             if (a["code"], a["niveau"]) not in DEJA_DIT]})
     return list(res.values())
@@ -258,13 +271,14 @@ def _bilan_joueurs(ctx: champ.Contexte, pv: prevision.Prevision, joueurs: Dict[i
 
 
 def _types(ctx: champ.Contexte, joueurs: Dict[int, dict], vals: champ.Regles, jour: dt.date, mode: str,
-           avant: List[champ.Participation]) -> List[dict]:
+           avant: List[champ.Participation], d: doubles.Doubles) -> List[dict]:
     res = []
     for c in champ.CHAMPIONNATS:
         base = prevision.equipes_habituelles(ctx, c, champ.participations(ctx, jour), avant)
         for x in prevision.equipes_types(ctx, c, joueurs, vals, jour, mode, avant):
-            res.append({"equipe_id": x["equipe_id"], **{k: [{**_fiche(joueurs, j), "equipe": base.get(j)} for j in x[k]]
-                                                        for k in ("titulaires", "remplacants")}})
+            res.append({"equipe_id": x["equipe_id"],
+                        **{k: [{**_fiche(joueurs, j), "equipe": base.get(j)} for j in x[k]] for k in ("titulaires", "remplacants")},
+                        "doubles": _paires(joueurs, x["titulaires"], d, ctx.equipes[x["equipe_id"]])})
     return res
 
 

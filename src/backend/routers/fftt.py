@@ -1,14 +1,15 @@
 """Données de la FFTT en pages publiques, sans compte (CGU de l'API, art. 3) : joueurs du club par points, fiche FFTT de
 chacun, face-à-face, le club en chiffres ; équipes du club (toutes épreuves) et leurs rencontres, leur poule, les feuilles des
-rencontres du club, le bilan individuel de ses joueurs et le prochain adversaire ; critérium fédéral (parcours des joueurs
-du club, classement et parties de leurs groupes, classement général). Limitées au club ; un joueur y est désigné par son
-identifiant FFTT, jamais par son numéro de licence. Interrupteur, état et actualisation de l'accès pour l'admin."""
+rencontres du club, le bilan de ses joueurs et de ses doubles, et le prochain adversaire ; critérium fédéral (parcours des
+joueurs du club, classement et parties de leurs groupes, classement général). Limitées au club ; un joueur y est désigné par
+son identifiant FFTT, jamais par son numéro de licence. Interrupteur, état et actualisation de l'accès pour l'admin."""
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel
 
 import criterium as crit
+import doubles
 import entrainements as ent
 import equipes_fftt as ef
 import smartping
@@ -164,6 +165,26 @@ def _ids(cursor) -> Dict[str, str]:
     return {k: v[0] for k, v in par_nom.items() if len(v) == 1}
 
 
+def _championnat() -> tuple:
+    """(champs communs des bilans, rencontres jouées du championnat avec leur feuille, identifiants FFTT par nom). Les feuilles
+    qui manquent au cache sont lues pendant BUDGET secondes ; incomplet tant qu'il en reste."""
+    club, liste, recu = _equipes()
+    eqs = sorted((e for e in liste if e["championnat"]),
+                 key=lambda e: (e["championnat"] != "masculin", e["numero"] or 99, e["phase"] or 0))
+    try:
+        jouees = ef.jouees(eqs, BUDGET)
+    except smartping.Indisponible as x:
+        raise HTTPException(status_code=503, detail=str(x)) from None
+    conn = get_db_connection()
+    try:
+        ids = _ids(conn.cursor())
+    finally:
+        conn.close()
+    lues = sum(j.feuille is not None for j in jouees)
+    return ({"club": club, "source": "FFTT", "maj": recu, "feuilles": len(jouees), "lues": lues, "incomplet": lues < len(jouees),
+             "equipes": [{k: e[k] for k in (*E_PUBLICS, "championnat")} for e in eqs]}, jouees, ids)
+
+
 @router.get("/public/equipes")
 def equipes_publiques():
     """Équipes du club de la saison (championnat par équipes d'abord, puis les autres épreuves) : leur place et leurs
@@ -188,27 +209,22 @@ def equipes_publiques():
 @router.get("/public/equipes/bilan")
 def bilan_public():
     """Bilan individuel des joueurs du club au championnat par équipes, d'après les feuilles officielles : au total et par
-    équipe. Les feuilles qui manquent au cache sont lues pendant BUDGET secondes ; incomplet tant qu'il en reste."""
-    club, liste, recu = _equipes()
-    eqs = [e for e in liste if e["championnat"]]
-    try:
-        poules = ef.poules(eqs) if eqs else {}
-        jouees = [(e, x) for e in eqs for x in poules.get(e["cle"], ([],))[0] if x["jouee"] and x["id"] and ef.cote(x, e)]
-        feuilles = ef.feuilles([x["lien"] for _, x in jouees], BUDGET) if jouees else []
-    except smartping.Indisponible as x:
-        raise HTTPException(status_code=503, detail=str(x)) from None
-    conn = get_db_connection()
-    try:
-        ids = _ids(conn.cursor())
-    finally:
-        conn.close()
-    bilans = ef.bilans((e["cle"], f, x[ef.cote(x, e)]) for (e, x), f in zip(jouees, feuilles) if f)
-    lues = sum(f is not None for f in feuilles)
-    return {"club": club, "source": "FFTT", "maj": recu, "feuilles": len(jouees), "lues": lues, "incomplet": lues < len(jouees),
-            "equipes": [{k: e[k] for k in (*E_PUBLICS, "championnat")}
-                        for e in sorted(eqs, key=lambda e: (e["championnat"] != "masculin", e["numero"] or 99, e["phase"] or 0))],
-            "joueurs": [{"id": ids.get(cle(b["nom"])), "nom": prenom_nom(b["nom"]), **b["total"],
-                         "equipes": [{"cle": k, **v} for k, v in b["equipes"].items()]} for b in bilans]}
+    équipe."""
+    base, jouees, ids = _championnat()
+    bilans = ef.bilans((j.equipe["cle"], j.feuille, j.libelle) for j in jouees if j.feuille)
+    return {**base, "joueurs": [{"id": ids.get(cle(b["nom"])), "nom": prenom_nom(b["nom"]), **b["total"],
+                                 "equipes": [{"cle": k, **v} for k, v in b["equipes"].items()]} for b in bilans]}
+
+
+@router.get("/public/equipes/doubles")
+def doubles_publics():
+    """Bilan des doubles du club au championnat par équipes, d'après les feuilles officielles : par équipe (doubles et simples,
+    rencontres jouées à un double près) et par paire (doubles gagnés, manches, manches qu'annonçaient les points)."""
+    base, jouees, ids = _championnat()
+    par_equipe, paires = doubles.bilan(jouees)
+    return {**base, "equipes": [{**e, **par_equipe[e["cle"]]} for e in base["equipes"]],
+            "paires": [{"joueurs": [{"id": ids.get(k), "nom": prenom_nom(nom)} for k, nom in p["joueurs"].items()],
+                        "equipes": [{"cle": k, **v} for k, v in p["equipes"].items()]} for p in paires]}
 
 
 @router.get("/public/equipes/{cle}")

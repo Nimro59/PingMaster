@@ -31,6 +31,13 @@ export async function webSubscribe(): Promise<Abonnement | null> {
   }
 }
 
+export async function webDrop(lien: string) {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    (await reg?.getNotifications())?.filter(n => n.data?.lien === lien).forEach(n => n.close());
+  } catch {}
+}
+
 // Logout on a shared computer: this browser stops receiving anything, and its notifications are cleared.
 export async function webForget() {
   try {

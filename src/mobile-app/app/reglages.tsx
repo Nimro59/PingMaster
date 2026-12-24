@@ -10,17 +10,20 @@ import { Sheet } from '@/components/ui/Sheet';
 import { Toggle } from '@/components/ui/Toggle';
 import { C, sp, txt } from '@/constants/theme';
 import { useSecurite } from '@/hooks/useCompte';
+import { api } from '@/hooks/useApi';
 import { MAJ, useMaj, VERSION } from '@/hooks/useMaj';
 import { PERM_LABEL, usePerm } from '@/hooks/useNotifs';
 import { useReglagesPrives } from '@/hooks/usePrives';
 import { useSession } from '@/hooks/useSession';
+import { act } from '@/hooks/useSubmit';
+import type { Moi } from '@/types';
 import { plural } from '@/utils/fmt';
 import { vib } from '@/utils/hap';
 import { isWeb } from '@/utils/web';
 
 export default function ReglagesScreen() {
   const router = useRouter();
-  const { moi, logout } = useSession();
+  const { moi, setMoi, logout } = useSession();
   const { perm } = usePerm();
   const prives = useReglagesPrives();
   const { others } = useSecurite();
@@ -29,6 +32,11 @@ export default function ReglagesScreen() {
   const [isList, setList] = useState(false);
 
   if (!moi) return null;
+
+  const setLecture = async (lecture: boolean) => {
+    const next = await act(() => api.patch<Moi>('/moi', { lecture }), 'Réglage impossible');
+    if (next) setMoi(next);
+  };
 
   const onVib = (v: boolean) => {
     setVib(v);
@@ -39,18 +47,24 @@ export default function ReglagesScreen() {
     <Screen edges={['top', 'bottom']}>
       <Header back title="Réglages" />
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
-        <Group title="Ce que je reçois">
+        <Group title="Notifications et messages">
           <Row
             icon={perm === 'ok' ? 'notifications-outline' : 'notifications-off-outline'}
             label="Notifications"
             sub={PERM_LABEL[perm]}
             onPress={() => router.push('/notifications')}
           />
+          <Row
+            icon="checkmark-done-outline"
+            label="Confirmations de lecture"
+            sub="Les autres voient que tu as lu leurs messages. Coupées, tu ne vois plus non plus qui lit les tiens"
+            right={<Toggle value={moi.lecture !== false} label="Confirmations de lecture" onChange={setLecture} />}
+          />
           {prives.isOpen && (
             <Row
               icon="lock-closed-outline"
-              label="Messages privés"
-              sub="Entre adultes du club, lus par vous deux seulement"
+              label="Messages privés et groupes"
+              sub="Entre adultes du club. Coupés, personne ne peut t’écrire en privé ni t’ajouter à un groupe"
               right={<Toggle value={prives.isActif} label="Recevoir des messages privés" onChange={prives.setActif} />}
             />
           )}

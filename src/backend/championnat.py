@@ -29,6 +29,7 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 import entrainements as ent
 import push
+import qualites
 from database import get_db_connection, rows
 from fftt import cle, phase_de
 from import_licencies import LIGNES_ENTETE, FichierInvalide, _texte, grille_fichier
@@ -522,17 +523,57 @@ def _marquer(cursor, cle_rappel: str) -> bool:
     return cursor.rowcount == 1
 
 
+def _manques(cursor, rencontres: Sequence[dict]) -> List[Tuple[dict, str]]:
+    """Rencontres d'une journée dont l'équipe n'est pas prête, avec ce qui manque. Une équipe qui n'a encore publié aucune
+    composition s'organise autrement : on ne la relance pas."""
+    res = []
+    for r in sorted(rencontres, key=lambda r: r["numero"]):
+        if r["issue"] in ISSUES:
+            continue
+        cursor.execute("SELECT COUNT(*) FROM compositions WHERE rencontre_id = ? AND statut <> 'decline'", (r["id"],))
+        manque = r["nb_joueurs"] - cursor.fetchone()[0]
+        cursor.execute("SELECT 1 FROM rencontres WHERE equipe_id = ? AND compo_publiee_le IS NOT NULL LIMIT 1", (r["equipe_id"],))
+        if not r["compo_publiee_le"]:
+            if cursor.fetchone():
+                res.append((r, "composition à publier"))
+        elif manque > 0:
+            res.append((r, f"il manque {manque} joueur{'s' if manque > 1 else ''}"))
+    return res
+
+
+def _rappel_equipes(conn, rencontres: Sequence[dict]) -> int:
+    """Une fois par journée : le bureau reçoit la liste des équipes à compléter, chaque capitaine hors du bureau la sienne."""
+    cursor = conn.cursor()
+    manques = _manques(cursor, rencontres)
+    if not manques:
+        return 0
+    r0 = manques[0][0]
+    if not _marquer(cursor, f"equipes:{r0['club']}:{r0['saison']}:{r0['phase']}:{r0['journee']}"):
+        return 0
+    bureau = qualites.comptes(cursor, r0["club"], "bureau")
+    conn.commit()
+    n = len(manques)
+    push.diffuser(r0["club"], "organisation", f"J{r0['journee']} : {n} équipe{'s' if n > 1 else ''} à compléter",
+                  " ".join(f"{r['equipe']} : {quoi}." for r, quoi in manques), "/equipes", bureau, (), f"equipes-{r0['journee']}")
+    for r, quoi in manques:
+        if r["capitaine_id"] and r["capitaine_id"] not in bureau:
+            push.diffuser(r["club"], "organisation", f"À compléter : {r['equipe']}",
+                          f"J{r['journee']} contre {r['adversaire']}, {push.quand(date.fromisoformat(r['date']), r['heure'])} : {quoi}.",
+                          f"/rencontre/{r['id']}", [r["capitaine_id"]], (), f"rencontre-{r['id']}")
+    return 1
+
+
 def rappels() -> dict:
     """Tâche quotidienne : dispos à donner à J-7 (puis J-3) aux joueurs du championnat qui n'ont pas répondu pour la
-    journée ; la veille, rappel aux convoqués et au capitaine."""
+    journée ; à J-2, équipes à compléter, au bureau et à leurs capitaines ; la veille, rappel aux convoqués et au capitaine."""
     import prevision  # qui importe ce module
-    envoyes = {"rappels_dispos": 0, "rappels_veille": 0}
+    envoyes = {"rappels_dispos": 0, "rappels_equipes": 0, "rappels_veille": 0}
     jour = ent.aujourdhui()
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM rappels WHERE envoye_le < ?", (push.horodatage(push.maintenant() - GARDE_RAPPELS),))
-        cursor.execute("""SELECT r.*, e.club_id AS club, e.saison, e.phase, e.nom AS equipe, e.capitaine_id
+        cursor.execute("""SELECT r.*, e.club_id AS club, e.saison, e.phase, e.nom AS equipe, e.numero, e.nb_joueurs, e.capitaine_id
             FROM rencontres r JOIN equipes e ON e.id = r.equipe_id
             WHERE r.statut = 'prevue' AND r.date > ? AND r.date <= ? ORDER BY r.date, r.id""",
                        (jour.isoformat(), (jour + timedelta(days=7)).isoformat()))
@@ -554,6 +595,10 @@ def rappels() -> dict:
                               f"Donne tes dispos pour la J{journee} ({push.quand(date.fromisoformat(premiere))}).",
                               "/dispos", comptes, (), f"dispos-{journee}")
                 envoyes["rappels_dispos"] += 1
+        for k, premiere in sorted(journees.items()):
+            if (date.fromisoformat(premiere) - jour).days <= 2:
+                siennes = [r for r in prochaines if (r["club"], r["saison"], r["phase"], r["journee"]) == k]
+                envoyes["rappels_equipes"] += _rappel_equipes(conn, siennes)
         demain = (jour + timedelta(days=1)).isoformat()
         for r in prochaines:
             if r["date"] != demain or not r["compo_publiee_le"] or r["issue"] in ISSUES:

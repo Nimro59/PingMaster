@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { ReactNode, Ref, useState } from 'react';
+import { ReactNode, Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleProp, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle } from 'react-native';
-import { C, rad, sp, txt } from '@/constants/theme';
+import { C, motion, rad, sp, txt } from '@/constants/theme';
 import type { IconName } from '@/types';
 
 export type InputProps = TextInputProps & {
@@ -17,15 +17,25 @@ export type InputProps = TextInputProps & {
   wrapStyle?: StyleProp<ViewStyle>;
 };
 
-export function Input({ ref, label, hint, err, isOk, icon, right, wrapStyle, style, multiline, onFocus, onBlur, ...rest }: InputProps) {
+export function Input({ ref, label, hint, err, isOk, icon, right, wrapStyle, style, multiline, autoFocus, onFocus, onBlur, ...rest }: InputProps) {
   const [isFocus, setFocus] = useState(false);
+  const field = useRef<TextInput>(null);
+  useImperativeHandle(ref, () => field.current as TextInput, []);
+
+  // A field cannot take the focus while its sheet is still sliding in.
+  useEffect(() => {
+    if (!autoFocus) return;
+    const t = setTimeout(() => field.current?.focus(), motion.slow);
+    return () => clearTimeout(t);
+  }, [autoFocus]);
+
   return (
     <View style={wrapStyle}>
       {!!label && <Text style={[txt.caption, s.label]}>{label}</Text>}
       <View style={[s.box, multiline && s.boxMulti, !!err && s.wrong, isFocus && s.focus]}>
         {!!icon && <Ionicons name={icon} size={18} color={isFocus ? C.primary : C.textMuted} />}
         <TextInput
-          ref={ref}
+          ref={field}
           accessibilityLabel={label}
           placeholderTextColor={C.textMuted}
           selectionColor={C.primary}

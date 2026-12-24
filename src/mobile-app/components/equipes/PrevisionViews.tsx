@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AlertesBox } from '@/components/equipes/AlertesBox';
+import { duo } from '@/components/equipes/Doubles';
 import { quand } from '@/components/equipes/MatchHero';
 import { Badge } from '@/components/ui/Badge';
 import { Btn } from '@/components/ui/Btn';
@@ -14,13 +15,21 @@ import { DISPO } from '@/hooks/useEquipes';
 import type { JourneePrevue, JoueurPrevu, LignePrevue, Prevision, RencontrePrevue } from '@/types';
 import { ask, tell } from '@/utils/ask';
 import { bruleOf } from '@/utils/brulage';
-import { cap, plural, ptsLabel } from '@/utils/fmt';
+import { cap, nomCourt, plural, ptsLabel } from '@/utils/fmt';
+
+// « Doubles conseillés : Loïc G. et Karim B., Kévin J. et Sarah M. »
+function Doubles({ paires, joueurs }: { paires: number[][]; joueurs: { joueur_id: number; prenom: string; nom: string }[] }) {
+  if (!paires.length) return null;
+  const nom = (id: number) => {
+    const j = joueurs.find(x => x.joueur_id === id);
+    return j ? nomCourt(j) : '';
+  };
+  return <Text style={[txt.sub, txt.para]}>Doubles conseillés&nbsp;: {paires.map(p => duo(p, nom)).join(', ')}</Text>;
+}
 
 type KeepProps = { isSave: boolean; keep: (rs: RencontrePrevue[]) => Promise<number>; isSeule: boolean };
 
 const jj = (iso: string) => `${iso.slice(8)}/${iso.slice(5, 7)}`;
-
-const nomCourt = (j: { prenom: string; nom: string }) => `${j.prenom} ${j.nom[0]}.`;
 
 // What makes a player unusual in this line-up: where he comes from, his answer, what the match costs him.
 function notes(j: LignePrevue, numero: number) {
@@ -89,6 +98,7 @@ function Rencontre({ r, p, isSave, keep, isSeule }: { r: RencontrePrevue; p: Pre
           </View>
         )}
       </List>
+      <Doubles paires={r.doubles} joueurs={r.joueurs} />
       {r.alertes.some(a => a.niveau === 'alerte') && <AlertesBox alertes={r.alertes} />}
       {r.remplacants.length > 0 && (
         <Text style={[txt.sub, txt.para]}>
@@ -254,6 +264,7 @@ export function Types({ p }: { p: Prevision }) {
                 </View>
               )}
             </List>
+            <Doubles paires={t.doubles} joueurs={t.titulaires} />
           </Section>
         );
       })}

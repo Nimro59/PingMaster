@@ -3,9 +3,10 @@ import json
 from collections import defaultdict
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 
+import push
 import sauvegarde
 from championnat import phase_courante
 from comptes import admins_actifs, club_public, horodatage, liens
@@ -213,13 +214,14 @@ def lister_rattachements(
 
 
 @router.post("/admin/rattachements/{lien_id}/valider")
-def valider_rattachement(lien_id: int, data: ValidationModel, u: dict = Depends(exiger("bureau"))):
+def valider_rattachement(lien_id: int, data: ValidationModel, taches: BackgroundTasks, u: dict = Depends(exiger("bureau"))):
+    """Le demandeur est prévenu d'une acceptation : convocations, dispos et séances de ce licencié lui sont alors ouvertes."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
         cursor.execute("""
-            SELECT uj.* FROM utilisateur_joueurs uj JOIN utilisateurs ut ON ut.id = uj.utilisateur_id
-            WHERE uj.id = ? AND ut.club_id = ?
+            SELECT uj.*, j.prenom, j.nom FROM utilisateur_joueurs uj JOIN utilisateurs ut ON ut.id = uj.utilisateur_id
+            JOIN joueurs j ON j.id = uj.joueur_id WHERE uj.id = ? AND ut.club_id = ?
         """, (lien_id, u["club_id"]))
         lien = one(cursor)
         if not lien:
@@ -247,6 +249,10 @@ def valider_rattachement(lien_id: int, data: ValidationModel, u: dict = Depends(
         conn.commit()
     finally:
         conn.close()
+    if data.accepte and lien["statut"] != "valide":
+        push.notifier(taches, u["club_id"], "annonces", "Rattachement validé",
+                      f"Ton compte est relié à {push.nom_court(lien['prenom'], lien['nom'])}", "/compte",
+                      comptes=[lien["utilisateur_id"]], sauf=(u["id"],), tag=f"rattachement-{lien_id}")
     return {"statut": statut}
 
 

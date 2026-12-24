@@ -265,6 +265,18 @@ export default function RencontreScreen() {
               onPress={() => router.push({ pathname: '/compo/[id]', params: { id: String(rid) } })}
             />
           )}
+          {r.gere && isToCome && r.compo.length > 1 && (
+            <Btn
+              label="Choisir les doubles"
+              variant="secondary"
+              onPress={() =>
+                router.push({
+                  pathname: '/doubles',
+                  params: { equipe: String(r.equipe.id), joueurs: r.compo.map(c => c.joueur_id).join() },
+                })
+              }
+            />
+          )}
         </Section>
 
         {r.covoiturage && !isPlayed && !isExempt && (

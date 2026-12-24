@@ -1,20 +1,24 @@
 import { useRouter } from 'expo-router';
 import { ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { IconBtn } from '@/components/ui/Btn';
 import { gs, sp, txt } from '@/constants/theme';
 import { useHome } from '@/hooks/useSession';
+
+const LONG = 16; // letters that fit on one line beside two buttons
 
 type Props = {
   title: string;
   sub?: ReactNode;
   back?: boolean;
   onBack?: () => void;
+  // Touching the title opens what it names: a conversation, whose name can be long (« Ouroux 4 – TT LA PRAIRIE 1 »).
+  onTitle?: () => void;
   right?: ReactNode;
   children?: ReactNode;
 };
 
-export function Header({ title, sub, back, onBack, right, children }: Props) {
+export function Header({ title, sub, back, onBack, onTitle, right, children }: Props) {
   const router = useRouter();
   const home = useHome();
   // Opened from a shared link: nothing to go back to, the way out is the home page.
@@ -25,8 +29,8 @@ export function Header({ title, sub, back, onBack, right, children }: Props) {
     <View style={s.wrap}>
       <View style={[gs.row, s.top]}>
         {back && <IconBtn icon={isBack ? 'chevron-back' : 'home-outline'} onPress={leave} label={isBack ? 'Retour' : 'Accueil'} />}
-        <View style={gs.fill}>
-          <Text style={txt.h1} numberOfLines={1} accessibilityRole="header">
+        <Pressable style={gs.fill} onPress={onTitle} disabled={!onTitle}>
+          <Text style={onTitle && title.length > LONG ? txt.h2 : txt.h1} numberOfLines={onTitle ? 2 : 1} accessibilityRole="header">
             {title}
           </Text>
           {typeof sub === 'string' ? (
@@ -36,7 +40,7 @@ export function Header({ title, sub, back, onBack, right, children }: Props) {
           ) : (
             sub
           )}
-        </View>
+        </Pressable>
         {!!right && <View style={[gs.row, s.right]}>{right}</View>}
       </View>
       {children}

@@ -8,6 +8,8 @@ const ua = isWeb && typeof navigator !== 'undefined' ? navigator.userAgent : '';
 // iPadOS presents itself as a Mac: only its touch screen gives it away.
 export const isIos = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && isWeb && navigator.maxTouchPoints > 1);
 export const isAndroidWeb = /Android/.test(ua);
+// Fingers rather than a mouse: messages are pulled aside, and Enter goes to the next line.
+export const isTactile = !isWeb || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
 
 // Opened from the home screen icon rather than a browser tab (the iPhone keeps its own flag for it).
 export const isStandalone =

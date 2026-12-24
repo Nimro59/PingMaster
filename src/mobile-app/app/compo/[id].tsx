@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AlertesBox } from '@/components/equipes/AlertesBox';
+import { Paires } from '@/components/equipes/Doubles';
 import { Ouvertes } from '@/components/equipes/Ouvertes';
 import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
@@ -13,11 +14,12 @@ import { Header } from '@/components/ui/Header';
 import { Screen } from '@/components/ui/Screen';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { C, gs, sp, tone, txt } from '@/constants/theme';
-import { champApi, DISPO, useCandidats, useControle, useRencontre } from '@/hooks/useEquipes';
+import { champApi, DISPO, useCandidats, useConseil, useControle, useRencontre } from '@/hooks/useEquipes';
 import type { Candidat } from '@/types';
 import { ask, tell } from '@/utils/ask';
 import { isPerte, motifLabel, peutOf } from '@/utils/brulage';
-import { plural, ptsLabel, search } from '@/utils/fmt';
+import { raisonLabel } from '@/utils/doubles';
+import { nomCourt, plural, ptsLabel, search } from '@/utils/fmt';
 import { hap } from '@/utils/hap';
 
 export default function CompoScreen() {
@@ -31,6 +33,8 @@ export default function CompoScreen() {
   const [isLoad, setLoad] = useState(false);
   const [isProp, setProp] = useState(false);
   const live = useControle(rid, sel);
+  const isFull = !!r && sel?.length === r.equipe.nb_joueurs && r.issue !== 'exempt';
+  const { conseil, isOld } = useConseil(isFull ? r.equipe.id : null, sel);
 
   useEffect(() => {
     if (c && sel === null) setSel(c.compo.map(x => x.joueur_id));
@@ -201,6 +205,25 @@ export default function CompoScreen() {
           <AlertesBox alertes={live ?? c.alertes} />
         </Section>
 
+        {!!conseil?.choix.length && (
+          <Section title="Doubles conseillés" style={isOld && s.old}>
+            <Paires
+              choix={conseil.choix[0]}
+              nom={jid => {
+                const j = byId.get(jid);
+                return j ? nomCourt(j) : 'Joueur';
+              }}
+            />
+            {!!conseil.raison && <Text style={[txt.sub, txt.para]}>{raisonLabel(conseil)}</Text>}
+            <Btn
+              label="Comparer les autres paires"
+              variant="ghost"
+              size="sm"
+              onPress={() => router.push({ pathname: '/doubles', params: { equipe: String(r.equipe.id), joueurs: sel.join() } })}
+            />
+          </Section>
+        )}
+
         <SearchInput value={q} onChangeText={setQ} placeholder="Rechercher un licencié" />
         {!!mine.length && (
           <Section title="Joueurs de l’équipe">
@@ -252,6 +275,7 @@ const s = StyleSheet.create({
   dispo: { gap: sp.xs, minHeight: 21 },
   hot: { color: C.danger },
   warn: { color: C.live },
+  old: { opacity: 0.5 },
   shut: { marginHorizontal: -sp.lg },
   badges: { gap: sp.xs, flexWrap: 'wrap', marginTop: sp.xxs },
   pressed: { backgroundColor: C.bgElevated },

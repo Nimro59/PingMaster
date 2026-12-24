@@ -51,6 +51,11 @@
         outline: 2px solid #86acff;
         outline-offset: 2px;
       }
+      /* Un champ de texte a déjà son cadre, qui s'allume. */
+      input:not([type='checkbox']):focus-visible,
+      textarea:focus-visible {
+        outline: none;
+      }
       /* Sans police précisée, un texte SVG prend celle du navigateur (à empattements). */
       svg text {
         font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;

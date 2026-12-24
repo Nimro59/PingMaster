@@ -218,7 +218,10 @@ REGLES: List[Regle] = [
     Regle("tache", ("POST",), re.compile(r"/taches/quotidiennes"), "ip", Seau(5, 5 / 60), Seau(10, 10 / 60)),
     Regle("photos", ("POST",), re.compile(r"/photos"), "compte", Seau(60, 2)),
     Regle("import", ("POST",), re.compile(r"/admin/licencies/import|/championnat/import"), "compte", Seau(10, 1)),
-    Regle("message", ("POST",), re.compile(r"/chat|/canaux/[^/]+/messages|/prives/[^/]+"), "compte", Seau(30, 5)),
+    Regle("message", ("POST",), re.compile(r"/chat|/canaux/[^/]+/messages|/prives/[^/]+|/messages/[^/]+/transfert"), "compte",
+          Seau(60, 20)),
+    Regle("salon", ("POST",), re.compile(r"/salons(/[^/]+/membres)?"), "compte", Seau(20, 20 / 60)),
+    Regle("recherche", ("GET",), re.compile(r"/messages/recherche"), "compte", Seau(20, 20)),
     Regle("signalement", ("POST",), re.compile(r"/signalements"), "compte", Seau(5, 5 / 60)),
     Regle("sondage", ("POST",), re.compile(r"/sondages"), "compte", Seau(5, 10 / 60)),
     Regle("invite", ("POST",), re.compile(r"/tournois/invite"), "compte", Seau(40, 2)),  # un appel à la FFTT chacun

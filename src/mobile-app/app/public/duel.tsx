@@ -111,6 +111,7 @@ export default function DuelScreen() {
         visible={choix != null}
         title={choix === 'a' ? 'Joueur' : 'Adversaire'}
         joueurs={joueurs.filter(j => j.id !== (choix === 'a' ? b : a))}
+        idOf={j => j.id}
         onPick={j => (choix === 'a' ? setA(j.id) : setB(j.id))}
         onClose={() => setChoix(null)}
       />

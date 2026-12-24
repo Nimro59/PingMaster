@@ -22,7 +22,10 @@ export function search<T>(list: T[], q: string, key: (x: T) => string) {
 export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n > 1 ? many : word}`;
 
 // French punctuation never starts a line: « mot », « mot ? ».
-export const typo = (s: string) => s.replace(/« /g, '«\u00a0').replace(/ ([»:;?!])/g, '\u00a0$1');
+export const colle = (s: string) => s.replace(/« /g, '«\u00a0').replace(/ ([»:;?!])/g, '\u00a0$1');
+
+// What the server writes, as it reads on a page: curly apostrophes, and « Loïc G. » in one piece.
+export const typo = (s: string) => colle(s.replace(/'/g, '’')).replace(/ ([A-ZÀ-Þ]\.)/g, '\u00a0$1');
 
 // « Ouroux 4 »: the number never goes alone to the next line.
 export const nomEquipe = (nom: string) => nom.replace(/ (\S{1,2})$/, '\u00a0$1');
@@ -106,6 +109,29 @@ export function dayLong(d: Date, isNear = true) {
   return `${cap(JOURS_LONGS[d.getDay()])} ${d.getDate() === 1 ? '1er' : d.getDate()} ${MOIS_LONGS[d.getMonth()]}`;
 }
 
+// « Aujourd’hui », « Hier », « Lundi 21 décembre »: the day that separates the messages of a conversation.
+export function jourLabel(s: string) {
+  const d = parseTs(s);
+  if (!d) return s;
+  const n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+  if (n === 0) return 'Aujourd’hui';
+  if (n === 1) return 'Hier';
+  return `${dayLong(d, false)}${d.getFullYear() === new Date().getFullYear() ? '' : ` ${d.getFullYear()}`}`;
+}
+
+export const heureOf = (s: string) => {
+  const d = parseTs(s);
+  return d ? hhmm(d) : '';
+};
+
+// End of a line in the list of conversations: the hour today, then « Hier », « lun. », « 12/11 ».
+export function quandCourt(s: string) {
+  const d = parseTs(s);
+  if (!d) return s;
+  const n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+  return n <= 0 ? hhmm(d) : n === 1 ? 'Hier' : n < 7 ? JOURS[d.getDay()] : `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+}
+
 export function ddmm(s?: string | null) {
   const m = s?.match(/^\d{4}-(\d{2})-(\d{2})/);
   return m ? `${m[2]}/${m[1]}` : s ?? '';
@@ -148,6 +174,31 @@ export function deltaLabel(d?: number | null) {
 export const vdLabel = (x: VD) => `${plural(x.victoires, 'victoire')}, ${plural(x.defaites, 'défaite')}`;
 
 export const vdShort = (x: VD) => `${x.victoires}\u00a0V, ${x.defaites}\u00a0D`;
+
+export const pct = (n: number, sur: number) => `${Math.round((100 * n) / sur)}\u00a0%`;
+
+type Nom = { prenom: string; nom: string };
+
+// By first name; the server's own order puts « Émilie » after « Zoé ».
+export const parNom = (a: Nom, b: Nom) => `${a.prenom} ${a.nom}`.localeCompare(`${b.prenom} ${b.nom}`, 'fr');
+
+// « Loïc G. »
+export const nomCourt = (j: Nom) => `${j.prenom}\u00a0${j.nom.charAt(0)}.`;
+
+// The same, in full for the players of the list who would read the same.
+export function courts(list: Nom[]) {
+  const vus = new Map<string, Set<string>>();
+  list.forEach(j => vus.set(nomCourt(j), (vus.get(nomCourt(j)) ?? new Set()).add(j.nom)));
+  return (j: Nom) => ((vus.get(nomCourt(j))?.size ?? 0) > 1 ? `${j.prenom} ${j.nom}` : nomCourt(j));
+}
+
+// « Jean Marc LE GALL », as the FFTT pages write a player: the name starts at the first word in capitals.
+export function deuxNoms(s: string): Nom {
+  const mots = s.split(' ');
+  const i = mots.findIndex((m, k) => k > 0 && m.length > 1 && m === m.toUpperCase());
+  const n = i > 0 ? i : Math.max(1, mots.length - 1);
+  return { prenom: mots.slice(0, n).join(' '), nom: mots.slice(n).join(' ') };
+}
 
 export const saisonLabel = (s: number) => `${s}/${String(s + 1).slice(2)}`;
 

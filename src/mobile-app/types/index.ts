@@ -495,16 +495,47 @@ export type AdversaireFFTT = MatchFFTT & {
 
 export type BilanLigne = VD & { rencontres: number; doubles_v: number; doubles_d: number; perfs: number };
 
+export type EquipeBilan = EquipeFFTTBase & { championnat: Championnat };
+
 // Read from the match sheets, a few at a time: incomplet until they are all in.
-export type BilanFFTT = {
+export type LectureFFTT = {
   club: string;
   source: 'FFTT';
   maj: string;
   feuilles: number;
   lues: number;
   incomplet: boolean;
-  equipes: (EquipeFFTTBase & { championnat: Championnat })[];
+  equipes: EquipeBilan[];
+};
+
+export type BilanFFTT = LectureFFTT & {
   joueurs: (BilanLigne & { id: string | null; nom: string; equipes: (BilanLigne & { cle: string })[] })[];
+};
+
+// Doubles of a pair, or of a player. attendues: games the points of the players announced, to compare with manches_g.
+export type DoubleLigne = VD & { manches_g: number; manches_p: number; attendues: number };
+
+// A match that one more doubles, won or lost, would have changed.
+export type MatchSerre = {
+  journee: number;
+  adversaire: string;
+  score_pour: number;
+  score_contre: number;
+  gagnes: number;
+  perdus: number;
+};
+
+export type EquipeDoublesFFTT = EquipeBilan & {
+  doubles_v: number;
+  doubles_d: number;
+  simples_v: number;
+  simples_d: number;
+  serrees: MatchSerre[];
+};
+
+export type BilanDoubles = Omit<LectureFFTT, 'equipes'> & {
+  equipes: EquipeDoublesFFTT[];
+  paires: { joueurs: { id: string | null; nom: string }[]; equipes: (DoubleLigne & { cle: string })[] }[];
 };
 
 export type FeuilleFFTT = {
@@ -746,9 +777,32 @@ export type Message = {
   date: string;
   mentions?: number[];
   epingle?: boolean;
+  etat?: EtatMessage;
+  reponse?: Citation;
+  reactions?: Reaction[];
+  photo?: Photo;
+  // A photo sent without a word: contenu then says « Photo ».
+  muet?: boolean;
+  modifie?: boolean;
+  transfere?: boolean;
+  // Change in a group, written in the middle of the conversation.
+  systeme?: boolean;
 };
 
-export type CanalType = 'general' | 'equipe' | 'parents' | 'entraineurs' | 'bureau' | 'prive' | 'match' | 'journee';
+// The message another one answers; auteur null: deleted since.
+export type Citation = { id: number; auteur: string | null; auteur_id: number | null; contenu: string; photo: string | null };
+
+export type Reaction = { emoji: string; n: number; moi: boolean };
+
+export type Reagi = Membre & { emoji: string };
+
+// Only on my own messages: recipients who opened it (lus), whose app received it since (recus), out of sur.
+export type EtatMessage = { lus: number; recus: number; sur: number };
+
+export type Lectures = Record<'lus' | 'recus' | 'envoyes', Membre[]>;
+
+// salon: a group made by a member, seen by its members only.
+export type CanalType = 'general' | 'equipe' | 'parents' | 'entraineurs' | 'bureau' | 'prive' | 'match' | 'journee' | 'salon';
 
 // A match, or a whole journée (rencontre_id null).
 export type CanalMatch = { rencontre_id: number | null; journee: number; date: string; heure: string | null };
@@ -761,20 +815,22 @@ export type Canal = {
   non_lus: number;
   suivi: boolean;
   epingler: boolean;
-  dernier: { auteur: string; contenu: string; date: string } | null;
+  dernier: { id: number; auteur: string; contenu: string; date: string } | null;
   match?: CanalMatch;
 };
 
 // Private conversation: autre = the other member's account; ouvert false: one of the two left, or no longer allowed.
-export type Prive = Omit<Canal, 'dernier'> & {
-  dernier: { id: number; auteur: string; contenu: string; date: string } | null;
+export type Prive = Canal & {
   autre: number;
   ouvert: boolean;
   bloque: boolean;
 };
 
+// gere: may rename it, add and remove members; membres: how many.
+export type Salon = Canal & { membres: number; gere: boolean };
+
 // disponible: private messages are for adults; actif: switched on in this account.
-export type Prives = { disponible: boolean; actif: boolean; conversations: Prive[] };
+export type Prives = { disponible: boolean; actif: boolean; conversations: Prive[]; salons: Salon[] };
 
 export type ContactPrive = Membre & { role: Role };
 
@@ -785,15 +841,38 @@ export type CanalVue = {
     ouvert?: boolean;
     bloque?: boolean;
     match?: CanalMatch;
+    gere?: boolean;
+    membres?: number;
+    photos: boolean;
   };
   messages: Message[];
   epingles: Message[];
   plus: boolean;
+  // Last message read before this reading; null: never opened.
+  vu: number | null;
+  version: string;
+  ecrivent: string[];
 };
+
+// Asked again with the version already received: nothing new but who is writing.
+export type CanalInchange = { inchange: true; version: string; ecrivent: string[] };
+
+export type Trouve = Pick<Message, 'id' | 'auteur' | 'auteur_id' | 'contenu' | 'date'> & { canal: Pick<Canal, 'id' | 'nom' | 'type'> };
 
 export type Membre = { id: number; prenom: string; nom: string };
 
-export type Pref = { categorie: string; libelle: string; active: boolean };
+export type MembreCanal = Membre & { gere?: boolean };
+
+export type Pref = { categorie: string; libelle: string; detail: string; active: boolean };
+
+export type RoleNotif = 'joueur' | 'membre' | 'capitaine' | 'entraineur' | 'bureau' | 'admin';
+
+// What this account hears about: by role, then subject by subject and channel by channel.
+export type ReglagesNotif = {
+  roles: { code: RoleNotif; libelle: string; detail: string; active: boolean }[];
+  categories: Pref[];
+  canaux: Pick<Canal, 'id' | 'nom' | 'type' | 'suivi'>[];
+};
 
 export type Essai = { appareils: number; acceptes: number; ecartes: number; erreurs: Record<string, number> };
 
@@ -839,6 +918,7 @@ export type Moi = {
   annuaire: boolean;
   doit_changer_mdp: boolean;
   prive: boolean;
+  lecture: boolean;
   club: ClubInfo;
   joueurs: Lien[];
   equipes: Equipe[];
@@ -1256,6 +1336,7 @@ export type RencontrePrevue = Rencontre & {
   gardee: 'publiee' | 'brouillon' | null;
   gere: boolean;
   joueurs: LignePrevue[];
+  doubles: number[][];
   manque: number;
   remplacants: LignePrevue[];
   alertes: Alerte[];
@@ -1280,8 +1361,47 @@ export type Prevision = PhaseRef & {
   equipes: (EquipeBase & { gere: boolean })[];
   journees: JourneePrevue[];
   joueurs: JoueurPrevu[];
-  types: { equipe_id: number; titulaires: FichePrevue[]; remplacants: FichePrevue[] }[];
+  types: { equipe_id: number; titulaires: FichePrevue[]; doubles: number[][]; remplacants: FichePrevue[] }[];
   types_pour: PhaseRef | null;
+};
+
+// chance: percentage of winning that doubles against the pairs of the division (adversaires), or a team of the same level.
+export type PaireConseil = DoubleLigne & { joueurs: number[]; chance: number };
+
+export type ChoixDoubles = { gagnes: number; paires: PaireConseil[] };
+
+// raison: what sets the first choice apart from the second.
+export type RaisonDoubles = 'equilibre' | 'forte' | 'entente' | 'habitude' | 'serre';
+
+export type ConseilDoubles = {
+  choix: ChoixDoubles[];
+  raison: RaisonDoubles | null;
+  adversaires: { points: number; paires: number; division: string | null } | null;
+};
+
+export type JoueurDouble = VD & {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  sexe: string | null;
+  points: number | null;
+};
+
+export type ConseilJoueurs = ConseilDoubles & { joueurs: JoueurDouble[] };
+
+// joueurs: line-up of the next match (origine), or the starting players of the phase while there is no calendar (depart).
+export type EquipeDoubles = EquipeBase &
+  ConseilDoubles & {
+    gere: boolean;
+    rencontre: Rencontre | null;
+    origine: 'publiee' | 'brouillon' | 'proposee' | 'depart' | null;
+    joueurs: number[];
+  };
+
+export type DoublesClub = PhaseRef & {
+  feuilles: { jouees: number; lues: number };
+  equipes: EquipeDoubles[];
+  joueurs: JoueurDouble[];
 };
 
 export type Regle = {

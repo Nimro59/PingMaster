@@ -5,7 +5,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { api } from '@/hooks/useApi';
 import { isIos, isWeb } from '@/utils/web';
-import { webForget, webSubscribe, type Abonnement } from '@/utils/webpush';
+import { webDrop, webForget, webSubscribe, type Abonnement } from '@/utils/webpush';
 
 // Remote push: the Android APK on a real phone (Expo Go dropped it in SDK 53), or a browser with Web Push.
 // An iPhone only gets Web Push once PingMaster is added to its home screen (iOS 16.4 or later).
@@ -18,14 +18,15 @@ export const isPushOk = isAndroidPush || isWebPush;
 // home: iPhone in a Safari tab, where notifications only exist after « Sur l'écran d'accueil ».
 export type Perm = 'ok' | 'ask' | 'blocked' | 'home' | 'off';
 
-type Cache = { token: string; uid: number; day: string };
+type Cache = { token: string; uid: number; day: string; bandeau?: boolean };
 
 const CACHE = 'pm_push';
 const PENDING = 'pm_push_retrait';
 
 const { HIGH, DEFAULT } = Notifications.AndroidImportance;
 
-// Importance is frozen once a channel exists on the phone; the server never targets a channel missing here.
+// Importance is frozen once a channel exists on the phone; the server never targets a channel missing here: `bandeau`, sent
+// with the device, tells it that messages have their new channel, shown at the top of the screen.
 const CHANNELS: [string, string, Notifications.AndroidImportance][] = [
   ['annonces', 'Annonces importantes', HIGH],
   ['entrainements', 'Entraînements', HIGH],
@@ -35,9 +36,10 @@ const CHANNELS: [string, string, Notifications.AndroidImportance][] = [
   ['sondages', 'Sondages', DEFAULT],
   ['evenements', 'Événements', HIGH],
   ['mentions', 'Mentions', HIGH],
-  ['messages', 'Messages des canaux suivis', DEFAULT],
+  ['conversations', 'Messages', HIGH],
   ['general', 'Général', HIGH],
 ];
+const OLD_CHANNEL = 'messages';
 // Security alerts only reach admins: other members never see this channel in the phone settings.
 const ADMIN_CHANNEL: [string, string, Notifications.AndroidImportance] = ['securite', 'Alertes de sécurité', HIGH];
 
@@ -157,15 +159,28 @@ export const registerPush = (uid: number, force: boolean, isCurrent: () => boole
       if (cache) await retire(cache.token);
       return;
     }
-    if (!force && cache?.uid === uid && cache.day === today()) return;
+    if (!force && cache?.uid === uid && cache.day === today() && cache.bandeau) return;
     const ab = await fetchToken();
     if (!ab || !isCurrent()) return;
     try {
-      await api.post('/moi/appareils', { token: ab.token, plateforme: isWeb ? 'web' : 'android', cles: ab.cles });
-      await write(CACHE, { token: ab.token, uid, day: today() });
+      await api.post('/moi/appareils', { token: ab.token, plateforme: isWeb ? 'web' : 'android', cles: ab.cles, bandeau: true });
+      await write(CACHE, { token: ab.token, uid, day: today(), bandeau: true });
+      if (isAndroidPush) await Notifications.deleteNotificationChannelAsync(OLD_CHANNEL);
       if ((await read<string>(PENDING)) === ab.token) await write(PENDING, null);
     } catch {}
   });
+
+// A conversation being read takes its notification away.
+export async function dropNotifs(lien: string) {
+  if (isWebPush) return webDrop(lien);
+  if (!isAndroidPush) return;
+  try {
+    const list = await Notifications.getPresentedNotificationsAsync();
+    await Promise.all(
+      list.filter(n => n.request.content.data?.lien === lien).map(n => Notifications.dismissNotificationAsync(n.request.identifier)),
+    );
+  } catch {}
+}
 
 const dismiss = async () => {
   if (isWebPush) return webForget();

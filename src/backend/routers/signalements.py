@@ -4,10 +4,11 @@ signale ; l'encadrement suit le traitement. Ni prêt de matériel ni créneaux d
 from datetime import timedelta
 from typing import Annotated, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, StringConstraints
 
 import push
+import qualites
 from database import get_db_connection, insert, one, rows
 from securite import a_le_role, exiger, utilisateur_courant
 
@@ -15,6 +16,8 @@ router = APIRouter(dependencies=[Depends(utilisateur_courant)])
 
 Categorie = Literal["table", "filet", "separations", "balles", "eclairage", "sol", "vestiaires", "autre"]
 Statut = Literal["ouvert", "en_cours", "resolu"]
+LIBELLES = {"table": "table", "filet": "filet", "separations": "séparations", "balles": "balles", "eclairage": "éclairage",
+            "sol": "sol", "vestiaires": "vestiaires", "autre": "autre problème"}
 GARDE_RESOLUS = timedelta(days=30)  # un problème résolu reste affiché un mois
 ORDRE = "CASE statut WHEN 'ouvert' THEN 0 WHEN 'en_cours' THEN 1 ELSE 2 END"
 CHAMPS = "id, auteur_id, categorie, objet, detail, statut, reponse, cree_le, maj_le"
@@ -72,7 +75,8 @@ def lister(u: dict = Depends(utilisateur_courant)):
 
 
 @router.post("/signalements")
-def signaler(data: SignalementModel, u: dict = Depends(utilisateur_courant)):
+def signaler(data: SignalementModel, taches: BackgroundTasks, u: dict = Depends(utilisateur_courant)):
+    """L'encadrement est prévenu ; ce qui est écrit ne se lit que dans l'application."""
     t = push.horodatage()
     conn = get_db_connection()
     try:
@@ -81,6 +85,10 @@ def signaler(data: SignalementModel, u: dict = Depends(utilisateur_courant)):
                              "VALUES (?, ?, ?, ?, ?, 'ouvert', ?, ?)",
                      (u["club_id"], u["id"], data.categorie, data.objet or None, data.detail, t, t))
         conn.commit()
+        push.notifier(taches, u["club_id"], "materiel", f"Matériel signalé : {data.objet or LIBELLES[data.categorie]}",
+                      f"Par {push.nom_court(u['prenom'], u['nom'])}, à prendre en charge.", "/signalements",
+                      comptes=qualites.comptes(cursor, u["club_id"], "entraineur", "bureau"), sauf=(u["id"],),
+                      tag=f"signalement-{sid}")
         return _vue(cursor, u, [_signalement(cursor, sid, u["club_id"])])[0]
     finally:
         conn.close()

@@ -17,8 +17,8 @@ type RowProps = {
   icon?: IconName;
   t?: Tone;
   label: string;
-  sub?: string;
-  right?: ReactNode;
+  sub?: ReactNode; // text, or spans of it
+  right?: ReactNode; // false: no arrow either, the row acts at once instead of opening something
   onPress?: () => void;
 };
 
@@ -77,13 +77,8 @@ export const edge = (i: number, n: number) => [s.part, i > 0 && s.partSep, i ===
 // (their card is then a List `isFull`).
 export function Row({ icon, t = 'primary', label, sub, right, onPress }: RowProps) {
   const { fg } = tone[t];
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={!onPress}
-      accessibilityRole={onPress ? 'button' : undefined}
-      style={({ pressed }) => [gs.row, s.row, pressed && s.pressed]}
-    >
+  const body = (
+    <>
       {!!icon && (
         <View style={[gs.center, s.tile]}>
           <Ionicons name={icon} size={19} color={fg} />
@@ -94,6 +89,13 @@ export function Row({ icon, t = 'primary', label, sub, right, onPress }: RowProp
         {!!sub && <Text style={txt.sub}>{sub}</Text>}
       </View>
       {right == null ? !!onPress && <Ionicons name="chevron-forward" size={18} color={C.textMuted} /> : <View>{right}</View>}
+    </>
+  );
+  // Without an action, not a button « disabled »: a screen reader would say so of the switch it holds.
+  if (!onPress) return <View style={[gs.row, s.row]}>{body}</View>;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [gs.row, s.row, pressed && s.pressed]}>
+      {body}
     </Pressable>
   );
 }

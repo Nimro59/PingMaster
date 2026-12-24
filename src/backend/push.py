@@ -28,6 +28,8 @@ from fastapi import BackgroundTasks
 from py_vapid import Vapid02
 from pywebpush import WebPusher
 
+import direct
+import qualites
 from database import get_db_connection, rows
 
 URL_ENVOI = "https://exp.host/--/api/v2/push/send"
@@ -53,28 +55,41 @@ FINS_WEB = {404, 410}  # abonnement expiré ou retiré par le navigateur
 
 
 class Categorie(NamedTuple):
-    code: str  # aussi le canal Android créé par l'app
+    code: str
     libelle: str
+    detail: str
     defaut: bool
     priorite: str
     ttl: int  # secondes pendant lesquelles Expo tente encore la livraison
-    role: str = "membre"  # rôle minimal pour la voir et la régler
+    qualites: Tuple[str, ...] = ()  # rôles qui la reçoivent (qualites.py) ; aucun : tout le monde, sans coupure par rôle
+    canal: Optional[str] = None  # canal Android, sinon le code : une app pas à jour n'affiche rien dans un canal inconnu
 
 
-# Ordre de l'écran Réglages → Notifications. Sans choix enregistré, une catégorie prend son défaut.
+# Ordre de l'écran Réglages → Notifications. Sans choix enregistré, une catégorie prend son défaut, tant que l'un des rôles
+# qui la reçoivent n'est pas coupé.
 CATEGORIES = (
-    Categorie("annonces", "Annonces importantes", True, "high", 3 * JOUR),
-    Categorie("entrainements", "Entraînements", True, "high", JOUR),
-    Categorie("championnat", "Championnat et critérium", True, "high", 2 * JOUR),
-    Categorie("tournois", "Tournois internes", True, "high", 3600),  # appel d'un match : inutile une heure après
-    Categorie("agenda", "Mes inscriptions à l'agenda", True, "high", JOUR),
-    Categorie("sondages", "Sondages", True, "normal", 3 * JOUR),
-    Categorie("evenements", "Événements", False, "high", 3 * JOUR),
-    Categorie("mentions", "Mentions", False, "high", JOUR),
-    Categorie("messages", "Canaux suivis et messages privés", True, "normal", JOUR),
-    Categorie("securite", "Alertes de sécurité", True, "high", JOUR, "admin"),  # alertes de journal.py
+    Categorie("annonces", "Annonces importantes", "Salle fermée, assemblée, urgence", True, "high", 3 * JOUR, ("membre",)),
+    Categorie("entrainements", "Entraînements", "Séance annulée ou déplacée", True, "high", JOUR, ("joueur", "entraineur")),
+    Categorie("championnat", "Championnat et critérium", "Convocation, disponibilités, veille de match, points du mois", True,
+              "high", 2 * JOUR, ("joueur",)),
+    Categorie("tournois", "Tournois internes", "Ton match est appelé à une table", True, "high", 3600, ("joueur",)),
+    Categorie("agenda", "Mes inscriptions à l'agenda", "La veille, ou si le rendez-vous change", True, "high", JOUR, ("membre",)),
+    Categorie("sondages", "Sondages", "Un sondage attend ton avis", True, "normal", 3 * JOUR, ("membre",)),
+    Categorie("evenements", "Événements", "Chaque nouveau rendez-vous du club", False, "high", 3 * JOUR, ("membre",)),
+    Categorie("mentions", "Mentions", "Quelqu'un écrit ton nom dans un canal", False, "high", JOUR),
+    Categorie("messages", "Canaux suivis", "Nouveau message, une fois par conversation tant que tu ne l'as pas lue", True, "high",
+              JOUR),
+    Categorie("prives", "Messages privés et groupes", "Un membre t'écrit, ou écrit dans un de tes groupes", True, "high", JOUR,
+              canal="messages"),
+    Categorie("organisation", "Organisation des équipes", "Refus, équipe à compléter, calendrier modifié", True, "high", JOUR,
+              ("capitaine", "bureau"), "general"),
+    Categorie("affiliations", "Licences et rattachements", "Rattachement à valider, licence validée à la FFTT", True, "high",
+              3 * JOUR, ("bureau",), "general"),
+    Categorie("materiel", "Matériel signalé", "Table, filet, balles : à prendre en charge", True, "normal", 3 * JOUR,
+              ("entraineur", "bureau"), "general"),
+    Categorie("securite", "Alertes de sécurité", "Connexion suspecte, nouvel administrateur", True, "high", JOUR, ("admin",)),
 )
-GENERAL = Categorie("general", "Notification d'essai", True, "high", 3600)  # sans interrupteur
+GENERAL = Categorie("general", "Notification d'essai", "", True, "high", 3600)  # sans interrupteur
 PAR_CODE = {c.code: c for c in CATEGORIES + (GENERAL,)}
 
 
@@ -158,14 +173,20 @@ class Compteur:
             self.noter(cle)
             return True
 
+    def liberer(self, cle: Any):
+        """Oublie ses passages : le prochain compte comme le premier."""
+        with _verrou:
+            self._passages.pop(cle, None)
+
     def __len__(self) -> int:
         return len(self._passages)
 
 
-MESSAGES = Compteur(1, timedelta(minutes=10))  # par (destinataire, canal)
+MESSAGES = Compteur(1, timedelta(minutes=10))  # par (destinataire, canal), jusqu'à ce qu'il lise le canal
 MENTION_COUPLE = Compteur(1, timedelta(minutes=2))  # par (auteur, destinataire)
 MENTION_AUTEUR = Compteur(30, timedelta(hours=1))  # par auteur
 ESSAI = Compteur(1, timedelta(minutes=1))  # par compte
+DEMANDE = Compteur(1, timedelta(minutes=10))  # rattachements demandés, par compte
 RETRAIT = Compteur(30, timedelta(hours=1))  # par adresse IP (retrait sans session)
 
 
@@ -241,17 +262,29 @@ def _marques(n: int) -> str:
     return ", ".join("?" * n)
 
 
+def actives(cursor, siennes: Dict[int, Set[str]], cats: Sequence[Categorie]) -> Dict[int, Set[str]]:
+    """{compte : catégories qu'il reçoit}, d'après les qualités de chacun : son choix pour la catégorie, sinon son défaut tant
+    que l'une des qualités qui la reçoivent n'est pas coupée."""
+    ids = tuple(sorted(siennes))
+    if not ids:
+        return {}
+    cursor.execute(f"SELECT utilisateur_id, categorie, active FROM preferences_notif WHERE utilisateur_id IN ({_marques(len(ids))}) "
+                   f"AND categorie IN ({_marques(len(cats))})", (*ids, *(c.code for c in cats)))
+    choix = {(uid, code): bool(active) for uid, code, active in cursor.fetchall()}
+    coupees = qualites.coupees(cursor, ids)
+
+    def defaut(uid: int, c: Categorie) -> bool:
+        return c.defaut and (not c.qualites or bool(siennes[uid] & set(c.qualites) - coupees.get(uid, set())))
+    return {uid: {c.code for c in cats if choix.get((uid, c.code), defaut(uid, c))} for uid in ids}
+
+
 def _appareils(cursor, club_id: int, cat: Categorie, comptes: Optional[Sequence[int]], sauf: Sequence[int]) -> List[dict]:
-    """Compte du club et actif ; appareil actif dont la session n'a pas été coupée (même contrôle que securite.py) ;
-    catégorie active, ou son défaut sans choix enregistré (general : toujours)."""
-    query = ("SELECT a.id, a.utilisateur_id, a.expo_token, a.plateforme, a.cles FROM appareils a "
+    """Compte du club et actif ; appareil actif dont la session n'a pas été coupée (même contrôle que securite.py) ; catégorie
+    reçue par le compte (general : toujours)."""
+    query = ("SELECT a.id, a.utilisateur_id, a.expo_token, a.plateforme, a.cles, a.bandeau FROM appareils a "
              "JOIN utilisateurs u ON u.id = a.utilisateur_id "
              "WHERE u.club_id = ? AND u.actif = 1 AND a.actif = 1 AND a.version = u.jeton_version")
     params: List[Any] = [club_id]
-    if cat.code != GENERAL.code:
-        query += (" AND COALESCE((SELECT p.active FROM preferences_notif p "
-                  "WHERE p.utilisateur_id = u.id AND p.categorie = ?), ?) = 1")
-        params += [cat.code, int(cat.defaut)]
     if comptes is not None:
         query += f" AND u.id IN ({_marques(len(comptes))})"
         params += list(comptes)
@@ -259,7 +292,12 @@ def _appareils(cursor, club_id: int, cat: Categorie, comptes: Optional[Sequence[
         query += f" AND u.id NOT IN ({_marques(len(sauf))})"
         params += list(sauf)
     cursor.execute(query + " ORDER BY a.id", tuple(params))
-    return rows(cursor)
+    appareils = rows(cursor)
+    if cat.code == GENERAL.code or not appareils:
+        return appareils
+    siennes, uids = qualites.du_club(cursor, club_id), {a["utilisateur_id"] for a in appareils}
+    recoivent = actives(cursor, {uid: q for uid, q in siennes.items() if uid in uids}, (cat,))
+    return [a for a in appareils if cat.code in recoivent.get(a["utilisateur_id"], ())]
 
 
 def _choisir(cursor, club_id: int, cat: Categorie, comptes: Optional[Iterable[int]], sauf: Iterable[int],
@@ -299,11 +337,14 @@ def _court(texte: str, n: int) -> str:
     return texte if len(texte) <= n else texte[:n - 1].rstrip() + "…"
 
 
-def message_expo(jeton: str, cat: Categorie, titre: str, corps: str, lien: str, tag: Optional[str] = None) -> dict:
-    """Un message par appareil ; data sans nom, e-mail ni identifiant de personne. Toujours sous les 4 096 octets."""
+def message_expo(jeton: str, cat: Categorie, titre: str, corps: str, lien: str, tag: Optional[str] = None,
+                 bandeau: Any = False) -> dict:
+    """Un message par appareil ; data sans nom, e-mail ni identifiant de personne. Toujours sous les 4 096 octets. bandeau :
+    l'application a créé le canal « conversations » (l'importance d'un canal ne change plus une fois créé sur le téléphone)."""
+    canal = cat.canal or cat.code
     m = {"to": jeton, "title": _court(titre, MAX_TITRE), "body": _court(corps, MAX_CORPS),
-         "data": {"lien": lien, "categorie": cat.code}, "channelId": cat.code, "sound": "default",
-         "priority": cat.priorite, "ttl": cat.ttl}
+         "data": {"lien": lien, "categorie": cat.code}, "channelId": "conversations" if bandeau and canal == "messages" else canal,
+         "sound": "default", "priority": cat.priorite, "ttl": cat.ttl}
     if tag:
         m["tag"] = tag  # Android : remplace la notification de même tag déjà affichée
     return m
@@ -397,7 +438,7 @@ def _envoyer(conn, cat: Categorie, appareils: List[dict], titre: str, corps: str
     tickets: List[str] = []
     for i in range(0, len(appareils), PAR_ENVOI):
         lot = appareils[i:i + PAR_ENVOI]
-        statut, rep = _demander(URL_ENVOI, [message_expo(a["expo_token"], cat, titre, corps, lien, tag) for a in lot])
+        statut, rep = _demander(URL_ENVOI, [message_expo(a["expo_token"], cat, titre, corps, lien, tag, a["bandeau"]) for a in lot])
         etrangers = _etrangers(rep) if statut == 400 else set()
         if etrangers:
             # Expo rejette tout le lot : jetons étrangers désactivés, le reste renvoyé une seule fois
@@ -409,7 +450,7 @@ def _envoyer(conn, cat: Categorie, appareils: List[dict], titre: str, corps: str
             lot = [a for a in lot if a["expo_token"] not in etrangers]
             if not lot:
                 continue
-            statut, rep = _demander(URL_ENVOI, [message_expo(a["expo_token"], cat, titre, corps, lien, tag) for a in lot])
+            statut, rep = _demander(URL_ENVOI, [message_expo(a["expo_token"], cat, titre, corps, lien, tag, a["bandeau"]) for a in lot])
         if statut == 200:
             tickets += _tickets(cursor, lot, rep, bilan)
         else:
@@ -660,10 +701,13 @@ def diffuser(club_id: int, categorie: str, titre: str, corps: str, lien: str,
 
 
 def discussion(taches: BackgroundTasks, club_id: int, canal_id: int, canal: str, auteur_id: int, auteur: str,
-               mentions: Iterable[int] = (), abonnes: Iterable[int] = ()):
-    """Après un message d'un canal : mentions d'abord, puis les abonnés du canal (« Canaux suivis et messages privés »), sauf
-    l'auteur et les mentionnés effectivement notifiés. Titre : le nom du canal ; jamais le texte ; auteur = nom_court()."""
-    taches.add_task(_en_fond, _discussion, club_id, canal_id, canal, auteur_id, auteur, tuple(mentions), tuple(abonnes))
+               mentions: Iterable[int] = (), abonnes: Iterable[int] = (), categorie: str = "messages",
+               repondu: Optional[int] = None):
+    """Après un message d'un canal : celui à qui il répond et les mentions d'abord, puis les abonnés (« messages », ou « prives »),
+    sauf l'auteur, ceux qui ont la conversation à l'écran et ceux qui viennent d'être notifiés. Titre : le nom du canal ;
+    jamais le texte ; auteur = nom_court()."""
+    taches.add_task(_en_fond, _discussion, club_id, canal_id, canal, auteur_id, auteur, tuple(mentions), tuple(abonnes),
+                    categorie, repondu)
 
 
 def _mention(auteur_id: int) -> Callable[[int], bool]:
@@ -677,14 +721,15 @@ def _mention(auteur_id: int) -> Callable[[int], bool]:
 
 
 def _discussion(club_id: int, canal_id: int, canal: str, auteur_id: int, auteur: str, mentions: Sequence[int],
-                abonnes: Sequence[int]):
+                abonnes: Sequence[int], categorie: str, repondu: Optional[int]):
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
         acceptes = 0
-        notifies: Set[int] = set()
-        etapes = [("mentions", mentions, _mention(auteur_id), f"{auteur} t'a mentionné", None),
-                  ("messages", abonnes, lambda uid: MESSAGES.prendre((uid, canal_id)), f"Nouveau message de {auteur}",
+        notifies: Set[int] = direct.regardent(canal_id)
+        etapes = [("mentions", () if repondu is None else (repondu,), _mention(auteur_id), f"{auteur} t'a répondu", None),
+                  ("mentions", mentions, _mention(auteur_id), f"{auteur} t'a mentionné", None),
+                  (categorie, abonnes, lambda uid: MESSAGES.prendre((uid, canal_id)), f"Nouveau message de {auteur}",
                    f"canal-{canal_id}")]
         for code, comptes, accepter, corps, tag in etapes:
             if not comptes:

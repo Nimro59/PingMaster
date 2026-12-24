@@ -47,12 +47,15 @@ from fastapi.routing import APIRoute, iter_route_contexts  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import api  # noqa: E402
+import canaux  # noqa: E402
 import championnat  # noqa: E402
 import database  # noqa: E402
+import doubles  # noqa: E402
 import entrainements  # noqa: E402
 import fftt  # noqa: E402
 import import_licencies  # noqa: E402
 import push  # noqa: E402
+import qualites  # noqa: E402
 import journal as jsec  # noqa: E402  (« journal » sert de variable plus bas)
 import mdp as politique  # noqa: E402
 import protections  # noqa: E402
@@ -319,7 +322,10 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 16)), f"schema_version = [1 … 15] (passage {passage})")
+        ok(versions() == list(range(1, 18)), f"schema_version = [1 … 17] (passage {passage})")
+        ok({"messages_recus", "lecture"} <= cols("utilisateurs"), "migration 16 : messages reçus, confirmations de lecture")
+        ok({"reponse_a", "modifie_le", "transfere", "systeme", "cle"} <= cols("messages") and cols("reactions") == {"message_id", "utilisateur_id", "emoji", "le"}
+           and cols("salon_membres") == {"canal_id", "utilisateur_id", "gere", "depuis", "le"}, "migration 17 : réponses, réactions, groupes")
         ok(cols("fftt_cache") == {"cle", "contenu", "recu"} and cols("reglages") == {"cle", "valeur"}
            and sql("SELECT COUNT(*) FROM joueurs WHERE points IS NOT NULL") == [(0,)]
            and sql("SELECT COUNT(*) FROM points_historique") == [(0,)],
@@ -346,7 +352,7 @@ if vierge:
         ok(sql("SELECT auteur_id, club_id FROM messages") == [(None, 1)] * 4,
            "anciens messages (clubs de démonstration compris) rattachés au club 1, sans auteur_id")
         ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le",
-                                 "cles"}, "migrations 4 et 11 : table appareils (colonnes exactes)")
+                                 "cles", "bandeau"}, "migrations 4, 11 et 17 : table appareils (colonnes exactes)")
         ok(cols("preferences_notif") == {"utilisateur_id", "categorie", "active"}, "table preferences_notif (colonnes exactes)")
         ok(cols("tickets_push") == {"id", "appareil_id", "cree_le"}, "table tickets_push : aucune donnée personnelle")
         ok("important" in cols("posts") and "mentions" in cols("messages")
@@ -427,7 +433,7 @@ if vierge:
     ok(sql("SELECT COUNT(*) FROM seances") == [(1,)] and sql("SELECT COUNT(*) FROM presences WHERE seance_id IS NULL") == [(2,)],
        "migration 5 rejouée : sans effet")
     ok(cols("appareils") == {"id", "utilisateur_id", "expo_token", "plateforme", "version", "actif", "cree_le", "maj_le",
-                             "cles"}
+                             "cles", "bandeau"}
        and sql("SELECT statut FROM evenements") == [("prevu",)], "migration 4 rejouée : sans effet")
     # Envois groupés : marqueurs « ? », « % » littéral, points en double précision, index unique (joueur, jour, source)
     a_id = sql("SELECT id FROM joueurs WHERE licence = ?", ("OLD-1",))[0][0]
@@ -461,7 +467,7 @@ AUJ = datetime.now(timezone.utc).date().isoformat()  # date envoyée par l'appli
 CODE = "Ouroux-2026"
 U = {}  # comptes de test : clé -> {id, tok, email, nom}
 anon = None  # TestClient sans en-tête (défini plus bas)
-CHAMPS_MOI = {"id", "email", "prenom", "nom", "role", "telephone", "annuaire", "prive", "doit_changer_mdp", "club",
+CHAMPS_MOI = {"id", "email", "prenom", "nom", "role", "telephone", "annuaire", "prive", "lecture", "doit_changer_mdp", "club",
               "joueurs", "equipes"}
 CHAMPS_CLUB = {"id", "nom", "numero_affiliation", "ville", "salle_nom", "salle_adresse"}
 CHAMPS_LIEN = {"id", "joueur_id", "nom", "prenom", "lien", "statut"}
@@ -544,6 +550,7 @@ def valider(lien_id, accepte=True, qui="bur"):
 PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connexion"),
              ("POST", "/appareils/retrait"), ("POST", "/taches/quotidiennes"), ("GET", "/public/joueurs"),
              ("GET", "/public/joueurs/1"), ("GET", "/public/club"), ("GET", "/public/equipes"), ("GET", "/public/equipes/bilan"),
+             ("GET", "/public/equipes/doubles"),
              ("GET", "/public/equipes/1"), ("GET", "/public/equipes/1/rencontres/1"), ("GET", "/public/equipes/1/adversaire/1"),
              ("GET", "/public/criterium"), ("GET", "/public/criterium/1"), ("GET", "/public/criterium/divisions/1"),
              ("GET", "/public/duel")}
@@ -565,7 +572,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.18.1", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.19.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -2515,20 +2522,17 @@ with TestClient(api.app) as anon:
     ok(retirer(jeton_w("inconnu"), ip="198.51.100.77").status_code == 200, "une heure plus tard (horloge) : 200")
 
     # --- W9. Préférences : événements (nouveaux) et mentions coupés par défaut ; messages des canaux suivis actifs (lot 7)
-    DEFAUT = [{"categorie": "annonces", "libelle": "Annonces importantes", "active": True},
-              {"categorie": "entrainements", "libelle": "Entraînements", "active": True},
-              {"categorie": "championnat", "libelle": "Championnat et critérium", "active": True},
-              {"categorie": "tournois", "libelle": "Tournois internes", "active": True},
-              {"categorie": "agenda", "libelle": "Mes inscriptions à l'agenda", "active": True},
-              {"categorie": "sondages", "libelle": "Sondages", "active": True},
-              {"categorie": "evenements", "libelle": "Événements", "active": False},
-              {"categorie": "mentions", "libelle": "Mentions", "active": False},
-              {"categorie": "messages", "libelle": "Canaux suivis et messages privés", "active": True}]
+    DEFAUT = [{"categorie": code, "libelle": libelle, "detail": push.PAR_CODE[code].detail, "active": active}
+              for code, libelle, active in (("annonces", "Annonces importantes", True), ("entrainements", "Entraînements", True),
+                                            ("championnat", "Championnat et critérium", True), ("tournois", "Tournois internes", True),
+                                            ("agenda", "Mes inscriptions à l'agenda", True), ("sondages", "Sondages", True),
+                                            ("evenements", "Événements", False), ("mentions", "Mentions", False),
+                                            ("messages", "Canaux suivis", True), ("prives", "Messages privés et groupes", True))]
     r = get("/moi/notifications", tok("wb"))
     reponses.append(r)
     ok(r.status_code == 200 and r.json() == DEFAUT, f"valeurs par défaut, libellés et ordre {r.text}")
     r = choisir("wb", "evenements", {"active": True})
-    ok(r.status_code == 200 and r.json() == {"categorie": "evenements", "libelle": "Événements", "active": True},
+    ok(r.status_code == 200 and r.json() == {**DEFAUT[6], "active": True},
        f"réponse : la catégorie modifiée {r.text}")
     ok(get("/moi/notifications", tok("wb")).json() == [*DEFAUT[:6], {**DEFAUT[6], "active": True}, *DEFAUT[7:]],
        "seule cette catégorie change")
@@ -2640,11 +2644,16 @@ with TestClient(api.app) as anon:
         ("agenda", "Mes inscriptions à l'agenda", True, "high", 86400), ("sondages", "Sondages", True, "normal", 259200),
         ("evenements", "Événements", False, "high", 259200),
         ("mentions", "Mentions", False, "high", 86400),
-        ("messages", "Canaux suivis et messages privés", True, "normal", 86400),
+        ("messages", "Canaux suivis", True, "high", 86400), ("prives", "Messages privés et groupes", True, "high", 86400),
+        ("organisation", "Organisation des équipes", True, "high", 86400),
+        ("affiliations", "Licences et rattachements", True, "high", 259200), ("materiel", "Matériel signalé", True, "normal", 259200),
         ("securite", "Alertes de sécurité", True, "high", 86400)],
        "catégories : libellés, défauts, priorité, durée")
-    ok([c.code for c in push.CATEGORIES if c.role != "membre"] == ["securite"] and push.PAR_CODE["securite"].role == "admin",
-       "alertes de sécurité : catégorie des admins seulement")
+    ok({c.code: c.qualites for c in push.CATEGORIES if set(c.qualites) & {"capitaine", "bureau", "admin"}}
+       == {"organisation": ("capitaine", "bureau"), "affiliations": ("bureau",), "materiel": ("entraineur", "bureau"), "securite": ("admin",)}
+       and all(q in qualites.PAR_CODE for c in push.CATEGORIES for q in c.qualites), "catégories réservées à un rôle")
+    ok({c.canal for c in push.CATEGORIES if c.canal} == {"messages", "general"} and all(c.canal for c in push.CATEGORIES if c.code in (
+        "prives", "organisation", "affiliations", "materiel")), "catégories du lot 16 : canaux Android que les versions précédentes ont déjà")
     ok((push.GENERAL.code, push.GENERAL.priorite, push.GENERAL.ttl) == ("general", "high", 3600), "notification d'essai")
     ok(push.nom_court(" Jean  Paul ", " de la Tour") == "Jean Paul D." and push.nom_court("Ana", " ") == "Ana",
        "« Prénom N. »")
@@ -2930,8 +2939,8 @@ with TestClient(api.app) as anon:
        "abonné (catégorie active par défaut) : « Nouveau message de Prénom N. »")
     m = expo.messages()[0]
     ok((m["title"], m["data"], m["priority"], m["ttl"], m["tag"]) == (
-        "Canal X", {"lien": "/canal/99", "categorie": "messages"}, "normal", 86400, "canal-99"),
-       f"message : titre = nom du canal, lien /canal/99, priorité normale, 1 jour, tag canal-99 {m}")
+        "Canal X", {"lien": "/canal/99", "categorie": "messages"}, "high", 86400, "canal-99"),
+       f"message : titre = nom du canal, lien /canal/99, priorité haute (elle arrive même écran éteint), 1 jour, tag canal-99 {m}")
     avancer(minutes=9, seconds=59)
     r, journal = journal_de(chat_x)
     ok(r == {} and expo.envois() == [] and "2 retenus (limites)" in journal, f"deuxième message dans les 10 minutes : rien {journal}")
@@ -3253,8 +3262,8 @@ with TestClient(api.app) as anon:
     ok(chat_y("xa", SECRET_Y) == {JYB: ("messages", "Nouveau message de Xavier A.")},
        "abonné : « Nouveau message de Prénom N. »")
     m = expo.messages()[0]
-    ok((m["title"], m["data"]["lien"], m["tag"], m["priority"]) == ("Général", f"/canal/{GEN}", f"canal-{GEN}", "normal"),
-       f"message : titre = nom du canal, lien /canal/N, tag canal-N, priorité normale {m}")
+    ok((m["title"], m["data"]["lien"], m["tag"], m["priority"]) == ("Général", f"/canal/{GEN}", f"canal-{GEN}", "high"),
+       f"message : titre = nom du canal, lien /canal/N, tag canal-N, priorité haute {m}")
     ok(SECRET_Y not in json.dumps(expo.appels, ensure_ascii=False), "le texte du message ne part jamais chez Expo")
     avancer(minutes=9, seconds=59)
     ok(chat_y("xa") == {} and expo.envois() == [], "deuxième message dans les 10 minutes : rien")
@@ -3553,10 +3562,10 @@ nouvelle_section()
 securite.reinitialiser_limite()
 for table in ("tickets_push", "appareils", "preferences_notif"):
     sql(f"DELETE FROM {table}")
-VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_veille": 0, "rappels_agenda": 0, "anonymises": 0,
+VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_equipes": 0, "rappels_veille": 0, "rappels_agenda": 0, "anonymises": 0,
         "messages_effaces": 0, "recus": {}, "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0,
         "fftt_championnat": {"equipes": 0, "rencontres": 0, "prevenus": 0, "feuilles": 0},
-        "fftt_criterium": {"divisions": 0, "evenements": 0, "notifications": 0}, "fftt_points": 0}
+        "fftt_criterium": {"divisions": 0, "evenements": 0, "notifications": 0}, "fftt_points": 0, "fftt_licences": 0}
 
 
 def tache(entete=None, ip=None):
@@ -3932,7 +3941,7 @@ with TestClient(api.app) as anon:
     _, DPA = appareil("pa4", "s-pa4")
     _, DAD = appareil("ad4", "s-ad4")
     appareil("au4", "s-au4")
-    appareil("co4", "s-co4")
+    _, DCO = appareil("co4", "s-co4")
     ok(post(f"/seances/{S2}/annulation", tok("pa4"), json={}).status_code == 403, "annulation : encadrement")
     r, msgs = envoi4("co4", "POST", f"/seances/{S2}/annulation", {"motif": " Salle prise "})
     ok(r.status_code == 200 and r.json()["statut"] == "annulee" and r.json()["motif_annulation"] == "Salle prise",
@@ -3998,7 +4007,7 @@ with TestClient(api.app) as anon:
     r, msgs = envoi4("bur", "POST", "/fermetures", FV)
     ok(r.status_code == 200 and r.json()["seances_annulees"] == 6, f"6 séances annulées {r.text}")
     FN = r.json()["id"]
-    ok(sorted(m["to"] for m in msgs) == sorted([DPA, DAD]), "prévenus : les comptes des joueurs des groupes")
+    ok(sorted(m["to"] for m in msgs) == sorted([DPA, DAD, DCO]), "prévenus : les comptes des joueurs des groupes et l'entraîneur du créneau")
     ok((msgs[0]["title"], msgs[0]["body"], msgs[0]["data"]["lien"]) == (
         "Pas d'entraînement : Vacances de Noël", "Du sam. 19/12 au dim. 03/01", "/seances"), f"texte {msgs[0]}")
     ok(sql("SELECT statut FROM seances WHERE id = ?", (STAGE,)) == [("prevue",)], "stage pendant les vacances : maintenu")
@@ -4007,8 +4016,8 @@ with TestClient(api.app) as anon:
     r, msgs = envoi4("bur", "POST", "/fermetures", {"du": "2026-12-29", "au": "2027-01-19", "groupe_id": GJ,
                                                     "motif": "Salle indisponible"})
     FJ = r.json()["id"]
-    ok(r.json()["groupe"] == "Jeunes" and [m["to"] for m in msgs] == [DPA] and msgs[0]["body"].endswith(", Jeunes"),
-       f"fermeture d'un groupe : ses comptes seulement {msgs}")
+    ok(r.json()["groupe"] == "Jeunes" and sorted(m["to"] for m in msgs) == sorted([DPA, DCO]) and msgs[0]["body"].endswith(", Jeunes"),
+       f"fermeture d'un groupe : ses comptes et son entraîneur seulement {msgs}")
     ok([f["id"] for f in get("/fermetures", tok("mem")).json()] == [FN, FJ], "GET /fermetures (membre)")
     horloge("2026-11-24", 10)
     ok(tache4().status_code == 200, "tâche du 24/11")
@@ -4706,10 +4715,16 @@ with TestClient(api.app) as anon:
     expo.appels.clear()
     r = tache4().json()
     msgs = expo.messages()
-    ok((r["rappels_dispos"], r["rappels_veille"]) == (0, 1) and a_qui(msgs) == ["ca5", "jo5"]
-       and msgs[0]["title"] == "Demain : Ouroux 1" and msgs[0]["body"] == "Contre Gueugnon 1, sam. 05/12 à 17:00.",
+    veille = [m for m in msgs if m["title"].startswith("Demain")]
+    ok((r["rappels_dispos"], r["rappels_veille"]) == (0, 1) and a_qui(veille) == ["ca5", "jo5"]
+       and veille[0]["title"] == "Demain : Ouroux 1" and veille[0]["body"] == "Contre Gueugnon 1, sam. 05/12 à 17:00.",
        f"veille : convoqués et capitaine {r} {a_qui(msgs)}")
-    ok(tache4().json()["rappels_veille"] == 0, "veille : une seule fois")
+    reste = [m for m in msgs if m not in veille]
+    ok(r["rappels_equipes"] == 1 and a_qui(reste) == ["cb5"] and (reste[0]["title"], reste[0]["body"], reste[0]["channelId"])
+       == ("À compléter : Ouroux 2", "J5 contre Digoin 1, sam. 05/12 à 17:00 : composition à publier.", "general"),
+       f"équipe pas prête : son capitaine le sait {reste}")
+    encore = tache4().json()
+    ok((encore["rappels_veille"], encore["rappels_equipes"]) == (0, 0), "veille, équipes à compléter : une seule fois")
 
     # --- AC14. Phase 2 : équipes recopiées ; fiche joueur ; suppressions
     ok(post("/championnat/copie", tok("ca5"), json={"saison": S5, "phase": 2}).status_code == 403, "copie : bureau")
@@ -5256,9 +5271,12 @@ with TestClient(api.app) as anon:
     CAN = {code: c_["id"] for code, c_ in cb.items()}
     ok(all(set(c_) == {"id", "code", "type", "nom", "non_lus", "suivi", "epingler", "dernier"} for c_ in cb.values())
        and (cb[CODE_EQ]["nom"], cb[CODE_EQ]["type"]) == ("Ouroux 7", "equipe"), f"forme d'un canal {cb[CODE_EQ]}")
-    ok({code: c_["suivi"] for code, c_ in cb.items()} == {"general": False, CODE_EQ: True, "parents": True,
-                                                          "entraineurs": True, "bureau": True},
-       "suivi par défaut : tous les canaux sauf Général")
+    ok({code: c_["suivi"] for code, c_ in cb.items()} == {"general": False, CODE_EQ: False, "parents": False,
+                                                          "entraineurs": False, "bureau": True}
+       and [{code: c_["suivi"] for code, c_ in canaux7(k).items()} for k in ("a7", "p7", "c7", "e7")]
+       == [{"general": False, CODE_EQ: True}, {"general": False, CODE_EQ: True, "parents": True}, {"general": False, CODE_EQ: True},
+           {"general": False, "parents": True, "entraineurs": True}],
+       "suivi par défaut : les canaux qui concernent chacun ; le bureau lit les autres sans être notifié")
     ok([c_["epingler"] for c_ in canaux7("a7").values()] == [False, False]
        and [c_["epingler"] for c_ in canaux7("c7").values()] == [False, True]
        and all(c_["epingler"] for c_ in canaux7("e7").values()), "épingler : encadrement ; capitaine dans son équipe")
@@ -5283,14 +5301,15 @@ with TestClient(api.app) as anon:
     ok(sql("SELECT mentions, canal_id FROM messages WHERE id = ?", (m1,)) == [(str(C7), CAN[CODE_EQ])],
        "mentions : seulement les membres du canal, sans l'auteur")
     ok(envoyes7() == {"c7": [("mentions", "Ouroux Sept", "Adam S. t'a mentionné")],
-                      "p7": [("messages", "Ouroux Sept", "Nouveau message de Adam S.")],
-                      "b7": [("messages", "Ouroux Sept", "Nouveau message de Adam S.")]},
-       "mention d'abord ; puis les abonnés du canal (parent, bureau), jamais le texte")
+                      "p7": [("messages", "Ouroux Sept", "Nouveau message de Adam S.")]},
+       "mention d'abord ; puis les abonnés du canal (parent, pas le bureau), jamais le texte")
+    ok(req("PUT", f"/canaux/{CAN[CODE_EQ]}/suivi", tok("b7"), json={"suivi": True}).status_code == 200, "le bureau peut suivre une équipe")
     ok(req("PUT", f"/canaux/{CAN['general']}/suivi", tok("p7"), json={"suivi": True}).json() == {"suivi": True}
        and req("PUT", f"/canaux/{CAN['general']}/suivi", tok("p7"), json={"suivi": "oui"}).status_code == 422,
        "p7 suit Général (booléen strict)")
     ecrire7("a7", CAN[CODE_EQ], "Deuxième")
-    ok(envoyes7() == {"c7": [("messages", "Ouroux Sept", "Nouveau message de Adam S.")]},
+    ok(envoyes7() == {"c7": [("messages", "Ouroux Sept", "Nouveau message de Adam S.")],
+                      "b7": [("messages", "Ouroux Sept", "Nouveau message de Adam S.")]},
        "dans les 10 minutes : rien pour qui a déjà reçu un message du canal (la mention ne compte pas)")
     ecrire7("a7", CAN["general"], "Dans Général")
     ok(envoyes7() == {"p7": [("messages", "Général", "Nouveau message de Adam S.")]},
@@ -5311,12 +5330,12 @@ with TestClient(api.app) as anon:
        "dernier message (extrait)")
     r = lire7("p7", CAN[CODE_EQ])
     d = r.json()
-    ok(r.status_code == 200 and set(d) == {"canal", "messages", "epingles", "plus"}
+    ok(r.status_code == 200 and set(d) == {"canal", "messages", "epingles", "plus", "vu", "version", "ecrivent"}
        and [m_["contenu"] for m_ in d["messages"]] == ["RDV 13 h 30 au club", "Deuxième", "Troisième"]
        and set(d["messages"][0]) == {"id", "canal_id", "auteur", "auteur_id", "contenu", "date", "mentions", "epingle"}
        and d["messages"][0]["mentions"] == [C7] and d["plus"] is False, f"lecture d'un canal {d}")
     ok(d["canal"] == {"id": CAN[CODE_EQ], "code": CODE_EQ, "type": "equipe", "nom": "Ouroux Sept", "suivi": False,
-                      "epingler": False, "moderer": False}, f"en-tête du canal {d['canal']}")
+                      "epingler": False, "moderer": False, "photos": False}, f"en-tête du canal {d['canal']}")
     ok(canaux7("p7")[CODE_EQ]["non_lus"] == 0, "canal lu après la dernière page")
     for i in range(55):
         sql("INSERT INTO messages (club_id, canal_id, auteur, auteur_id, contenu) VALUES (1, ?, 'Elsa Sept', ?, ?)",
@@ -6137,8 +6156,8 @@ with TestClient(api.app) as anon:
     ok(E2 not in web.vers() and E1 in web.vers(), "catégorie coupée : ce navigateur n'est pas visé")
     web.appels.clear()
     push.diffuser(1, "messages", "Général", "Nouveau message", "/canal/1", comptes=(U["wp1"]["id"],), tag="canal-1")
-    ok({x["entetes"]["Urgency"] for x in web.appels} == {"normal"} and web.appels[0]["donnees"]["tag"] == "canal-1"
-       and web.appels[0]["ttl"] == push.PAR_CODE["messages"].ttl, "messages : urgence normale, tag transmis")
+    ok({x["entetes"]["Urgency"] for x in web.appels} == {"high"} and web.appels[0]["donnees"]["tag"] == "canal-1"
+       and web.appels[0]["ttl"] == push.PAR_CODE["messages"].ttl, "messages : urgence haute, tag transmis")
     web.appels.clear()
     os.environ["PUSH_POUR"] = str(U["wp2"]["id"])
     push.diffuser(1, "sondages", "Sondage", "Vote", "/sondages", comptes=(U["wp1"]["id"], U["wp2"]["id"]))
@@ -6208,7 +6227,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.18.1", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.19.0", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -7284,7 +7303,7 @@ with TestClient(api.app) as anon:
         ok(len(alertes) == 3, "une heure après : de nouveau pour un compte, pas pour un anonyme")
 
         # --- journal-2. Catégorie « Alertes de sécurité » : admins seulement ; coupée, elle n'arrête que ces alertes
-        SECU = {"categorie": "securite", "libelle": "Alertes de sécurité", "active": True}
+        SECU = {"categorie": "securite", "libelle": "Alertes de sécurité", "detail": push.PAR_CODE["securite"].detail, "active": True}
         avant = get("/moi/notifications", tok("chef")).json()
         ok(avant[-1] == SECU, f"admin : catégorie listée en dernier, active par défaut {avant[-1]}")
         ok("securite" not in {x["categorie"] for x in get("/moi/notifications", tok("jo2")).json()}
@@ -10020,6 +10039,748 @@ with TestClient(api.app) as anon:
     ok(all(x["brule_en"] is None for x in r["joueurs"]), "brûlage remis à zéro")
     faux_fftt.equipes.clear()
     oublier_fftt()
+print(f"[{ENGINE}] Lot 15 : brûlage, prévision, discussions OK")
 
+
+# =====================================================================================================================
+# LOT 16 : doubles (bilan, paires conseillées), notifications par rôle, messages reçus et lus
+# =====================================================================================================================
+securite.reinitialiser_limite()
+nouvelle_section()
+faux_fftt.vider()
+
+
+# --- Lecture des parties d'une feuille : côté, manches, points moyens ; ni absent, ni double contre un joueur seul
+def feuille16(gauche, droite, parties, a="A 1", b="B 1", score=("8", "6")):
+    """Feuille lue de l'API : joueurs « NOM Prénom » avec leurs points, parties (gauche, droite, détail vu de la gauche)."""
+    def cote16(js, c):
+        return {f"xj{c}": js[0], f"xc{c}": f"M {js[1]}pts" if js[1] else ""}
+    recs = [{"_": "resultat", "equa": a, "equb": b, "resa": score[0], "resb": score[1]}]
+    recs += [{"_": "joueur", **cote16(g, "a"), **cote16(d, "b")} for g, d in itertools.zip_longest(gauche, droite, fillvalue=("", None))]
+    for g, d, detail in parties:
+        gagne = sum(not x.startswith("-") for x in detail.split()) > len(detail.split()) / 2
+        recs.append({"_": "partie", "ja": g, "jb": d, "scorea": "1" if gagne else "-", "scoreb": "-" if gagne else "1", "detail": detail})
+    return recs
+
+
+G16 = [("UN Ana", 1000), ("DEUX Bob", 900), ("TROIS Cyr", 800), ("QUATRE Dan", None)]
+D16 = [("ADV Ed", 700), ("ADV Flo", 600), ("ADV Gil", 650)]
+f16_ = ef.feuille_de(feuille16(G16, D16, [("UN Ana", "ADV Ed", "05 -08 09 07"), ("DEUX Bob", "ABSENT Absent", "00 00 00"),
+                                          ("UN Ana et DEUX Bob", "ADV Ed et ADV Flo", "05 -08 -09 07 11"), ("TROIS Cyr et QUATRE Dan", "ADV Gil", "00 00 00"),
+                                          ("TROIS Cyr et QUATRE Dan", "ADV Gil et ADV Flo", "-05 -08 -09")]))
+vues16 = [(len(x.ici), x.points, x.points_face, x.gagnee, x.manches) for x in ef.parties(f16_, "A 1")]
+ok(vues16 == [(1, 1000, 700, True, (3, 1)), (2, 950, 650, True, (3, 2)), (2, None, 625, False, (0, 3))], f"parties du côté gauche {vues16}")
+ok([(x.points, x.points_face, x.gagnee, x.manches) for x in ef.parties(f16_, "B 1")] == [(700, 1000, False, (1, 3)), (650, 950, False, (2, 3)), (625, None, True, (3, 0))]
+   and ef.parties(f16_, "C 1") == [], "les mêmes, vues de l'autre côté ; équipe absente de la feuille")
+b16_ = {x["nom"]: x["total"] for x in ef.bilans([("e", f16_, "A 1")])}
+ok(b16_["QUATRE Dan"] == {"rencontres": 1, "victoires": 0, "defaites": 0, "doubles_v": 0, "doubles_d": 1, "perfs": 0} and b16_["DEUX Bob"]["victoires"] == 0,
+   f"bilan individuel : ni l'absent ni le double contre un joueur seul ne comptent {b16_}")
+
+
+# --- Force d'une paire : points, puis entente
+def partie16(ecart, gagnes, perdus):
+    return ef.Partie(("a", "b"), ("c", "d"), 1000 + ecart, 1000, gagnes > perdus, (gagnes, perdus))
+
+
+ok(doubles.chance(1000, 1000) == 0.5 and round(doubles.chance(1100, 1000), 2) == 0.71 and round(doubles.chance(1000, 1100), 2) == 0.29
+   and doubles.chance(3000, 500) < 1, "chance d'un double : 71 % pour 100 points de plus en moyenne")
+ok(doubles.attendues(partie16(0, 3, 1)) == 2 and round(doubles.attendues(partie16(100, 3, 0)), 2) == 1.86
+   and doubles.attendues(ef.Partie(("a", "b"), ("c", "d"), None, 900, True, (3, 1))) == 3, "manches annoncées par les points ; feuille sans points : celles qui ont été gagnées")
+ok(doubles.entente([]) == 0 and doubles.entente([partie16(0, 3, 0)]) > 0 > doubles.entente([partie16(0, 0, 3)])
+   and doubles.entente([partie16(0, 3, 0)] * 3) > doubles.entente([partie16(0, 3, 0)]) and abs(doubles.entente([partie16(0, 2, 2)])) < 1e-9
+   and doubles.entente([partie16(300, 3, 0)] * 7) < 60 < doubles.entente([partie16(-300, 3, 0)] * 7) < 300, "entente : résultats ensemble, à la mesure de leur nombre et de l'exploit")
+ok([doubles.serree(*x) for x in ((0, 1, 1), (2, 1, 1), (2, 0, 2), (-2, 1, 1), (-2, 2, 0), (4, 2, 0), (0, 0, 0))] == [True, True, False, True, False, False, False],
+   "rencontre à un double près : un nul, ou deux parties d'écart et un double qui pouvait basculer")
+
+# --- Façons de former les doubles, et la meilleure
+ok([len(doubles.combinaisons(range(n_))) for n_ in (2, 3, 4, 5, 6)] == [1, 3, 3, 15, 45]
+   and all(len(set(p_) | set(q_)) == 4 for p_, q_ in doubles.combinaisons(range(6))), "trois façons à quatre joueurs ; chacun ne joue qu'un double")
+
+
+def club16(paires=None):
+    """paires : {(joueur, joueur): [parties]}"""
+    d = doubles.Doubles(defaultdict(list), defaultdict(list), defaultdict(list))
+    for p_, ps in (paires or {}).items():
+        d.paires[frozenset(p_)] += ps
+    return d
+
+
+def conseil16(points, faces=(), paires=None):
+    choix_, raison = doubles.conseiller(dict(enumerate(points, 1)), club16(paires), faces)
+    return [c_.paires for c_ in choix_], raison, choix_
+
+
+c16_, raison_, choix_ = conseil16((1000, 1000, 1000, 1000))
+ok(len(c16_) == 3 and raison_ == "serre" and all(abs(x.gagnes - 1) < 1e-9 for x in choix_), f"quatre joueurs égaux : les trois se valent {choix_}")
+c16_, raison_, choix_ = conseil16((1300, 1100, 900, 700), (850,))
+ok(c16_[0] == ((1, 4), (2, 3)) and raison_ == "equilibre", f"équipe plus forte : des paires équilibrées {c16_} {raison_}")
+c16_, raison_, choix_ = conseil16((1300, 1100, 900, 700), (1150,))
+ok(c16_[0] == ((1, 2), (3, 4)) and raison_ == "forte" and choix_[0].chances[0] > 0.5 > choix_[0].chances[1], f"équipe plus faible : une paire forte, la première citée {c16_} {raison_}")
+c16_, raison_, _ = conseil16((1000, 1000, 1000, 1000), (), {(1, 3): [partie16(0, 3, 0)] * 3})
+ok(c16_[0] == ((1, 3), (2, 4)) and raison_ == "entente", f"des résultats meilleurs que les points {c16_} {raison_}")
+c16_, raison_, _ = conseil16((1000, 1000, 1000, 1000), (), {(1, 4): [partie16(0, 2, 2)] * 3})
+ok(c16_[0] in (((1, 4), (2, 3)), ((2, 3), (1, 4))) and raison_ == "habitude", f"à égalité : la paire qui a l'habitude de jouer ensemble {c16_} {raison_}")
+c16_, raison_, _ = conseil16((1000, 1000, 1000, 1000), (), {(1, 2): [partie16(0, 0, 3)] * 2, (3, 4): [partie16(0, 0, 3)] * 2})
+ok(((1, 2), (3, 4)) == tuple(sorted(c16_[-1])), f"des paires qui perdent : en dernier {c16_}")
+ok(conseil16((1200, 1000, 800), (1000,))[:2] == ([((1, 2),), ((1, 3),), ((2, 3),)], "forte") and conseil16((1000, 900))[:2] == ([((1, 2),)], None)
+   and conseil16((1000,))[:2] == ([], None), "trois joueurs : un seul double, les deux meilleurs ; deux joueurs : pas de choix")
+ok(len(conseil16((1000, 990, 980, 970, 960, 950))[0]) == 3 and conseil16((None, None, None, None))[1] == "serre", "six joueurs : les trois meilleures façons ; joueurs sans points")
+alea = random.Random(16)
+for _ in range(60):
+    pts_ = [alea.randint(500, 1500) for _ in range(4)]
+    faces_ = [alea.randint(500, 1500) for _ in range(alea.randint(1, 4))]
+    _, _, choix_ = conseil16(pts_, faces_)
+    vrai_ = max(sum(sum(doubles.chance((pts_[i] + pts_[j]) / 2, f_) for f_ in faces_) / len(faces_) for i, j in (p_, q_))
+                for p_, q_ in (((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2))))
+    if abs(choix_[0].gagnes - vrai_) > 1e-9:
+        ok(False, f"meilleure combinaison {pts_} {faces_}")
+ok(True, "sans résultat ensemble : la combinaison qui gagne le plus de doubles")
+print(f"[{ENGINE}] Lot 16 : force des paires OK")
+
+
+# --- Club du lot 15, avec les deux doubles de chaque feuille : bilan public, conseils aux capitaines
+def en_flux(recs):
+    return [(x["_"], {k: v for k, v in x.items() if k != "_"}) for x in recs]
+
+
+PTS16 = {i: 1650 - 50 * i for i in Q}
+FACE16 = {1: 1400, 2: 1200, 3: 1100, 4: 900}  # points de chaque adversaire, par équipe
+FORMES16 = {(n, k): ((0, 1), (2, 3)) for n in (1, 2, 3, 4) for k in range(1, 6)}
+FORMES16[(3, 5)] = ((0, 2), (1, 3))
+
+
+def deux_doubles(n, k, js, gagnes):
+    """Feuille d'une rencontre de l'équipe n : ses deux doubles (gagnés ou non, 3 manches à 1), un simple."""
+    nous, eux = [(nom15(i), PTS16[i]) for i in js], [(x, FACE16[n]) for x in ADVS]
+    duo = lambda js_, a_, b_: f"{js_[a_][0]} et {js_[b_][0]}"
+    parties = [(nous[0][0], eux[0][0], "05 06 07")]
+    parties += [(duo(nous, *f_), duo(eux, *g_), "05 -08 09 07" if g else "-05 08 -09 -07") for f_, g_, g in zip(FORMES16[(n, k)], ((0, 1), (2, 3)), gagnes)]
+    return en_flux(feuille16(nous, eux, parties, f"CLUB TEST {n}", f"ADV {n}{k} 1"))
+
+
+GAGNES16 = {(1, 1): (1, 1), (1, 2): (1, 1), (1, 3): (1, 1), (1, 4): (1, 0), (1, 5): (0, 1), (3, 1): (1, 0), (3, 2): (1, 0), (3, 4): (1, 0), (3, 5): (0, 0)}
+EFF16 = {1: (1, 2, 3, 4), 2: (5, 6, 7, 8), 3: (9, 10, 11, 12), 4: (13, 14, 15, 16)}
+for n, js in EFF16.items():
+    for k in range(1, 6):
+        if (n, k) not in ((3, 3), (4, 3)):
+            faux_fftt.feuilles[f"15{n}{k}"] = deux_doubles(n, k, js, GAGNES16.get((n, k), (0, 1)))
+faux_fftt.feuilles["1543"] = en_flux(feuille16([(nom15(i), PTS16[i]) for i in EFF16[4]], [], [], "CLUB TEST 4", "ADV 43 1", ("14", "0")))
+faux_fftt.equipes[NUMERO] = [equipe11(str(300 + n), f"CLUB TEST {n} - Phase 1", div_, d1, f"80{n}") for n, (div_, d1) in DIV15.items()]
+faux_fftt.equipes[NUMERO].append(equipe11("321", "CLUB TEST 1 - Phase 2", "L99_REGIONALE 3 Phase 2 Poule 1", "921", "821"))
+poules15(5)
+H15[0] = datetime(2029, 12, 20, 10, 0, tzinfo=PARIS)
+ID16 = lambda i: f"979{i:05}"
+with TestClient(api.app) as anon:
+    # Bilan public des doubles
+    budget_, rfftt.BUDGET = rfftt.BUDGET, -1
+    b_ = anon.get("/public/equipes/doubles").json()
+    ok((b_["feuilles"], b_["lues"], b_["incomplet"], b_["paires"]) == (19, 0, True, []) and all(e["doubles_v"] == 0 for e in b_["equipes"]), f"feuilles pas encore lues {b_}")
+    rfftt.BUDGET = budget_
+    r = anon.get("/public/equipes/doubles")
+    b_ = r.json()
+    ok(set(b_) == {"club", "source", "maj", "feuilles", "lues", "incomplet", "equipes", "paires"} and (b_["lues"], b_["incomplet"], b_["source"]) == (19, False, "FFTT"), f"bilan des doubles {r.text[:300]}")
+    e16 = {(e["numero"], e["phase"]): e for e in b_["equipes"]}
+    ok((e16[(1, 1)]["doubles_v"], e16[(1, 1)]["doubles_d"], e16[(1, 1)]["simples_v"], e16[(1, 1)]["simples_d"]) == (8, 2, 5, 0) and (e16[(4, 1)]["doubles_v"], e16[(4, 1)]["doubles_d"]) == (4, 4)
+       and e16[(1, 2)]["doubles_v"] == 0 and (e16[(1, 1)]["division"], e16[(1, 1)]["championnat"]) == ("R3", "masculin"), f"par équipe, sans la rencontre gagnée par forfait {b_['equipes']}")
+    ok([x["journee"] for x in e16[(1, 1)]["serrees"]] == [1, 2, 3, 4, 5] and e16[(1, 1)]["serrees"][0] == {"journee": 1, "adversaire": "ADV 11 1", "score_pour": 8, "score_contre": 6, "gagnes": 2, "perdus": 0}
+       and [x["journee"] for x in e16[(3, 1)]["serrees"]] == [1, 2, 4], f"rencontres à un double près (8-6 avec un double gagné) {e16[(3, 1)]['serrees']}")
+    p16 = {frozenset(j["id"] for j in p_["joueurs"]): p_ for p_ in b_["paires"]}
+    ok(len(b_["paires"]) == 10 and p16[frozenset((ID16(1), ID16(2)))]["equipes"] == [{"cle": "301-801", "victoires": 4, "defaites": 1, "manches_g": 13, "manches_p": 7, "attendues": 14.01}]
+       and [j["nom"] for j in b_["paires"][0]["joueurs"]] == ["Gaël QUINZE", "Hana QUINZE"] and b_["paires"][0]["equipes"][0]["victoires"] == 5, f"par paire, les plus victorieuses d'abord {b_['paires'][:2]}")
+    ok("ADVERSE" not in r.text and "1500pts" not in r.text, "jamais les adversaires")
+    faux_fftt.vider()
+    ok(anon.get("/public/equipes/doubles").json() == b_ and not faux_fftt.appels, "bilan : du cache")
+    b2_ = {x["id"]: x for x in anon.get("/public/equipes/bilan").json()["joueurs"]}
+    ok((b2_[ID16(1)]["doubles_v"], b2_[ID16(1)]["doubles_d"], b2_[ID16(13)]["doubles_v"], b2_[ID16(13)]["rencontres"]) == (4, 1, 0, 5), "bilan individuel : les mêmes doubles")
+
+    # Conseils : capitaines et bureau, pour la phase à jouer
+    ok(get("/championnat/doubles", tok("lib15")).status_code == 403 and get("/championnat/doubles", tok("bur")).status_code == 200, "doubles conseillés : capitaines et bureau")
+    d_ = get("/championnat/doubles", tok("cap15")).json()
+    ok((d_["saison"], d_["phase"], d_["feuilles"], [e["numero"] for e in d_["equipes"]]) == (S15, 2, {"jouees": 19, "lues": 19}, [1]), f"phase à jouer {d_}")
+    e_ = d_["equipes"][0]
+    ok((e_["origine"], e_["joueurs"], e_["rencontre"]["journee"], e_["gere"]) == ("proposee", [Q[1], Q[2], Q[3], Q[4]], 1, False), f"joueurs proposés pour la prochaine rencontre {e_}")
+    ok(e_["adversaires"] == {"points": 1400, "paires": 10, "division": "R3"} and len(e_["choix"]) == 3 and [sorted(p_["joueurs"]) for p_ in e_["choix"][0]["paires"]] == [[Q[1], Q[2]], [Q[3], Q[4]]],
+       f"adversaires de la division, paires qui gagnent ensemble {e_['choix'][0]}")
+    p_ = e_["choix"][0]["paires"][0]
+    ok(set(p_) == {"joueurs", "chance", "victoires", "defaites", "manches_g", "manches_p", "attendues"} and (p_["victoires"], p_["defaites"], p_["manches_g"]) == (4, 1, 13) and 80 <= p_["chance"] <= 88
+       and round(sum(x["chance"] for x in e_["choix"][0]["paires"]) / 100, 1) == round(e_["choix"][0]["gagnes"], 1) and e_["raison"] in ("entente", "habitude", "equilibre", "forte", "serre"),
+       f"chance de chaque paire et doubles gagnés en moyenne {e_['choix'][0]}")
+    j_ = {x["joueur_id"]: x for x in d_["joueurs"]}
+    ok(set(j_) == set(Q.values()) and [x["joueur_id"] for x in d_["joueurs"]][:3] == [Q[1], Q[2], Q[3]] and (j_[Q[9]]["victoires"], j_[Q[9]]["defaites"]) == (3, 1)
+       and set(j_[Q[1]]) == {"joueur_id", "prenom", "nom", "sexe", "points", "victoires", "defaites"}, f"joueurs à choisir, avec leurs doubles {j_[Q[9]]}")
+    conseil = lambda qui, n, *js, phase=1: get("/championnat/doubles/conseil", tok(qui), params={"equipe": eq15(n, phase), "joueurs": js})
+    c_ = conseil("cap15", 3, Q[9], Q[10], Q[11], Q[12]).json()
+    ok([(x["joueur_id"], x["victoires"], x["defaites"]) for x in c_["joueurs"]] == [(Q[9], 3, 1), (Q[10], 3, 1), (Q[11], 0, 4), (Q[12], 0, 4)] and c_["adversaires"]["division"] == "D2"
+       and {len(x["paires"]) for x in c_["choix"]} == {2}, f"pour les joueurs choisis {c_}")
+    ok([len(conseil("cap15", 3, *js).json()["choix"]) for js in ((Q[9], Q[10]), (Q[9], Q[10], Q[1]))] == [1, 3], "deux ou trois joueurs : un seul double")
+    ok([conseil(*x).status_code for x in (("lib15", 3, Q[9], Q[10]), ("cap15", 3, Q[9]), ("cap15", 3, Q[9], Q[9]), ("cap15", 3, Q[9], 999999), ("cap15", 3, *(Q[i] for i in range(1, 8))))]
+       == [403, 422, 400, 404, 422] and get("/championnat/doubles/conseil", tok("bur"), params={"equipe": 999999, "joueurs": [Q[1], Q[2]]}).status_code == 404, "droits, nombre de joueurs, joueur ou équipe inconnus")
+    r = get("/championnat/prevision", tok("cap15"))
+    ok([sorted(p_) for p_ in r.json()["journees"][0]["rencontres"][0]["doubles"]] == [[Q[1], Q[2]], [Q[3], Q[4]]], f"équipes proposées : leurs doubles {r.text[:200]}")
+    E16 = eq15(1, 2)
+    for t_, c_ in (("rencontres", "equipe_id"), ("equipe_joueurs", "equipe_id"), ("equipes", "id")):
+        sql(f"DELETE FROM {t_} WHERE {c_} = ?", (E16,))
+    r = get("/championnat/prevision", tok("cap15")).json()
+    ok(r["types_pour"] is not None and all(len(t["doubles"]) == 2 and {j for p_ in t["doubles"] for j in p_} == {x["joueur_id"] for x in t["titulaires"]} for t in r["types"]), f"équipes de départ : leurs doubles {r['types']}")
+    d_ = get("/championnat/doubles", tok("cap15")).json()
+    ok([(e["numero"], e["origine"], e["rencontre"], len(e["joueurs"])) for e in d_["equipes"]] == [(n, "depart", None, 4) for n in (1, 2, 3, 4)] and all(e["choix"] for e in d_["equipes"])
+       and d_["phase"] == 2 and {e["phase"] for e in d_["equipes"]} == {1},
+       f"sans calendrier : joueurs de départ de chaque équipe {[(e['numero'], e['origine']) for e in d_['equipes']]}")
+    sql("DELETE FROM fftt_cache")
+    d_ = get("/championnat/doubles", tok("cap15")).json()
+    ok(d_["feuilles"] == {"jouees": 0, "lues": 0} and all(e["adversaires"] is None and e["raison"] != "entente" for e in d_["equipes"]), "FFTT pas encore lue : d'après les points seuls")
+print(f"[{ENGINE}] Lot 16 : doubles OK")
+
+
+# --- Notifications par rôle : joueur ou parent, membre, capitaine, entraîneur, bureau, administrateur
+for table in ("tickets_push", "appareils", "preferences_notif"):
+    sql(f"DELETE FROM {table}")
+sql("DELETE FROM canal_etats")
+push.reinitialiser()
+H15[0] = datetime(2029, 11, 5, 10, 0, tzinfo=PARIS)
+with TestClient(api.app) as anon:
+    nouveau_compte("tre16", "Thierry", "Seize", "bureau")
+    nouveau_compte("coa16", "Coralie", "Seize", "entraineur")
+    nouveau_compte("boc16", "Boris", "Seize", "bureau")
+    lier("tre16", Q[11], "moi")
+    req("PUT", f"/equipes/{eq15(3)}/joueurs", tok("bur"), json={"joueurs": [{"joueur_id": Q[i]} for i in (9, 10, 11, 12)]})
+    G16_ = sql("SELECT id FROM groupes ORDER BY id LIMIT 1")[0][0]
+    sql("INSERT INTO creneaux (club_id, groupe_id, jour_semaine, heure_debut, heure_fin, entraineur_id, saison, actif) VALUES (1, ?, 1, '18:00', '20:00', ?, ?, 1)",
+        (G16_, U["boc16"]["id"], S15))
+    sql("INSERT INTO creneaux (club_id, groupe_id, jour_semaine, heure_debut, heure_fin, entraineur_id, saison, actif) VALUES (1, ?, 2, '18:00', '20:00', ?, ?, 1)",
+        (G16_, U["lib15"]["id"], S15))
+    reg16 = lambda qui: get("/moi/notifications/roles", tok(qui)).json()
+    roles16 = lambda qui: [x["code"] for x in reg16(qui)["roles"]]
+    actives16 = lambda qui: {x["categorie"] for x in reg16(qui)["categories"] if x["active"]}
+    couper16 = lambda qui, code, active=False: req("PUT", f"/moi/notifications/roles/{code}", tok(qui), json={"active": active})
+    ok([roles16(k) for k in ("jou15", "cap15", "coa16", "tre16", "boc16", "chef")]
+       == [["joueur", "membre"], ["joueur", "membre", "capitaine"], ["joueur", "membre", "entraineur"], ["joueur", "membre", "bureau"],
+           ["joueur", "membre", "entraineur", "bureau"], ["joueur", "membre", "bureau", "admin"]] and roles16("lib15") == ["joueur", "membre"],
+       "rôles de chacun : capitaine d'une équipe de la saison, entraîneur par son rôle ou par un créneau (bureau seulement)")
+    TOUS16 = {"annonces", "entrainements", "championnat", "tournois", "agenda", "sondages", "messages", "prives"}
+    ok([actives16(k) - TOUS16 for k in ("jou15", "cap15", "coa16", "tre16", "chef")]
+       == [set(), {"organisation"}, {"materiel"}, {"organisation", "affiliations", "materiel"}, {"organisation", "affiliations", "materiel", "securite"}]
+       and all(TOUS16 <= actives16(k) for k in ("jou15", "tre16")), "catégories de chaque rôle, actives au départ")
+    ok([x["categorie"] for x in get("/moi/notifications", tok("jou15")).json()] == [x["categorie"] for x in reg16("jou15")["categories"]]
+       and req("PUT", "/moi/notifications/affiliations", tok("jou15"), json={"active": True}).status_code == 404
+       and req("PUT", "/moi/notifications/organisation", tok("cap15"), json={"active": True}).status_code == 200, "une catégorie d'un rôle qu'on n'a pas : ni listée, ni réglable")
+    ok([couper16("tre16", *x).status_code for x in (("admin",), ("capitaine",), ("x",), ("bureau", "oui"))] == [404, 404, 404, 422]
+       and sql("SELECT COUNT(*) FROM preferences_notif WHERE utilisateur_id = ?", (U["tre16"]["id"],)) == [(0,)], "rôle qu'il n'a pas, valeur non booléenne : refusés")
+
+    # Le trésorier ne garde que le bureau
+    c16 = lambda qui: {c["type"] if c["type"] != "equipe" else c["nom"]: c["suivi"] for c in reg16(qui)["canaux"]}
+    ok(c16("tre16") == {"general": False, "Club Test 1": False, "Club Test 2": False, "Club Test 3": True, "Club Test 4": False, "parents": False, "entraineurs": False, "bureau": True},
+       f"canaux suivis au départ : son équipe et le bureau {c16('tre16')}")
+    r = couper16("tre16", "joueur")
+    ok(r.status_code == 200 and {x["code"]: x["active"] for x in r.json()["roles"]} == {"joueur": False, "membre": True, "bureau": True}, f"réponse : les réglages à jour {r.text[:300]}")
+    couper16("tre16", "membre")
+    ok(actives16("tre16") == {"organisation", "affiliations", "materiel", "messages", "prives"} and [k for k, v in c16("tre16").items() if v] == ["bureau"],
+       f"bureau seulement : ses catégories, son canal, et les messages privés {actives16('tre16')} {c16('tre16')}")
+    TOK16 = {appareil(k, f"{k}-16")[1]: k for k in ("tre16", "coa16", "boc16", "chef", "bur", "cap15", "jou15", "lib15", "par15")}
+    qui16 = lambda msgs: sorted(TOK16[m["to"]] for m in msgs if m["to"] in TOK16)
+
+    def envoi16(categorie):
+        expo.appels.clear()
+        push.diffuser(1, categorie, "Titre", "Corps", "/")
+        return qui16(expo.messages())
+    ok([("tre16" in envoi16(c_), "jou15" in envoi16(c_)) for c_ in ("annonces", "championnat", "sondages", "entrainements", "organisation", "affiliations")]
+       == [(False, True)] * 4 + [(True, False)] * 2 and "tre16" in envoi16("prives"), "envois : le même tri")
+    ok(envoi16("materiel") == ["boc16", "bur", "chef", "coa16", "tre16"] and envoi16("organisation") == ["boc16", "bur", "cap15", "chef", "tre16"] and envoi16("securite") == ["chef"],
+       "chaque catégorie à ses rôles, même sans destinataires désignés")
+    ok({(m["channelId"], m["data"]["categorie"]) for c_ in ("organisation", "prives") for m in (envoi16(c_), expo.messages())[1]} == {("general", "organisation"), ("messages", "prives")},
+       "canal Android connu des versions précédentes")
+    JL16 = next(k for k, v in TOK16.items() if v == "lib15")
+    canaux_l16 = lambda: [m["channelId"] for c_ in ("messages", "prives", "organisation", "annonces") for m in (envoi16(c_), expo.messages())[1] if m["to"] == JL16]
+    for corps_, attendus_ in (({"bandeau": True}, ["conversations", "conversations", "annonces"]), ({"bandeau": "oui"}, ["messages", "messages", "annonces"]),
+                              ({"bandeau": True}, ["conversations", "conversations", "annonces"]), ({}, ["messages", "messages", "annonces"])):
+        r = post("/moi/appareils", tok("lib15"), json={"token": JL16, "plateforme": "android", **corps_})
+        ok(r.status_code == 200 and canaux_l16() == attendus_, f"messages en haut de l'écran, si l'app a créé leur canal {corps_} {canaux_l16()}")
+    # Un choix précis passe devant ; rétablir un rôle l'efface
+    req("PUT", "/moi/notifications/annonces", tok("tre16"), json={"active": True})
+    ok("tre16" in envoi16("annonces") and "tre16" not in envoi16("sondages"), "rôle coupé, une catégorie gardée")
+    couper16("tre16", "membre", True)
+    req("PUT", "/moi/notifications/sondages", tok("tre16"), json={"active": False})
+    ok({"annonces", "agenda"} <= actives16("tre16") and "sondages" not in actives16("tre16"), "rôle rétabli, un sondage coupé")
+    couper16("tre16", "membre", False)
+    ok(sql("SELECT categorie, active FROM preferences_notif WHERE utilisateur_id = ? ORDER BY categorie", (U["tre16"]["id"],)) == [("role:joueur", 0), ("role:membre", 0)],
+       "couper ou rétablir un rôle efface les choix précis de ses catégories")
+    couper16("coa16", "entraineur")
+    couper16("boc16", "bureau")
+    ok(envoi16("materiel") == ["boc16", "bur", "chef", "tre16"], "deux rôles pour une catégorie : elle arrive tant que l'un reste")
+    couper16("boc16", "entraineur")
+    ok(envoi16("materiel") == ["bur", "chef", "tre16"], "les deux coupés : plus rien")
+    ids_ = {c["type"] if c["type"] != "equipe" else c["nom"]: c["id"] for c in reg16("chef")["canaux"]}
+    req("PUT", f"/canaux/{ids_['Club Test 3']}/suivi", tok("tre16"), json={"suivi": True})
+    couper16("tre16", "bureau")
+    ok(c16("tre16")["Club Test 3"] and not c16("tre16")["bureau"], "canal choisi à la main : gardé tant qu'on ne touche pas au rôle qui le concerne")
+    couper16("tre16", "joueur")
+    couper16("tre16", "bureau", True)
+    ok(not c16("tre16")["Club Test 3"] and c16("tre16")["bureau"], "rôle touché : ses canaux aussi")
+
+    # Même règle pour la liste d'un compte et pour l'envoi à tous
+    conn_ = database.get_db_connection()
+    ecarts16, vus16_ = [], 0
+    for k in ("tre16", "coa16", "boc16", "chef", "bur", "cap15", "jou15", "lib15", "par15", "tit15"):
+        compte_ = database.one((lambda c_: (c_.execute("SELECT * FROM utilisateurs WHERE id = ?", (U[k]["id"],)), c_)[1])(conn_.cursor()))
+        siens_ = canaux.visibles(conn_.cursor(), compte_) + canaux.du_moment(conn_.cursor(), compte_)
+        suivis_ = canaux.suivis(conn_.cursor(), compte_, siens_)
+        vus16_ += len(siens_)
+        ecarts16 += [(k, c_["code"]) for c_ in siens_ if suivis_[c_["id"]] != (compte_["id"] in canaux.abonnes(conn_.cursor(), 1, c_, [compte_["id"]]))
+                     or compte_["id"] not in {m["id"] for m in canaux.membres(conn_.cursor(), 1, c_)}]
+    conn_.commit()
+    conn_.close()
+    ok(vus16_ > 30 and ecarts16 == [], f"canal suivi : la même réponse à l'écran et à l'envoi {ecarts16}")
+    for k in ("coa16", "boc16", "tre16"):
+        sql("DELETE FROM preferences_notif WHERE utilisateur_id = ?", (U[k]["id"],))
+
+    # Affiliations : rattachement demandé, puis validé
+    sql("DELETE FROM utilisateur_joueurs WHERE utilisateur_id = ?", (U["lib15"]["id"],))
+    r, msgs = envoi4("lib15", "POST", "/moi/joueurs", {"joueurs": [{"joueur_id": Q[12], "lien": "moi"}, {"joueur_id": Q[13], "lien": "enfant"}]})
+    ok(r.status_code == 200 and qui16(msgs) == ["boc16", "bur", "chef", "tre16"] and (msgs[0]["title"], msgs[0]["body"], msgs[0]["data"]["lien"])
+       == ("Rattachement à valider", "Libre Q. demande à être relié à 2 licenciés.", "/admin"), f"le bureau est prévenu d'une demande {r.text[:200]} {msgs[:1]}")
+    r, msgs = envoi4("lib15", "POST", "/moi/joueurs", {"joueurs": [{"joueur_id": Q[14], "lien": "enfant"}]})
+    ok(r.status_code == 200 and msgs == [], "autre demande dans les 10 minutes : pas de deuxième notification")
+    r, msgs = envoi4("tre16", "POST", "/moi/joueurs", {"joueurs": [{"joueur_id": Q[14], "lien": "enfant"}]})
+    ok(r.status_code == 200 and msgs == [], "demande d'un membre du bureau : déjà validée")
+    liens_ = {x["joueur_id"]: x["id"] for x in get("/moi", tok("lib15")).json()["joueurs"]}
+    r, msgs = envoi4("tre16", "POST", f"/admin/rattachements/{liens_[Q[12]]}/valider", {"accepte": True})
+    ok(qui16(msgs) == ["lib15"] and (msgs[0]["title"], msgs[0]["body"], msgs[0]["data"]["lien"]) == ("Rattachement validé", "Ton compte est relié à Lise Q.", "/compte"), f"le demandeur le sait {msgs}")
+    ok(envoi4("tre16", "POST", f"/admin/rattachements/{liens_[Q[12]]}/valider", {"accepte": True})[1] == []
+       and envoi4("tre16", "POST", f"/admin/rattachements/{liens_[Q[13]]}/valider", {"accepte": False})[1] == [], "déjà validé, ou refusé : rien")
+
+    # Matériel signalé : l'encadrement, sans le texte
+    r, msgs = envoi4("coa16", "POST", "/signalements", {"categorie": "eclairage", "detail": "Le néon de Jean clignote"})
+    ok(qui16(msgs) == ["boc16", "bur", "chef", "tre16"] and (msgs[0]["title"], msgs[0]["body"], msgs[0]["data"]["lien"]) == ("Matériel signalé : éclairage", "Par Coralie S., à prendre en charge.", "/signalements"),
+       f"signalement : entraîneurs et bureau, sauf son auteur {msgs[:1]}")
+    ok(envoi4("jou15", "POST", "/signalements", {"categorie": "table", "objet": "Table 3", "detail": "x"})[1][0]["title"] == "Matériel signalé : Table 3", "objet précisé")
+
+    # Refus d'un convoqué : son capitaine et le bureau
+    R16 = renc15(3, 4)
+    H15[0] = datetime(2029, 11, 5, 10, 0, tzinfo=PARIS)
+    sql("DELETE FROM fftt_cache")
+    faux_fftt.equipes.clear()
+    sql("UPDATE rencontres SET statut = 'prevue' WHERE id = ?", (R16,))
+    compo5("cap15", R16, [Q[9], Q[10], Q[11], Q[12]], True)
+    r, msgs = envoi4("jou15", "POST", f"/rencontres/{R16}/reponse", {"joueur_id": Q[9], "statut": "decline"})
+    ok(qui16(msgs) == ["boc16", "bur", "cap15", "chef", "tre16"] and {m["data"]["categorie"] for m in msgs} == {"organisation"} and msgs[0]["title"] == "Refus : Club Test 3", f"refus {r.text} {qui16(msgs)}")
+    ok(envoi4("jou15", "POST", f"/rencontres/{R16}/reponse", {"joueur_id": Q[9], "statut": "decline"})[1] == [], "refus répété : une seule notification")
+
+    # Deux jours avant : équipes à compléter ; une équipe qui ne publie jamais dans l'application n'est pas relancée
+    sql("UPDATE rencontres SET compo_publiee_le = NULL WHERE equipe_id <> ?", (eq15(3),))
+    sql("UPDATE rencontres SET compo_publiee_le = '2029-10-01T10:00:00Z' WHERE id = ?", (renc15(1, 1),))
+    H15[0] = datetime(2029, 11, 14, 10, 0, tzinfo=PARIS)
+    expo.appels.clear()
+    ok(tache(TASKS).json()["rappels_equipes"] == 0, "trois jours avant : rien")
+    H15[0] = datetime(2029, 11, 15, 10, 0, tzinfo=PARIS)
+    expo.appels.clear()
+    r = tache(TASKS).json()
+    msgs = [m for m in expo.messages() if m["data"]["categorie"] == "organisation"]
+    ok(r["rappels_equipes"] == 1 and qui16([m for m in msgs if m["title"].startswith("J4")]) == ["boc16", "bur", "chef", "tre16"]
+       and {(m["title"], m["body"]) for m in msgs if m["title"].startswith("J4")} == {("J4 : 2 équipes à compléter", "Club Test 1 : composition à publier. Club Test 3 : il manque 1 joueur.")},
+       f"deux jours avant : le bureau {r['rappels_equipes']} {msgs[:1]}")
+    ok([(TOK16[m["to"]], m["title"], m["body"], m["data"]["lien"]) for m in msgs if not m["title"].startswith("J4")]
+       == [("cap15", "À compléter : Club Test 3", "J4 contre ADV 34 1, sam. 17/11 à 14:00 : il manque 1 joueur.", f"/rencontre/{R16}")], f"et le capitaine, pour son équipe {msgs}")
+    ok(tache(TASKS).json()["rappels_equipes"] == 0, "une seule fois par journée")
+    H15[0] = datetime(2029, 11, 5, 10, 0, tzinfo=PARIS)
+
+    # Calendrier de la FFTT : rencontres déplacées, rencontres ajoutées
+    faux_fftt.equipes[NUMERO] = [equipe11(str(300 + n), f"CLUB TEST {n} - Phase 1", div_, d1, f"80{n}") for n, (div_, d1) in DIV15.items()]
+    poules15(3)
+    oublier_fftt()
+    synchro(False)
+    tour_ = faux_fftt.poules[("913", "803")]["tour"][3]
+    tour_.update(heurereelle="18:00")
+    oublier_fftt()
+    expo.appels.clear()
+    ok(synchro(False, "tre16").status_code == 200, "synchronisation par le trésorier")
+    msgs = expo.messages()
+    par_cat = {c_: qui16([m for m in msgs if m["data"]["categorie"] == c_]) for c_ in ("championnat", "organisation")}
+    ok(par_cat == {"championnat": ["cap15", "jou15", "lib15"], "organisation": ["boc16", "bur", "chef"]} or par_cat == {"championnat": ["cap15", "lib15"], "organisation": ["boc16", "bur", "chef"]},
+       f"rencontre déplacée : les convoqués, puis le bureau sauf celui qui agit {par_cat}")
+    m_ = next(m for m in msgs if m["data"]["categorie"] == "organisation")
+    ok((m_["title"], m_["body"], m_["data"]["lien"]) == ("Calendrier modifié : Club Test 3", "J4 contre ADV 34 1 : sam. 17/11 à 18:00.", f"/rencontre/{R16}"), f"texte {m_}")
+    for d1 in ("911", "912", "914"):
+        for t_ in faux_fftt.poules[(d1, "80" + d1[-1])]["tour"][3:]:
+            t_.update(heurereelle="20:00")
+    oublier_fftt()
+    expo.appels.clear()
+    synchro(False)
+    msgs = [m for m in expo.messages() if m["data"]["categorie"] == "organisation"]
+    ok({(m["title"], m["body"]) for m in msgs} == {("Calendrier modifié", "La FFTT a déplacé 6 rencontres.")} and "cap15" in qui16(msgs), f"beaucoup d'un coup : une seule notification {msgs[:1]}")
+    faux_fftt.equipes[NUMERO].append(equipe11("321", "CLUB TEST 1 - Phase 2", "L99_REGIONALE 3 Phase 2 Poule 1", "921", "821"))
+    oublier_fftt()
+    expo.appels.clear()
+    ok(tache(TASKS).status_code == 200, "tâche du jour : calendrier de la phase 2")
+    msgs = [m for m in expo.messages() if m["title"] == "Calendrier du championnat"]
+    ok(qui16(msgs) == ["boc16", "bur", "cap15", "chef", "tre16"] and msgs[0]["body"] == "2 rencontres à venir, à partir du sam. 19/01 : prépare les équipes.", f"calendrier publié : capitaines et bureau {msgs[:1]}")
+
+    # Licences validées à la FFTT
+    sql("DELETE FROM reglages WHERE cle = 'licences'")
+
+    def licences16():
+        oublier_fftt()
+        expo.appels.clear()
+        n_ = suivi_fftt.quotidien()["fftt_licences"]
+        return n_, [(m["title"], m["body"], TOK16[m["to"]]) for m in expo.messages() if m["data"]["categorie"] == "affiliations"]
+    ok(licences16() == (0, []) and licences16() == (0, []), "première lecture de la saison : rien à annoncer")
+    licence_fftt("7990001", "SEIZE", "Nadia", 500)
+    n_, envois_ = licences16()
+    ok(n_ == 1 and {x[:2] for x in envois_} == {("Licence validée", "Nadia S. : à jour à la FFTT pour 2029-2030.")} and sorted(x[2] for x in envois_) == ["boc16", "bur", "chef", "tre16"],
+       f"une licence validée : le bureau {envois_[:1]}")
+    for i, prenom in enumerate(("Aline", "Bilal", "Chloé", "Denis"), 2):
+        licence_fftt(f"799000{i}", "SEIZE", prenom, 500)
+    licence_fftt("7990009", "SEIZE", "Attente", 500, valide=False)
+    ok({x[:2] for x in licences16()[1]} == {("4 licences validées", "Aline S., Bilal S., Chloé S. et 1 autre : à jour à la FFTT pour 2029-2030.")}, "plusieurs : trois noms au plus ; pas celles qui attendent")
+    del faux_fftt.licences["7990002"]
+    licences16()
+    licence_fftt("7990002", "SEIZE", "Aline", 500)
+    ok(licences16() == (0, []) and "SEIZE" not in sql("SELECT valeur FROM reglages WHERE cle = 'licences'")[0][0] and "7990001" not in sql("SELECT valeur FROM reglages WHERE cle = 'licences'")[0][0],
+       "réponse incomplète un jour : pas annoncée deux fois ; ni nom ni licence gardés")
+    H15[0] = datetime(2030, 7, 2, 10, 0, tzinfo=PARIS)
+    ok(licences16() == (0, []), "nouvelle saison : nouveau départ")
+    H15[0] = datetime(2029, 11, 5, 10, 0, tzinfo=PARIS)
+
+    # Migration 16 : le choix fait pour les canaux vaut pour les messages privés
+    sql("DELETE FROM preferences_notif")
+    pref("jou15", "messages", 0)
+    pref("cap15", "messages", 0)
+    pref("cap15", "prives", 1)
+    conn_ = database.get_db_connection()
+    database._lectures(conn_.cursor())
+    conn_.commit()
+    conn_.close()
+    ok(sql("SELECT utilisateur_id, active FROM preferences_notif WHERE categorie = 'prives' ORDER BY active") == [(U["jou15"]["id"], 0), (U["cap15"]["id"], 1)], "migration 16 : messages privés")
+    sql("DELETE FROM preferences_notif")
+print(f"[{ENGINE}] Lot 16 : notifications par rôle OK")
+
+
+# --- Messages : envoyé, reçu, lu
+with TestClient(api.app) as anon:
+    canal16 = lambda qui, nom: next(c["id"] for c in get("/canaux", tok(qui)).json() if c["nom"] == nom)
+    lire16 = lambda qui, cid, **kw: get(f"/canaux/{cid}/messages", tok(qui), params={"si": "", **kw}).json()["messages"]
+
+    def ecrire16(qui, cid, texte, jour_="2029-11-03"):
+        mid = post(f"/canaux/{cid}/messages", tok(qui), json={"contenu": texte}).json()["id"]
+        sql("UPDATE messages SET date = ? WHERE id = ?", (f"{jour_} 10:00:00", mid))
+        return mid
+    E3 = canal16("cap15", "Club Test 3")
+    sql("UPDATE utilisateurs SET cree_le = '2029-10-01 10:00:00' WHERE club_id = 1")
+    M16 = ecrire16("cap15", E3, "Rendez-vous à 13 h 15", "2029-11-01")
+    etat16 = lambda qui="cap15", cid=E3, mid=M16: next(m for m in lire16(qui, cid) if m["id"] == mid)["etat"]
+    noms16 = lambda mid=M16, qui="cap15": {k: [x["prenom"] for x in v] for k, v in get(f"/messages/{mid}/lectures", tok(qui)).json().items()}
+    ok(etat16() == {"lus": 0, "recus": 0, "sur": 3} and noms16() == {"lus": [], "recus": [], "envoyes": ["Igor", "Libre", "Thierry"]},
+       f"envoyé : aux trois autres de l'équipe, sans le bureau qui peut le lire {etat16()} {noms16()}")
+    get("/accueil", tok("jou15"))
+    ok(etat16() == {"lus": 0, "recus": 1, "sur": 3} and noms16()["recus"] == ["Igor"], "reçu : son application s'est ouverte depuis")
+    get("/canaux", tok("lib15"))
+    get("/prives", tok("tre16"))
+    ok(etat16() == {"lus": 0, "recus": 3, "sur": 3}, "reçu aussi par la liste des canaux, ou celle des messages privés")
+    lire16("bur", E3)
+    lire16("tre16", E3)
+    ok(etat16() == {"lus": 1, "recus": 2, "sur": 3} and noms16() == {"lus": ["Thierry"], "recus": ["Igor", "Libre"], "envoyes": []}, f"lu : la conversation a été ouverte {noms16()}")
+    ok(set(get(f"/messages/{M16}/lectures", tok("cap15")).json()["lus"][0]) == {"id", "prenom", "nom"}, "qui a lu : prénom et nom seulement")
+    ok([get(f"/messages/{x}/lectures", tok(k)).status_code for x, k in ((M16, "tre16"), (M16, "chef"), (M16, "par15"), (999999, "cap15"))] == [403, 403, 404, 404]
+       and get(f"/messages/{M16}/lectures").status_code == 401, "réservé à l'auteur, même pour un administrateur")
+    M17 = ecrire16("tre16", E3, "J'emmène les maillots")
+    vus_ = {m["id"]: m for m in lire16("tre16", E3)}
+    ok("etat" not in vus_[M16] and vus_[M17]["etat"] == {"lus": 0, "recus": 0, "sur": 3}, "seulement sous mes messages")
+    ok(etat16() == {"lus": 1, "recus": 2, "sur": 3} and etat16("tre16", mid=M17) == {"lus": 1, "recus": 0, "sur": 3}, "chaque message a son état")
+
+    # Confirmations de lecture coupées, d'un côté ou de l'autre : lu ne se voit que reçu
+    ok(get("/moi", tok("tre16")).json()["lecture"] is True and patch("/moi", tok("tre16"), json={"lecture": False}).json()["lecture"] is False, "confirmations de lecture : actives au départ, réglables")
+    ok(etat16() == {"lus": 0, "recus": 3, "sur": 3} and etat16("tre16", mid=M17) == {"lus": 0, "recus": 1, "sur": 3} and noms16(M17, "tre16")["recus"] == ["Jeanne"], "coupées : dans les deux sens")
+    ok(patch("/moi", tok("tre16"), json={"lecture": "oui"}).status_code == 422 and patch("/moi", tok("tre16"), json={"lecture": True}).status_code == 200 and etat16()["lus"] == 1, "rétablies")
+
+    # Comptes arrivés après, désactivés, rattachés ailleurs
+    nouveau_compte("nou16", "Nouveau", "Seize")
+    sql("UPDATE utilisateurs SET cree_le = '2029-11-02 08:00:00' WHERE id = ?", (U["nou16"]["id"],))
+    lier("nou16", Q[9], "enfant")
+    lire16("nou16", E3)
+    ok((etat16()["sur"], etat16("tre16", mid=M17)["sur"]) == (3, 4), "un compte créé après le message n'en est pas un destinataire")
+    sql("UPDATE utilisateurs SET actif = 0 WHERE id = ?", (U["nou16"]["id"],))
+    sql("UPDATE utilisateurs SET actif = 0 WHERE id = ?", (U["lib15"]["id"],))
+    ok(etat16() == {"lus": 1, "recus": 1, "sur": 2}, "ni un compte désactivé")
+    sql("UPDATE utilisateurs SET actif = 1 WHERE id = ?", (U["lib15"]["id"],))
+
+    # Général, privé, match, anciens messages
+    G17 = canal16("cap15", "Général")
+    MG = ecrire16("cap15", G17, "Bonne année à tous")
+    n_ = sql("SELECT COUNT(*) FROM utilisateurs WHERE club_id = 1 AND actif = 1")[0][0]
+    ok(etat16(cid=G17, mid=MG) == {"lus": 0, "recus": 0, "sur": n_ - 1}, f"Général : tous les comptes actifs, sauf moi {etat16(cid=G17, mid=MG)} {n_}")
+    CP = post(f"/prives/{U['tre16']['id']}", tok("cap15")).json()["id"]
+    MP = ecrire16("cap15", CP, "Tu viens samedi ?")
+    etapes_ = [etat16(cid=CP, mid=MP)]
+    get("/accueil", tok("tre16"))
+    etapes_.append(etat16(cid=CP, mid=MP))
+    lire16("tre16", CP)
+    etapes_.append(etat16(cid=CP, mid=MP))
+    ok(etapes_ == [{"lus": 0, "recus": 0, "sur": 1}, {"lus": 0, "recus": 1, "sur": 1}, {"lus": 1, "recus": 0, "sur": 1}], f"en privé : envoyé, reçu, lu {etapes_}")
+    D16 = next(c for c in get(f"/rencontres/{renc15(3, 4)}/discussions", tok("cap15")).json() if c["type"] == "match")
+    MM = ecrire16("cap15", D16["id"], "Covoiturage à 13 h")
+    ok(etat16(cid=D16["id"], mid=MM) == {"lus": 0, "recus": 0, "sur": 3}, f"discussion d'un match {etat16(cid=D16['id'], mid=MM)}")
+    ok([m.get("etat") for m in lire16("cap15", E3, avant=M17)] == [{"lus": 1, "recus": 2, "sur": 3}], "aussi en remontant la conversation")
+    recu_ = lambda qui: sql("SELECT messages_recus FROM utilisateurs WHERE id = ?", (U[qui]["id"],))[0][0]
+    get("/accueil", tok("jou15"))
+    haut_ = recu_("jou15")
+    sql("DELETE FROM messages WHERE id = ?", (MM,))
+    get("/accueil", tok("jou15"))
+    ok(haut_ == MM and recu_("jou15") == MM, "dernier message reçu : jamais en arrière")
+    ok(req("DELETE", f"/messages/{MP}", tok("cap15")).status_code == 200 and get(f"/messages/{MP}/lectures", tok("cap15")).status_code == 404, "message supprimé : plus d'état")
+print(f"[{ENGINE}] Lot 16 : messages envoyés, reçus, lus OK")
+
+
+# --- Messagerie complète : réponses, réactions, modification, transfert, photos, recherche, direct, groupes des membres
+import direct  # noqa: E402
+import images  # noqa: E402
+
+T16 = [1000.0]
+direct.horloge = lambda: T16[0]
+faux = FauxNuage()
+nuage.envoyer, nuage.supprimer = faux.envoyer, faux.supprimer
+os.environ["CLOUDINARY_URL"] = "cloudinary://123456789:secret-de-test@demo"
+with TestClient(api.app) as anon:
+    nouveau_compte("min16", "Paul", "Seize")
+    lier("min16", Q[16], "moi")
+    sql("UPDATE utilisateurs SET cree_le = '2029-10-01 10:00:00' WHERE club_id = 1")
+    ids16 = {k: U[k]["id"] for k in ("cap15", "tre16", "lib15", "jou15", "par15", "min16", "coa16", "chef", "bur", "nou16")}
+    vue16 = lambda qui, cid, mid: next(m for m in lire16(qui, cid) if m["id"] == mid)
+
+    # Répondre
+    R1 = ecrire16("jou15", E3, "Qui a les clés de la salle ? " + "x" * 200)
+    r = post(f"/canaux/{E3}/messages", tok("cap15"), json={"contenu": "Moi", "reponse_a": R1})
+    R2 = r.json()["id"]
+    v_ = vue16("tre16", E3, R2)
+    ok(r.status_code == 200 and v_["reponse"] == {"id": R1, "auteur": "Igor Quinze", "auteur_id": ids16["jou15"], "contenu": ("Qui a les clés de la salle ? " + "x" * 200)[:120], "photo": None}
+       and "reponse" not in vue16("tre16", E3, R1), f"réponse : auteur et début du message cité {v_}")
+    ok([post(f"/canaux/{E3}/messages", tok("cap15"), json={"contenu": "x", "reponse_a": x}).status_code for x in (MG, 0, "a")] == [400, 422, 422], "réponse à un message d'une autre conversation : refusée")
+    req("DELETE", f"/messages/{R1}", tok("jou15"))
+    ok(vue16("tre16", E3, R2)["reponse"] == {"id": R1, "auteur": None, "auteur_id": None, "contenu": "Message supprimé", "photo": None}, "message cité supprimé")
+    ok(post(f"/canaux/{E3}/messages", tok("cap15"), json={"contenu": "Trop tard", "reponse_a": R1}).status_code == 200, "réponse à un message supprimé entre-temps : elle part quand même")
+    for k in ("tre16", "jou15", "lib15"):
+        pref(k, "mentions", 1)
+    push.reinitialiser()
+    T16[0] += 60
+    r, msgs = envoi4("cap15", "POST", f"/canaux/{E3}/messages", {"contenu": "@Libre Quinze oui", "reponse_a": M17, "mentions": [ids16["lib15"], ids16["tre16"]]})
+    ok({(TOK16[m["to"]], m["body"]) for m in msgs if m["to"] in TOK16} == {("tre16", "Jeanne Q. t'a répondu"), ("lib15", "Jeanne Q. t'a mentionné"), ("jou15", "Nouveau message de Jeanne Q.")},
+       f"notifications : à qui l'on répond, puis les mentions, puis les autres, une seule chacun {[(TOK16.get(m['to']), m['body']) for m in msgs]}")
+
+    # Envoi répété après une coupure : un seul message
+    n_ = nb("messages", "1 = 1", ())
+    c_ = {"contenu": "Une seule fois", "cle": "abcd-1234-efgh"}
+    r1, r2 = (post(f"/canaux/{E3}/messages", tok("cap15"), json=c_) for _ in range(2))
+    ok(r1.json() == r2.json() and nb("messages", "1 = 1", ()) == n_ + 1 and post(f"/canaux/{E3}/messages", tok("tre16"), json=c_).json()["id"] != r1.json()["id"]
+       and post(f"/canaux/{E3}/messages", tok("cap15"), json={**c_, "cle": "court"}).status_code == 422, "même clé : une seule fois par auteur")
+    expo.appels.clear()
+    post(f"/canaux/{E3}/messages", tok("cap15"), json=c_)
+    ok(expo.appels == [], "envoi répété : personne n'est notifié deux fois")
+
+    # Réagir
+    emoji16 = lambda qui, mid, e: req("PUT", f"/messages/{mid}/reaction", tok(qui), json={"emoji": e})
+    ok(emoji16("jou15", R2, "👍").json() == {"reactions": [{"emoji": "👍", "n": 1, "moi": True}]} and emoji16("tre16", R2, "🏓").status_code == 200 and emoji16("lib15", R2, "🏓").status_code == 200, "réactions")
+    ok(vue16("cap15", E3, R2)["reactions"] == [{"emoji": "🏓", "n": 2, "moi": False}, {"emoji": "👍", "n": 1, "moi": False}], "les plus choisies d'abord")
+    ok(emoji16("jou15", R2, "🏓").json()["reactions"] == [{"emoji": "🏓", "n": 3, "moi": True}], "une par personne : la nouvelle remplace l'ancienne")
+    ok({(x["emoji"], x["prenom"]) for x in get(f"/messages/{R2}/reactions", tok("cap15")).json()} == {("🏓", "Igor"), ("🏓", "Thierry"), ("🏓", "Libre")}, "qui a réagi")
+    ok(req("DELETE", f"/messages/{R2}/reaction", tok("jou15")).json()["reactions"] == [{"emoji": "🏓", "n": 2, "moi": False}] and req("DELETE", f"/messages/{R2}/reaction", tok("jou15")).status_code == 200, "réaction retirée (deux fois sans erreur)")
+    ok([emoji16("jou15", R2, e).status_code for e in ("bonjour", "<b>", "", "👍👍")] == [422] * 4 and emoji16("par15", R2, "👍").status_code == 404 and get(f"/messages/{R2}/reactions", tok("par15")).status_code == 404
+       and emoji16("jou15", 999999, "👍").status_code == 404, "emoji hors liste, canal invisible, message inconnu")
+
+    # Modifier
+    il_y_a = lambda minutes_: (push.maintenant() - timedelta(minutes=minutes_)).strftime("%Y-%m-%d %H:%M:%S")
+    M20 = ecrire16("cap15", E3, "Rendez-vous a 13h")
+    sql("UPDATE messages SET date = ? WHERE id = ?", (il_y_a(14), M20))
+    expo.appels.clear()
+    r = patch(f"/messages/{M20}", tok("cap15"), json={"contenu": " Rendez-vous à 14 h ", "mentions": [ids16["jou15"], ids16["par15"]]})
+    v_ = vue16("jou15", E3, M20)
+    ok(r.status_code == 200 and (v_["contenu"], v_["modifie"], v_["mentions"]) == ("Rendez-vous à 14 h", True, [ids16["jou15"]]) and expo.appels == [], f"message modifié, sans prévenir {v_}")
+    ok("modifie" not in vue16("jou15", E3, R2) and patch(f"/messages/{M20}", tok("jou15"), json={"contenu": "x"}).status_code == 403 and patch(f"/messages/{M20}", tok("chef"), json={"contenu": "x"}).status_code == 403
+       and patch(f"/messages/{M20}", tok("cap15"), json={"contenu": "  "}).status_code == 422, "par son auteur seulement, pas même un admin")
+    sql("UPDATE messages SET date = ? WHERE id = ?", (il_y_a(16), M20))
+    ok(patch(f"/messages/{M20}", tok("cap15"), json={"contenu": "x"}).status_code == 409 and vue16("jou15", E3, M20)["contenu"] == "Rendez-vous à 14 h", "plus après un quart d'heure")
+
+    # Photos dans la conversation
+    def photo16(qui, cid, contenu=JPEG, accord="true", **kw):
+        return post("/photos", tok(qui), data={"cible": "canal", "cible_id": str(cid), "accord": accord, **kw}, files={"fichier": ("photo.jpg", contenu, "image/jpeg")})
+    r, r2 = photo16("jou15", E3, legende="La table 3 ", reponse_a=str(M20), cle="photo-1234567"), photo16("jou15", E3, cle="photo-1234567")
+    PH1 = r.json()["id"]
+    v_ = vue16("cap15", E3, PH1)
+    ok(r.status_code == 200 and r2.json()["id"] == PH1 and len(faux.envois) == 1 and (v_["contenu"], v_["reponse"]["id"], v_["photo"]["largeur"], v_["photo"]["retirer"]) == ("La table 3", M20, 1600, False)
+       and v_["photo"]["mini"].startswith("https://res.cloudinary.com/"), f"photo et légende : un message, une seule fois {r.text} {v_}")
+    PH2 = photo16("jou15", E3).json()["id"]
+    v_ = vue16("cap15", E3, PH2)
+    ok((v_["contenu"], v_["muet"]) == ("📷 Photo", True) and next(c for c in get("/canaux", tok("cap15")).json() if c["id"] == E3)["dernier"]["contenu"] == "📷 Photo"
+       and post(f"/canaux/{E3}/messages", tok("cap15"), json={"contenu": "Bien vu", "reponse_a": PH2}).status_code == 200 and lire16("cap15", E3)[-1]["reponse"]["photo"] == v_["photo"]["mini"], "photo sans texte ; citée, avec sa miniature")
+    ok([photo16(*x).status_code for x in (("jou15", E3, JPEG, "false"), ("jou15", E3, b"GIF89a"), ("par15", E3), ("jou15", 999999))] == [400, 415, 404, 404] and photo16("jou15", E3, cle="x").status_code == 422, "accord, format, canal invisible")
+    ok([p_["id"] for p_ in get(f"/canaux/{E3}/photos", tok("cap15")).json()] == [vue16("cap15", E3, m_)["photo"]["id"] for m_ in (PH2, PH1)] and get(f"/canaux/{E3}/photos", tok("par15")).status_code == 404, "photos de la conversation")
+    ok(req("DELETE", f"/photos/{v_['photo']['id']}", tok("chef")).status_code == 404, "une photo de conversation ne se retire pas seule")
+    ok(get(f"/canaux/{E3}/messages", tok("cap15")).json()["canal"]["photos"] is True, "envoi de photos proposé : stockage configuré")
+
+    # Transférer
+    r = post(f"/messages/{PH1}/transfert", tok("tre16"), json={"canaux": [G17, CP, G17]})
+    ok(r.status_code == 200 and len(r.json()["ids"]) == 2, f"transfert dans deux conversations {r.text}")
+    T1, T2 = r.json()["ids"]
+    v_ = vue16("jou15", G17, T1)
+    ok((v_["contenu"], v_["transfere"], v_["auteur"], "reponse" in v_) == ("La table 3", True, "Thierry Seize", False) and v_["photo"]["url"] == vue16("cap15", E3, PH1)["photo"]["url"], f"texte et photo, sans la réponse {v_}")
+    ok([post(f"/messages/{PH1}/transfert", tok("tre16"), json={"canaux": x}).status_code for x in ([999999], [], [1, 2, 3, 4, 5, 6])] == [404, 422, 422] and post(f"/messages/{PH1}/transfert", tok("par15"), json={"canaux": [G17]}).status_code == 404,
+       "conversation invisible, aucune, trop ; message qu'on ne voit pas")
+    faux.retraits.clear()
+    req("DELETE", f"/messages/{PH1}", tok("jou15"))
+    ok(faux.retraits == [] and vue16("jou15", G17, T1)["photo"]["url"], "original supprimé : la photo transférée reste")
+    req("DELETE", f"/messages/{T1}", tok("chef"))
+    ok(faux.retraits == [], "encore montrée en privé")
+    req("DELETE", f"/messages/{T2}", tok("tre16"))
+    ok(faux.retraits == ["pingmaster/club1/photo1"] and nb("photos", "public_id = ?", ("pingmaster/club1/photo1",)) == 0, f"dernière copie supprimée : le fichier aussi {faux.retraits}")
+
+    # En direct : version déjà reçue, qui écrit, qui regarde
+    d_ = get(f"/canaux/{E3}/messages", tok("cap15")).json()
+    suite16 = lambda qui, v, cid=E3: get(f"/canaux/{cid}/messages", tok(qui), params={"si": v}).json()
+    ok(suite16("cap15", d_["version"]) == {"inchange": True, "version": d_["version"], "ecrivent": []}, "rien de neuf : réponse courte")
+    d2_ = get(f"/canaux/{E3}/messages", tok("jou15")).json()
+    ok("messages" in suite16("cap15", d_["version"]) and suite16("jou15", d2_["version"])["inchange"], "quelqu'un vient de lire : l'état de mes messages change ; sa propre lecture ne le fait pas relire")
+    d_ = get(f"/canaux/{E3}/messages", tok("cap15")).json()
+    for quoi_, faire_ in (("message", lambda: ecrire16("tre16", E3, "Encore")), ("réaction", lambda: emoji16("tre16", R2, "🔥")), ("épingle", lambda: post(f"/messages/{R2}/epingle", tok("cap15"), json={"epingle": True})),
+                          ("suppression", lambda: req("DELETE", f"/messages/{PH2}", tok("jou15")))):
+        v0_ = suite16("cap15", d_["version"]).get("version")
+        faire_()
+        d_ = suite16("cap15", v0_)
+        ok("messages" in d_, f"nouvelle version après : {quoi_}")
+    ok("messages" in suite16("cap15", "abcdef012345.1") and "messages" in suite16("cap15", "x") and get(f"/canaux/{E3}/messages", tok("par15"), params={"si": "x.1"}).status_code == 404, "version inconnue : tout est relu, et l'accès vérifié")
+    ecrit16 = lambda qui, v, cid=E3: post(f"/canaux/{cid}/ecrit", tok(qui), json={"version": v})
+    ok(ecrit16("jou15", d_["version"]).status_code == 204 and suite16("cap15", d_["version"])["ecrivent"] == ["Igor"] and suite16("jou15", d_["version"])["ecrivent"] == [], "« Igor écrit… », sauf pour lui")
+    ok(ecrit16("par15", "abcdef012345.1").status_code == 204 and suite16("cap15", d_["version"])["ecrivent"] == ["Igor"] and ecrit16("par15", d_["version"], G17).status_code == 204
+       and get(f"/canaux/{G17}/messages", tok("cap15")).json()["ecrivent"] == [], "sans avoir lu ce canal : ignoré")
+    T16[0] += 8
+    ok(suite16("cap15", d_["version"])["ecrivent"] == [], "il s'est arrêté")
+    T16[0] += direct.ACCES
+    ok(ecrit16("jou15", d_["version"]).status_code == 204 and get(f"/canaux/{E3}/messages", tok("cap15")).json()["ecrivent"] == [] and "messages" in suite16("jou15", d_["version"]),
+       "accès contrôlé il y a trop longtemps : rien n'est dit avant de tout relire")
+    ecrit16("jou15", d_["version"])
+    ecrire16("jou15", E3, "Fini")
+    ok(get(f"/canaux/{E3}/messages", tok("cap15")).json()["ecrivent"] == [], "message envoyé : il n'écrit plus")
+    for k in ("tre16", "jou15", "lib15"):
+        pref(k, "mentions", 0)
+    push.reinitialiser()
+    T16[0] += 60
+    lire16("jou15", E3)
+    vers16 = lambda msgs: sorted(TOK16[m["to"]] for m in msgs if m["to"] in TOK16)
+    env16 = lambda texte: vers16(envoi4("cap15", "POST", f"/canaux/{E3}/messages", {"contenu": texte})[1])
+    ok(env16("Un") == ["lib15", "tre16"], "qui a la conversation à l'écran n'est pas notifié")
+    ok(env16("Deux") == [], "tant qu'ils ne l'ont pas lue : une seule notification")
+    lire16("tre16", E3)
+    T16[0] += 60
+    ok(env16("Trois") == ["jou15", "tre16"], "lue depuis : de nouveau prévenu, sans attendre 10 minutes")
+
+    # Où j'en étais, et remonter d'un coup à un message
+    vu16 = lambda: get(f"/canaux/{E3}/messages", tok("lib15")).json()["vu"]
+    ok(vu16() is None, "première lecture : aucun repère")
+    avant_, neuf_ = vu16(), ecrire16("cap15", E3, "Nouveau")
+    ok(vu16() == avant_ and vu16() == neuf_, "vu : dernier message lu avant cette lecture")
+    longue_ = [ecrire16("cap15", E3, f"Ligne {i}") for i in range(130)]
+    d_ = get(f"/canaux/{E3}/messages", tok("cap15")).json()
+    r = get(f"/canaux/{E3}/messages", tok("cap15"), params={"avant": d_["messages"][0]["id"], "jusqua": longue_[5]}).json()
+    ids_ = [m["id"] for m in r["messages"]]
+    ok(ids_[-1] == d_["messages"][0]["id"] - 1 and longue_[5] in ids_ and ids_.index(longue_[5]) == 10 and r["plus"] is True and ids_ == sorted(ids_), f"jusqu'au message, et les dix qui le précèdent {len(ids_)}")
+    r = get(f"/canaux/{E3}/messages", tok("cap15"), params={"avant": d_["messages"][0]["id"], "jusqua": 1}).json()
+    ok(r["plus"] is False and r["messages"][0]["id"] == sql("SELECT MIN(id) FROM messages WHERE canal_id = ?", (E3,))[0][0], "jusqu'au tout premier")
+
+    # Rechercher
+    ecrire16("cap15", E3, "Réunion des capitaines jeudi, à la salle Élan")
+    cherche16 = lambda qui, q, **kw: get("/messages/recherche", tok(qui), params={"q": q, **kw})
+    r = cherche16("jou15", "REUNION elan")
+    ok(r.status_code == 200 and [(x["canal"], x["auteur"]) for x in r.json()] == [({"id": E3, "nom": "Club Test 3", "type": "equipe"}, "Jeanne Quinze")], f"sans accents ni majuscules, tous les mots {r.text}")
+    ok(cherche16("par15", "reunion elan").json() == [] and cherche16("chef", "reunion elan").json() != [] and cherche16("cap15", "reunion", canal=G17).json() == [] and cherche16("cap15", "reunion", canal=E3).json() != [], "dans mes conversations seulement, ou une seule")
+    ok([cherche16("cap15", q).status_code for q in ("a", "", "x" * 81)] == [422] * 3 and cherche16("par15", "xx", canal=E3).status_code == 404 and len(cherche16("cap15", "ligne").json()) == 40, "bornes")
+    x_ = ecrire16("cap15", E3, "blabla " * 60 + "aiguille " + "blabla " * 60)
+    ok("aiguille" in cherche16("cap15", "aiguille").json()[0]["contenu"] and cherche16("cap15", "aiguille").json()[0]["contenu"].startswith("…") and len(cherche16("cap15", "aiguille").json()[0]["contenu"]) == 122, "passage autour du mot")
+
+    # Groupes des membres : entre adultes, vus d'eux seuls
+    push.reinitialiser()
+    r, msgs = envoi4("cap15", "POST", "/salons", {"nom": " Repas de fin d'année ", "membres": [ids16["tre16"], ids16["coa16"], ids16["tre16"], ids16["cap15"]]})
+    S1 = r.json()["id"]
+    ok(r.status_code == 200 and sorted((TOK16[m["to"]], m["title"], m["body"], m["data"]["lien"], m["data"]["categorie"]) for m in msgs)
+       == [(k, "Repas de fin d'année", "Jeanne Q. t'a ajouté au groupe.", f"/canal/{S1}", "prives") for k in ("coa16", "tre16")], f"groupe créé, ses membres prévenus {r.text} {msgs}")
+    salons16 = lambda qui: [(x["id"], x["nom"], x["membres"], x["gere"], x["non_lus"]) for x in get("/prives", tok(qui)).json()["salons"]]
+    ok(salons16("cap15") == [(S1, "Repas de fin d'année", 3, True, 0)] and salons16("tre16") == [(S1, "Repas de fin d'année", 3, False, 1)], f"liste des groupes {salons16('cap15')} {salons16('tre16')}")
+    ok(all(S1 not in {c["id"] for c in get("/canaux", tok(k)).json()} for k in ("cap15", "chef")) and S1 not in {c["id"] for c in reg16("cap15")["canaux"]}, "pas dans la liste des canaux, que les versions précédentes affichent")
+    ok([get(f"/canaux/{S1}/{x}", tok(k)).status_code for k in ("chef", "jou15") for x in ("messages", "membres", "photos")] == [404] * 6 and post(f"/canaux/{S1}/messages", tok("chef"), json={"contenu": "x"}).status_code == 404, "invisible des autres, même d'un administrateur")
+    m_ = lire16("tre16", S1)[0]
+    ok((m_["contenu"], m_["systeme"], m_["auteur_id"]) == ("Jeanne Q. a créé le groupe avec Thierry S. et Coralie S.", True, None) and emoji16("tre16", m_["id"], "👍").status_code == 400
+       and post(f"/messages/{m_['id']}/transfert", tok("tre16"), json={"canaux": [S1]}).status_code == 400
+       and req("DELETE", f"/messages/{m_['id']}", tok("cap15")).status_code == 403, f"annonce au milieu de la conversation {m_}")
+    r = get(f"/canaux/{S1}/messages", tok("cap15"))
+    ok(r.status_code == 426 and "jour" in r.json()["detail"], "version précédente de l'app : un message clair, plutôt qu'un type de canal inconnu")
+    d_ = get(f"/canaux/{S1}/messages", tok("cap15"), params={"si": ""}).json()["canal"]
+    ok({k: d_[k] for k in ("type", "suivi", "epingler", "moderer", "gere", "membres")} == {"type": "salon", "suivi": True, "epingler": True, "moderer": True, "gere": True, "membres": 3}, f"en-tête du groupe {d_}")
+    ok([(m["prenom"], m["gere"]) for m in get(f"/canaux/{S1}/membres", tok("tre16")).json()] == [("Coralie", False), ("Jeanne", True), ("Thierry", False)], "membres, et qui le gère")
+    push.reinitialiser()
+    T16[0] += 60
+    r, msgs = envoi4("tre16", "POST", f"/canaux/{S1}/messages", {"contenu": "Qui apporte quoi ?"})
+    MS = r.json()["id"]
+    sql("UPDATE messages SET date = '2029-11-04 10:00:00' WHERE id = ?", (MS,))
+    ok(sorted((TOK16.get(m["to"]), m["title"], m["body"]) for m in msgs) == [("cap15", "Repas de fin d'année", "Nouveau message de Thierry S."), ("coa16", "Repas de fin d'année", "Nouveau message de Thierry S.")] and etat16("tre16", S1, MS) == {"lus": 0, "recus": 0, "sur": 2},
+       f"message du groupe : notifié, suivi « envoyé, reçu, lu » {msgs}")
+    lire16("cap15", S1)
+    ok(etat16("tre16", S1, MS)["lus"] == 1 and get("/accueil", tok("coa16")).json()["non_lus"]["messages"] >= 2 and cherche16("coa16", "apporte").json()[0]["canal"]["type"] == "salon" and cherche16("chef", "apporte").json() == [], "lu, compté à l'accueil, trouvé par ses membres")
+    ok(req("DELETE", f"/messages/{MS}", tok("coa16")).status_code == 403 and req("DELETE", f"/messages/{MS}", tok("cap15")).status_code == 200, "message d'un autre : supprimé par qui gère le groupe")
+
+    refus16 = [("min16", "/salons", {"nom": "x", "membres": [ids16["cap15"]]}, 403), ("cap15", "/salons", {"nom": "x", "membres": [ids16["min16"]]}, 404), ("cap15", "/salons", {"nom": "x", "membres": [ids16["cap15"]]}, 404),
+               ("cap15", "/salons", {"nom": " ", "membres": [ids16["tre16"]]}, 422), ("cap15", "/salons", {"nom": "x", "membres": []}, 422), ("tre16", f"/salons/{S1}/membres", {"membres": [ids16["lib15"]]}, 403),
+               ("jou15", f"/salons/{S1}/membres", {"membres": [ids16["lib15"]]}, 404), ("cap15", f"/salons/{E3}/membres", {"membres": [ids16["lib15"]]}, 404), ("cap15", f"/salons/{S1}/membres", {"membres": [ids16["min16"]]}, 404)]
+    ok([post(ch, tok(k), json=c_).status_code for k, ch, c_, _ in refus16] == [x[-1] for x in refus16], f"mineurs, groupe vide, sans nom, ajout par un simple membre, canal du club {[post(ch, tok(k), json=c_).status_code for k, ch, c_, _ in refus16]}")
+    patch("/moi", tok("lib15"), json={"prive": False})
+    ok(post(f"/salons/{S1}/membres", tok("cap15"), json={"membres": [ids16["lib15"]]}).status_code == 404 and post("/salons", tok("lib15"), json={"nom": "x", "membres": [ids16["cap15"]]}).status_code == 403, "messages privés coupés : ni ajouté, ni créateur")
+    patch("/moi", tok("lib15"), json={"prive": True})
+    ok(post(f"/salons/{S1}/membres", tok("cap15"), json={"membres": [ids16["lib15"], ids16["tre16"]]}).json() == {"membres": 4} and salons16("lib15") == [(S1, "Repas de fin d'année", 4, False, 1)] and lire16("cap15", S1)[-1]["contenu"] == "Jeanne Q. a ajouté Libre Q.", "membre ajouté ; celui qui y est déjà, ignoré")
+    DEB = lire16("cap15", S1)[0]["id"]
+    ok([m["contenu"] for m in lire16("lib15", S1)] == ["Jeanne Q. a ajouté Libre Q."] and get(f"/canaux/{S1}/messages", tok("lib15"), params={"avant": 10 ** 9, "jusqua": 1}).json()["plus"] is False
+       and get(f"/messages/{DEB}/reactions", tok("lib15")).status_code == 404 and get(f"/messages/{DEB}/reactions", tok("cap15")).status_code == 200, "un nouveau membre ne voit que ce qui s'écrit depuis son arrivée")
+    ok(patch(f"/salons/{S1}", tok("tre16"), json={"nom": "Y"}).status_code == 403 and patch(f"/salons/{S1}", tok("cap15"), json={"nom": "Repas du club"}).json() == {"nom": "Repas du club"} and salons16("tre16")[0][1] == "Repas du club"
+       and lire16("cap15", S1)[-1]["contenu"] == "Jeanne Q. a renommé le groupe « Repas du club »", "renommé par qui le gère")
+    gerer16 = lambda qui, uid, oui: req("PUT", f"/salons/{S1}/membres/{uid}", tok(qui), json={"gere": oui}).status_code
+    ok((gerer16("cap15", ids16["cap15"], False), gerer16("tre16", ids16["tre16"], True), gerer16("cap15", ids16["jou15"], True), gerer16("cap15", ids16["coa16"], True), gerer16("cap15", ids16["cap15"], False), gerer16("coa16", ids16["cap15"], True)) == (409, 403, 404, 200, 200, 200),
+       "gestion confiée, reprise ; jamais personne")
+    partir16 = lambda qui, uid: req("DELETE", f"/salons/{S1}/membres/{uid}", tok(qui)).status_code
+    ok((partir16("tre16", ids16["lib15"]), partir16("cap15", ids16["jou15"]), partir16("cap15", ids16["lib15"])) == (403, 404, 200) and salons16("lib15") == [] and get(f"/canaux/{S1}/messages", tok("lib15")).status_code == 404
+       and lire16("cap15", S1)[-1]["contenu"] == "Jeanne Q. a retiré Libre Q.", "membre retiré : il ne voit plus rien")
+    ok(partir16("cap15", ids16["cap15"]) == partir16("coa16", ids16["coa16"]) == 200 and salons16("tre16") == [(S1, "Repas du club", 1, True, 5)] and lire16("tre16", S1)[-1]["contenu"] == "Coralie S. a quitté le groupe", f"les gérants partis : le plus ancien membre gère {salons16('tre16')}")
+    PS = photo16("tre16", S1).json()["id"]
+    emoji16("tre16", PS, "🎉")
+    faux.retraits.clear()
+    ok(partir16("tre16", ids16["tre16"]) == 200 and nb("canaux", "id = ?", (S1,)) == nb("messages", "canal_id = ?", (S1,)) == nb("salon_membres", "canal_id = ?", (S1,)) == nb("canal_etats", "canal_id = ?", (S1,)) == nb("reactions", "message_id = ?", (PS,)) == 0
+       and len(faux.retraits) == 1, "le dernier parti : tout s'efface, photo comprise")
+
+    # Un an, sauvegarde, suppression d'un groupe et d'un compte
+    S2 = post("/salons", tok("nou16"), json={"nom": "Loto", "membres": [ids16["tre16"], ids16["cap15"]]})
+    ok(S2.status_code == 401, "compte désactivé : rien")
+    sql("UPDATE utilisateurs SET actif = 1 WHERE id = ?", (ids16["nou16"],))
+    U["nou16"]["tok"] = connexion("nou16@test.fr").json()["jeton"]
+    S2 = post("/salons", tok("nou16"), json={"nom": "Loto", "membres": [ids16["tre16"], ids16["cap15"]]}).json()["id"]
+    vieux_, neuf_ = ecrire16("nou16", S2, "Lots à trouver", "2028-01-01"), ecrire16("nou16", S2, "Salle réservée")
+    PV = photo16("nou16", S2).json()["id"]
+    sql("UPDATE messages SET date = '2028-01-01 10:00:00' WHERE id = ?", (PV,))
+    emoji16("cap15", vieux_, "👍")
+    emoji16("cap15", R2, "👍")
+    PC = photo16("cap15", E3).json()["id"]
+    sau_ = sauvegarde.exporter(1)
+    ok(S2 not in {x["id"] for x in lignes_de(sau_, "canaux")} and not {vieux_, neuf_, PV} & {x["id"] for x in lignes_de(sau_, "messages")} and {x["message_id"] for x in lignes_de(sau_, "reactions")} >= {R2} and vieux_ not in {x["message_id"] for x in lignes_de(sau_, "reactions")}
+       and PC in {x["cible_id"] for x in lignes_de(sau_, "photos") if x["cible"] == "message"} and PV not in {x["cible_id"] for x in lignes_de(sau_, "photos") if x["cible"] == "message"} and "salon_membres" not in sau_["tables"], "sauvegarde : rien des groupes")
+    faux.retraits.clear()
+    ok(vie.purger_messages() >= 2 and nb("messages", "id IN (?, ?)", (vieux_, PV)) == 0 and nb("messages", "id = ?", (neuf_,)) == 1 and nb("reactions", "message_id = ?", (vieux_,)) == 0 and len(faux.retraits) == 1, "messages de plus d'un an effacés, avec réactions et photos")
+    emoji16("nou16", neuf_, "🎉")
+    ok(req("DELETE", "/moi", tok("nou16"), json={"mdp": MDP}).status_code == 200 and nb("reactions", "utilisateur_id = ?", (ids16["nou16"],)) == nb("salon_membres", "utilisateur_id = ?", (ids16["nou16"],)) == 0
+       and [(m["auteur"], m["auteur_id"]) for m in lire16("cap15", S2) if m["id"] == neuf_] == [("Ancien membre", None)] and {x[2:4] for k in ("tre16", "cap15") for x in salons16(k)} == {(2, True), (2, False)}, "compte supprimé : ses réactions et sa place disparaissent, le groupe reste géré")
+    gerant_ = next(k for k in ("tre16", "cap15") if salons16(k)[0][3])
+    autre_ = "cap15" if gerant_ == "tre16" else "tre16"
+    ok(req("DELETE", f"/salons/{S2}", tok(autre_)).status_code == 403 and req("DELETE", f"/salons/{S2}", tok(gerant_)).status_code == 200 and salons16(autre_) == [] and nb("messages", "canal_id = ?", (S2,)) == 0, "groupe supprimé par qui le gère")
+
+    # Conversation privée fermée : ni réaction, ni photo, ni transfert
+    MP = ecrire16("cap15", CP, "Salut")
+    req("PUT", f"/prives/{ids16['cap15']}/blocage", tok("tre16"), json={"bloque": True})
+    ok([emoji16("cap15", MP, "👍").status_code, photo16("cap15", CP).status_code, post(f"/messages/{MP}/transfert", tok("cap15"), json={"canaux": [CP]}).status_code, patch(f"/messages/{MP}", tok("cap15"), json={"contenu": "x"}).status_code] in ([403] * 4, [403, 403, 403, 409]), "bloqué : plus rien n'entre dans la conversation")
+    req("PUT", f"/prives/{ids16['cap15']}/blocage", tok("tre16"), json={"bloque": False})
+    os.environ.pop("CLOUDINARY_URL", None)
+    ok(photo16("jou15", E3).status_code == 503 and get(f"/canaux/{E3}/messages", tok("cap15")).json()["canal"]["photos"] is False, "stockage non configuré : l'app ne propose pas de photo")
+nuage.envoyer, nuage.supprimer = envoyer_reel, supprimer_reel
+direct.horloge = time.monotonic
+print(f"[{ENGINE}] Lot 16 : messagerie complète OK")
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

@@ -1,9 +1,9 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking } from 'react-native';
-import { api, errMsg, useApi } from '@/hooks/useApi';
+import { api, errMsg, useFocused } from '@/hooks/useApi';
 import { useSession } from '@/hooks/useSession';
-import type { Essai, Pref } from '@/types';
+import type { Essai, ReglagesNotif, RoleNotif } from '@/types';
 import { tell } from '@/utils/ask';
 import { hap } from '@/utils/hap';
 import { askPerm, readPerm, registerPush, type Perm } from '@/utils/push';
@@ -67,29 +67,42 @@ const essaiMsg = (r: Essai) => {
   return `Envoyée à ${r.acceptes} appareil${r.acceptes > 1 ? 's' : ''}.`;
 };
 
+const AUCUN: ReglagesNotif = { roles: [], categories: [], canaux: [] };
+
 export function useNotifs() {
-  const prefs = useApi<Pref[]>('/moi/notifications', []);
+  const { data, setData, isReady, err, run } = useFocused<ReglagesNotif>('/moi/notifications/roles', AUCUN);
   const { perm, setPerm } = usePerm();
   const activer = useActiver();
   const [isTest, setTest] = useState(false);
-  const { run, setData } = prefs;
 
-  useFocusEffect(
-    useCallback(() => {
-      run(true);
-    }, [run]),
-  );
-
-  const toggle = async (code: string, active: boolean) => {
+  // Shown at once; put back if the server refuses.
+  const save = async (next: ReglagesNotif, job: () => Promise<ReglagesNotif | unknown>) => {
+    const prev = data;
     hap.tap();
-    setData(l => l.map(p => (p.categorie === code ? { ...p, active } : p)));
+    setData(next);
     try {
-      await api.put(`/moi/notifications/${code}`, { active });
+      return await job();
     } catch (e) {
-      setData(l => l.map(p => (p.categorie === code ? { ...p, active: !active } : p)));
+      setData(prev);
       tell('Erreur', errMsg(e, 'Réglage non enregistré.'));
+      return null;
     }
   };
+
+  // Everything that comes from a role; the server answers with the subjects and channels it moves.
+  const setRole = async (code: RoleNotif, active: boolean) => {
+    const roles = data.roles.map(r => (r.code === code ? { ...r, active } : r));
+    const r = await save({ ...data, roles }, () => api.put<ReglagesNotif>(`/moi/notifications/roles/${code}`, { active }));
+    if (r) setData(r as ReglagesNotif);
+  };
+
+  const setSujet = (code: string, active: boolean) =>
+    save({ ...data, categories: data.categories.map(p => (p.categorie === code ? { ...p, active } : p)) }, () =>
+      api.put(`/moi/notifications/${code}`, { active }),
+    );
+
+  const setCanal = (id: number, suivi: boolean) =>
+    save({ ...data, canaux: data.canaux.map(c => (c.id === id ? { ...c, suivi } : c)) }, () => api.put(`/canaux/${id}/suivi`, { suivi }));
 
   const essai = async () => {
     setTest(true);
@@ -104,5 +117,5 @@ export function useNotifs() {
 
   const enable = async () => setPerm(await activer());
 
-  return { prefs, perm, isTest, toggle, essai, enable, openSettings };
+  return { reglages: data, isReady, err, reload: () => run(), perm, isTest, setRole, setSujet, setCanal, essai, enable, openSettings };
 }

@@ -1,9 +1,11 @@
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo } from 'react';
+import { ScrollView, StyleSheet, Text } from 'react-native';
+import { Filtres, useFiltres } from '@/components/fftt/Filtres';
 import { PartageBtn } from '@/components/fftt/Liens';
+import { ScoreVD } from '@/components/fftt/ScoreVD';
 import { Source } from '@/components/fftt/Source';
-import { Chip, ChipBar } from '@/components/ui/Chip';
+import { Btn } from '@/components/ui/Btn';
 import { Empty } from '@/components/ui/Empty';
 import { Group, Row } from '@/components/ui/Group';
 import { Header } from '@/components/ui/Header';
@@ -11,19 +13,15 @@ import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
-import { Segmented } from '@/components/ui/Segmented';
 import { sp, txt } from '@/constants/theme';
 import { useBilanFFTT } from '@/hooks/useFiche';
 import type { BilanFFTT, BilanLigne } from '@/types';
-import { plural, vdShort } from '@/utils/fmt';
+import { plural } from '@/utils/fmt';
 
 type Joueur = BilanFFTT['joueurs'][number];
-type Equipe = BilanFFTT['equipes'][number];
 
 const TITRE = 'Bilan individuel';
 const CHAMPS = ['rencontres', 'victoires', 'defaites', 'doubles_v', 'doubles_d', 'perfs'] as const;
-
-const nomOf = (e: Equipe) => (e.championnat === 'feminin' && !/ F$/.test(e.libelle) ? `${e.libelle} F` : e.libelle);
 
 const somme = (lignes: BilanLigne[]) =>
   lignes.reduce<BilanLigne>(
@@ -42,16 +40,9 @@ function filtrer(joueurs: Joueur[], cles: Set<string>) {
 export default function BilanScreen() {
   const router = useRouter();
   const { liste, isLoad, isReady, err, retry, isRefresh, refresh } = useBilanFFTT();
-  const [phase, setPhase] = useState('0');
-  const [equipe, setEquipe] = useState<string | null>(null);
-
   const equipes = useMemo(() => liste?.equipes ?? [], [liste]);
-  const noms = [...new Set(equipes.map(nomOf))];
-  const phases = [...new Set(equipes.map(e => e.phase))];
-  const list = useMemo(() => {
-    const cles = equipes.filter(e => (phase === '0' || e.phase === Number(phase)) && (!equipe || nomOf(e) === equipe));
-    return filtrer(liste?.joueurs ?? [], new Set(cles.map(e => e.cle)));
-  }, [liste, equipes, phase, equipe]);
+  const f = useFiltres(equipes);
+  const list = useMemo(() => filtrer(liste?.joueurs ?? [], f.cles), [liste, f.cles]);
 
   const open = (j: Joueur) => j.id && router.push({ pathname: '/public/joueur/[id]', params: { id: j.id, nom: j.nom } });
 
@@ -69,25 +60,7 @@ export default function BilanScreen() {
             Simples gagnés et perdus de chaque joueur, d’après les feuilles officielles du championnat par équipes. Une
             performance est une victoire sur un joueur mieux classé.
           </Text>
-          {phases.length > 1 && (
-            <Segmented
-              opts={[
-                { key: '0', label: 'Saison' },
-                { key: '1', label: 'Phase 1' },
-                { key: '2', label: 'Phase 2' },
-              ]}
-              value={phase}
-              onChange={setPhase}
-            />
-          )}
-          {noms.length > 1 && (
-            <ChipBar>
-              <Chip label="Toutes" isDot={false} isOn={!equipe} onPress={() => setEquipe(null)} />
-              {noms.map(n => (
-                <Chip key={n} label={n} isDot={false} isOn={equipe === n} onPress={() => setEquipe(n)} />
-              ))}
-            </ChipBar>
-          )}
+          <Filtres f={f} />
           {liste.incomplet && (
             <Notice
               tone="live"
@@ -98,7 +71,7 @@ export default function BilanScreen() {
           {list.length ? (
             <Group title={plural(list.length, 'joueur')} isFull>
               {list.map(j => (
-                <Row key={j.nom} label={j.nom} sub={subOf(j)} right={<Score j={j} />} onPress={j.id ? () => open(j) : undefined} />
+                <Row key={j.nom} label={j.nom} sub={subOf(j)} right={<ScoreVD x={j} />} onPress={j.id ? () => open(j) : undefined} />
               ))}
             </Group>
           ) : (
@@ -106,6 +79,7 @@ export default function BilanScreen() {
               <Empty icon="podium-outline" title="Aucun bilan" sub="Aucune rencontre jouée pour ce choix, pour le moment." />
             )
           )}
+          <Btn label="Bilan des doubles" variant="secondary" onPress={() => router.push('/public/doubles')} />
           <Source maj={liste.maj} />
         </ScrollView>
       ) : (
@@ -124,17 +98,6 @@ const subOf = (j: Joueur) =>
     .filter(Boolean)
     .join(', ');
 
-function Score({ j }: { j: Joueur }) {
-  const n = j.victoires + j.defaites;
-  return (
-    <View style={s.end}>
-      <Text style={[txt.body, txt.num]}>{vdShort(j)}</Text>
-      {n > 0 && <Text style={[txt.sub, txt.num]}>{Math.round((100 * j.victoires) / n)} %</Text>}
-    </View>
-  );
-}
-
 const s = StyleSheet.create({
   body: { paddingHorizontal: sp.lg, paddingTop: sp.xs, paddingBottom: sp.xxl, gap: sp.lg },
-  end: { alignItems: 'flex-end' },
 });

@@ -20,7 +20,7 @@ import type { EquipeFFTT, MatchFFTT } from '@/types';
 import { dayLong, isoDay, parseDay } from '@/utils/fmt';
 
 type Vue = 'equipes' | 'avenir' | 'resultats';
-type Go = { equipe: (e: EquipeFFTT) => void; match: (e: EquipeFFTT, m: MatchFFTT) => void };
+type Go = { equipe: (e: EquipeFFTT) => void; match: (e: EquipeFFTT, m: MatchFFTT) => void; bilan: () => void; doubles: () => void };
 type Item = { e: EquipeFFTT; m: MatchFFTT };
 
 const TITRE = 'Équipes du club';
@@ -57,6 +57,8 @@ export default function EquipesPubliques() {
       m.id
         ? router.push({ pathname: '/public/rencontre/[id]', params: { id: m.id, e: e.cle } })
         : router.push({ pathname: '/public/adversaire/[id]', params: { id: e.cle, j: String(m.journee), nom: m.adversaire } }),
+    bilan: () => router.push('/public/bilan'),
+    doubles: () => router.push('/public/doubles'),
   };
 
   return (
@@ -74,7 +76,7 @@ export default function EquipesPubliques() {
           {!liste.equipes.length ? (
             <Empty icon="people-circle-outline" title="Aucune équipe" sub="Aucune équipe engagée à la FFTT pour le moment." />
           ) : vue === 'equipes' ? (
-            <Equipes list={liste.equipes} go={go} onBilan={() => router.push('/public/bilan')} />
+            <Equipes list={liste.equipes} go={go} />
           ) : (
             <Calendrier list={liste.equipes} isPast={vue === 'resultats'} go={go} />
           )}
@@ -87,7 +89,7 @@ export default function EquipesPubliques() {
   );
 }
 
-function Equipes({ list, go, onBilan }: { list: EquipeFFTT[]; go: Go; onBilan: () => void }) {
+function Equipes({ list, go }: { list: EquipeFFTT[]; go: Go }) {
   const champ = list.filter(e => e.championnat);
   const autres = list.filter(e => !e.championnat);
   return (
@@ -100,8 +102,9 @@ function Equipes({ list, go, onBilan }: { list: EquipeFFTT[]; go: Go; onBilan: (
               icon="podium-outline"
               label="Bilan individuel"
               sub="Victoires, défaites, doubles et performances de chacun"
-              onPress={onBilan}
+              onPress={go.bilan}
             />
+            <Row icon="people-outline" label="Bilan des doubles" sub="Chaque paire, et ce qu’en attendaient les points" onPress={go.doubles} />
           </List>
         </Section>
       )}

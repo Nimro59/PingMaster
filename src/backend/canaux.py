@@ -1,8 +1,10 @@
 """Canaux de discussion (lot 7) : canaux fixes, un canal par équipe de la phase, membres, droits, non-lus ; messages privés
-(lot 14) ; discussions d'un match et d'une journée (lot 15).
+(lot 14) ; discussions d'un match et d'une journée (lot 15) ; groupes créés par les membres (lot 16, salons.py).
 
 Décisions de Gabriel (12/11/2026) : chacun écrit dans les canaux qu'il voit ; épingler : encadrement, et le capitaine
-dans le canal de son équipe ; notification par défaut pour les canaux suivis, c'est-à-dire tous sauf Général.
+dans le canal de son équipe. Sans choix de sa part, un compte est notifié des canaux qui le concernent : ceux de ses équipes,
+et ceux de ses rôles tant qu'il ne les a pas coupés (lot 16, qualites.py) ; jamais de Général. Le bureau lit les canaux de
+toutes les équipes sans en être notifié.
 
 Un message privé ne s'échange qu'entre deux adultes : un jeune écrit dans les canaux, et on joint ses parents. Personne
 d'autre ne lit la conversation, pas même un admin ; elle disparaît avec l'un des deux comptes.
@@ -17,7 +19,9 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import championnat as champ
 import entrainements as ent
 import equipes_fftt as ef
+import images
 import prevision
+import qualites
 from database import rows
 from fftt import est_mineur
 from securite import RANG, a_le_role
@@ -25,16 +29,12 @@ from securite import RANG, a_le_role
 FIXES = (("general", "Général"), ("parents", "Parents des jeunes"), ("entraineurs", "Entraîneurs"), ("bureau", "Bureau"))
 ORDRE = {"general": 0, "equipe": 1, "parents": 2, "entraineurs": 3, "bureau": 4}
 MATCHS = ("match", "journee")
+ENTRE_NOUS = ("prive", "salon")  # conversations que seuls leurs membres voient
 AVANT, APRES = timedelta(days=14), timedelta(days=7)  # autour de sa date, une discussion de match est dans la liste
 
 
 def type_de(code: str) -> str:
     return code.split(":", 1)[0]
-
-
-def suivi_defaut(c: dict) -> bool:
-    """Notifié sans l'avoir choisi : tous les canaux qu'il voit sauf Général, et les matchs qui le concernent."""
-    return c["type"] != "general" and c.get("direct", True)
 
 
 def code_equipe(e: dict) -> str:
@@ -135,6 +135,37 @@ class Acces:
     def epingle(self, c: dict) -> bool:
         return self.voit(c) and (a_le_role(self.u, "entraineur") or self._capitaine(c))
 
+    def titres(self, c: dict) -> Set[str]:
+        """Qualités auxquelles le canal le concernerait (à croiser avec les siennes : defauts)."""
+        t = c["type"]
+        if t == "equipe":
+            joue = bool(self.joueurs & self.effectifs[c["equipe"]["id"]])
+            return {q for q, oui in (("joueur", joue), ("capitaine", self._capitaine(c))) if oui}
+        return {"parents": {"entraineur", *(("joueur",) if self.parent else ())}, "entraineurs": {"entraineur"},
+                "bureau": {"bureau"}}.get(t, set())
+
+
+def concernes(cursor, club_id: int, c: dict) -> Dict[int, Set[str]]:
+    """{compte actif : qualités auxquelles le canal le concerne}. Personne pour Général, qui est à tout le monde."""
+    t = c["type"]
+    res: Dict[int, Set[str]] = defaultdict(set)
+    if t == "equipe" or t in MATCHS:
+        joueurs = _effectifs(cursor, [c["equipe"]["id"]])[c["equipe"]["id"]] if t == "equipe" else c["joueurs"]
+        capitaines = {c["equipe"]["capitaine_id"]} if t == "equipe" else c["capitaines"]
+        titres = {"joueur": champ.comptes_de(cursor, joueurs), "capitaine": capitaines}
+    else:
+        titres = {"joueur": _parents(cursor, club_id)} if t == "parents" else {}
+    siennes = qualites.du_club(cursor, club_id)
+    for q, uids in titres.items():
+        for uid in uids:
+            if uid in siennes:
+                res[uid].add(q)
+    role = {"parents": "entraineur", "entraineurs": "entraineur", "bureau": "bureau"}.get(t)
+    for uid, qs in siennes.items():
+        if role in qs:
+            res[uid].add(role)
+    return res
+
 
 def membres(cursor, club_id: int, c: dict) -> List[dict]:
     """Comptes actifs qui voient le canal (prénom et nom), pour les mentions et les notifications."""
@@ -142,29 +173,31 @@ def membres(cursor, club_id: int, c: dict) -> List[dict]:
                    "ORDER BY LOWER(prenom), LOWER(nom), id", (club_id,))
     comptes = rows(cursor)
     t = c["type"]
-    garde: Optional[Set[int]] = None
-    if t == "parents":
-        garde = _parents(cursor, club_id)
-    elif t == "equipe":
-        garde = set(champ.comptes_de(cursor, _effectifs(cursor, [c["equipe"]["id"]])[c["equipe"]["id"]]))
-        garde.add(c["equipe"]["capitaine_id"])
-    elif t == "prive":
-        garde = set(c["membres"])
-    elif t in MATCHS:
-        garde = _directs(cursor, c)
+    garde = set(c["membres"]) if t in ENTRE_NOUS else set(concernes(cursor, club_id, c))
     seuil = {"entraineurs": "entraineur", "bureau": "bureau", "parents": "entraineur", "equipe": "bureau", "match": "bureau",
              "journee": "bureau"}.get(t)
     return [{"id": x["id"], "prenom": x["prenom"], "nom": x["nom"]} for x in comptes
-            if t == "general" or (seuil and RANG.get(x["role"], 0) >= RANG[seuil]) or (garde is not None and x["id"] in garde)]
+            if t == "general" or x["id"] in garde or (seuil and RANG.get(x["role"], 0) >= RANG[seuil])]
 
 
-def abonnes(cursor, c: dict, comptes: Sequence[int]) -> List[int]:
-    """Comptes qui suivent le canal : leur choix, sinon le défaut du canal."""
+def abonnes(cursor, club_id: int, c: dict, comptes: Sequence[int]) -> List[int]:
+    """Comptes qui suivent le canal : leur choix, sinon les canaux qui les concernent à un titre qu'ils n'ont pas coupé, et
+    toujours les conversations privées et les groupes."""
     cursor.execute("SELECT utilisateur_id, suivi FROM canal_etats WHERE canal_id = ? AND suivi IS NOT NULL", (c["id"],))
     choix = {r[0]: bool(r[1]) for r in cursor.fetchall()}
-    directs = _directs(cursor, c) if c["type"] in MATCHS else None
-    return [uid for uid in comptes
-            if choix.get(uid, suivi_defaut({"type": c["type"], "direct": directs is None or uid in directs}))]
+    if c["type"] in ENTRE_NOUS:
+        return [uid for uid in comptes if choix.get(uid, True)]
+    titres, coupees = concernes(cursor, club_id, c), qualites.coupees(cursor, comptes)
+    return [uid for uid in comptes if choix.get(uid, bool(titres.get(uid, set()) - coupees.get(uid, set())))]
+
+
+def suivis(cursor, u: dict, canaux: Sequence[dict]) -> Dict[int, bool]:
+    """{canal : le compte en est notifié}, même règle qu'abonnes."""
+    cursor.execute("SELECT canal_id, suivi FROM canal_etats WHERE utilisateur_id = ? AND suivi IS NOT NULL", (u["id"],))
+    choix = {r[0]: bool(r[1]) for r in cursor.fetchall()}
+    siennes = qualites.du_club(cursor, u["club_id"]).get(u["id"], set())
+    gardees = siennes - qualites.coupees(cursor, [u["id"]]).get(u["id"], set())
+    return {c["id"]: choix.get(c["id"], c["type"] in ENTRE_NOUS or bool(c["titres"] & gardees)) for c in canaux}
 
 
 def non_lus(cursor, u: dict, canal_ids: Sequence[int]) -> Dict[int, int]:
@@ -188,22 +221,60 @@ def marquer_lu(cursor, utilisateur_id: int, canal_id: int, dernier: int):
             ELSE canal_etats.dernier_lu END""", (utilisateur_id, canal_id, dernier))
 
 
+def marquer_recus(cursor, u: dict):
+    """L'application du compte vient de recevoir les nouveautés (accueil, liste des canaux) : tout message existant lui est
+    parvenu. Une écriture seulement s'il y a du nouveau."""
+    cursor.execute("SELECT MAX(id) FROM messages WHERE club_id = ?", (u["club_id"],))
+    dernier = cursor.fetchone()[0] or 0
+    if dernier > (u["messages_recus"] or 0):
+        cursor.execute("UPDATE utilisateurs SET messages_recus = ? WHERE id = ? AND COALESCE(messages_recus, 0) < ?",
+                       (dernier, u["id"], dernier))
+
+
+def lecteurs(cursor, u: dict, c: dict) -> List[dict]:
+    """Destinataires du canal, sauf le compte : derniers messages reçus par leur application (recu) et lus (lu), pour dire à un
+    auteur où en sont les siens. Seulement ceux que le canal concerne : le bureau, qui peut tout lire, n'est pas attendu. Sans
+    confirmations de lecture d'un côté ou de l'autre, un message lu ne se voit que reçu."""
+    ids = set(c["membres"]) if c["type"] in ENTRE_NOUS else set(concernes(cursor, u["club_id"], c))
+    filtre = "" if c["type"] == "general" else f" AND u.id IN ({', '.join('?' * len(ids))})"
+    if filtre and not ids:
+        return []
+    cursor.execute(f"""SELECT u.id, u.prenom, u.nom, u.cree_le, u.messages_recus, u.lecture, ce.dernier_lu FROM utilisateurs u
+        LEFT JOIN canal_etats ce ON ce.utilisateur_id = u.id AND ce.canal_id = ?
+        WHERE u.club_id = ? AND u.actif = 1 AND u.id <> ?{filtre} ORDER BY LOWER(u.prenom), LOWER(u.nom), u.id""",
+                   (c["id"], u["club_id"], u["id"], *(sorted(ids) if filtre else ())))
+    res = []
+    for x in rows(cursor):
+        lu = x["dernier_lu"] or 0
+        res.append({"id": x["id"], "prenom": x["prenom"], "nom": x["nom"], "depuis": str(x["cree_le"])[:19],
+                    "recu": max(x["messages_recus"] or 0, lu), "lu": lu if x["lecture"] and u["lecture"] else 0})
+    return res
+
+
+def etat(lecteurs: Sequence[dict], m: dict) -> Dict[str, List[dict]]:
+    """Destinataires d'un message qui l'ont lu (lus), reçu sans l'ouvrir (recus), ni l'un ni l'autre (envoyes). Un compte créé
+    après lui n'en est pas un."""
+    res: Dict[str, List[dict]] = {"lus": [], "recus": [], "envoyes": []}
+    for x in lecteurs:
+        if x["depuis"] <= str(m["date"])[:19]:
+            ou = "lus" if x["lu"] >= m["id"] else "recus" if x["recu"] >= m["id"] else "envoyes"
+            res[ou].append({k: x[k] for k in ("id", "prenom", "nom")})
+    return res
+
+
 def visibles(cursor, u: dict) -> List[dict]:
-    """Canaux ouverts que voit le compte, puis ses conversations privées (à valider par l'appelant : assurer() peut avoir
-    écrit). Les discussions de match sont à part : du_moment(), par_id()."""
+    """Canaux ouverts que voit le compte, puis ses conversations privées et ses groupes (à valider par l'appelant : assurer()
+    peut avoir écrit). Les discussions de match sont à part : du_moment(), par_id()."""
     ouverts = assurer(cursor, u["club_id"])
     acces = Acces(cursor, u, ouverts)
-    return [{**c, "epingler": acces.epingle(c)} for c in ouverts if acces.voit(c)] + _conversations(cursor, u)
+    return [{**c, "epingler": acces.epingle(c), "titres": acces.titres(c)} for c in ouverts
+            if acces.voit(c)] + _conversations(cursor, u) + _salons(cursor, u)
 
 
 # ---------------------------------------------------------------------------
 # Discussions d'un match et d'une journée
 # ---------------------------------------------------------------------------
 Journee = Tuple[str, int, int]  # saison, phase, journée
-
-
-def _directs(cursor, c: dict) -> Set[int]:
-    return {*champ.comptes_de(cursor, c["joueurs"]), *c["capitaines"]}
 
 
 def _journee(cursor, club_id: int, j: Journee) -> List[dict]:
@@ -248,7 +319,9 @@ def _ouvrir(cursor, u: dict, canaux: Sequence[dict], creer: bool) -> List[dict]:
     creer : les ouvre au besoin ; sinon, seulement celles qui le concernent."""
     cursor.execute("SELECT joueur_id FROM utilisateur_joueurs WHERE utilisateur_id = ? AND statut = 'valide'", (u["id"],))
     miens = {r[0] for r in cursor.fetchall()}
-    vus = [{**c, "direct": bool(miens & c["joueurs"]) or u["id"] in c["capitaines"]} for c in canaux]
+    vus = [{**c, "titres": {q for q, oui in (("joueur", bool(miens & c["joueurs"])), ("capitaine", u["id"] in c["capitaines"]))
+                            if oui}} for c in canaux]
+    vus = [{**c, "direct": bool(c["titres"])} for c in vus]
     vus = [{**c, "epingler": a_le_role(u, "entraineur") or u["id"] in c["capitaines"]} for c in vus
            if c["direct"] or a_le_role(u, "bureau")]
     if not vus:
@@ -321,16 +394,31 @@ def non_lus_matchs(cursor, u: dict) -> int:
 def effacer_matchs(cursor, rencontre_ids: Sequence[int]):
     """Discussions de rencontres supprimées."""
     if rencontre_ids:
-        _effacer(cursor, f"code IN ({', '.join('?' * len(rencontre_ids))})", [f"match:{i}" for i in rencontre_ids])
+        effacer(cursor, f"code IN ({', '.join('?' * len(rencontre_ids))})", [f"match:{i}" for i in rencontre_ids])
 
 
-def _effacer(cursor, filtre: str, params: Sequence):
+def effacer(cursor, filtre: str, params: Sequence):
+    """Canaux effacés avec tout ce qui en dépend."""
     cursor.execute(f"SELECT id FROM canaux WHERE {filtre}", tuple(params))
     ids = tuple(r[0] for r in cursor.fetchall())
     if ids:
         marques = ", ".join("?" * len(ids))
-        for table, colonne in (("messages", "canal_id"), ("canal_etats", "canal_id"), ("canaux", "id")):
+        effacer_messages(cursor, f"canal_id IN ({marques})", ids)
+        for table, colonne in (("canal_etats", "canal_id"), ("salon_membres", "canal_id"), ("canaux", "id")):
             cursor.execute(f"DELETE FROM {table} WHERE {colonne} IN ({marques})", ids)
+
+
+def effacer_messages(cursor, filtre: str, params: Sequence) -> int:
+    """Messages effacés avec leurs réactions et leur photo ; renvoie leur nombre."""
+    cursor.execute(f"SELECT id FROM messages WHERE {filtre}", tuple(params))
+    ids = [r[0] for r in cursor.fetchall()]
+    for i in range(0, len(ids), 500):
+        lot = tuple(ids[i:i + 500])
+        marques = ", ".join("?" * len(lot))
+        images.effacer(cursor, "message", lot)
+        cursor.execute(f"DELETE FROM reactions WHERE message_id IN ({marques})", lot)
+        cursor.execute(f"DELETE FROM messages WHERE id IN ({marques})", lot)
+    return len(ids)
 
 
 # ---------------------------------------------------------------------------
@@ -341,7 +429,23 @@ def _conversations(cursor, u: dict) -> List[dict]:
         ON a.id = CASE WHEN c.membre1_id = ? THEN c.membre2_id ELSE c.membre1_id END
         WHERE c.membre1_id = ? OR c.membre2_id = ? ORDER BY c.id""", (u["id"],) * 3)
     return [{"id": r["id"], "code": r["code"], "type": "prive", "nom": f"{r['prenom']} {r['nom']}", "equipe": None,
-             "epingler": False, "autre": r["autre"], "membres": (u["id"], r["autre"])} for r in rows(cursor)]
+             "epingler": False, "titres": set(), "autre": r["autre"], "membres": (u["id"], r["autre"])} for r in rows(cursor)]
+
+
+def _salons(cursor, u: dict) -> List[dict]:
+    """Groupes dont le compte est membre (salons.py) ; il n'en voit que les messages d'après « depuis »."""
+    cursor.execute("SELECT c.id, c.code, c.nom, s.gere, s.depuis FROM salon_membres s JOIN canaux c ON c.id = s.canal_id "
+                   "WHERE s.utilisateur_id = ? ORDER BY c.id", (u["id"],))
+    salons = rows(cursor)
+    if not salons:
+        return []
+    membres: Dict[int, List[int]] = defaultdict(list)
+    cursor.execute(f"SELECT canal_id, utilisateur_id FROM salon_membres WHERE canal_id IN ({', '.join('?' * len(salons))}) "
+                   "ORDER BY le, utilisateur_id", tuple(s["id"] for s in salons))
+    for canal_id, uid in cursor.fetchall():
+        membres[canal_id].append(uid)
+    return [{"id": s["id"], "code": s["code"], "type": "salon", "nom": s["nom"], "equipe": None, "epingler": bool(s["gere"]),
+             "titres": set(), "gere": bool(s["gere"]), "depuis": s["depuis"], "membres": tuple(membres[s["id"]])} for s in salons]
 
 
 def _adultes(cursor, club_id: int) -> Set[int]:
@@ -395,5 +499,5 @@ def conversation(cursor, club_id: int, a: int, b: int) -> int:
 
 def effacer_prives(cursor, utilisateur_id: int):
     """Conversations privées du compte (chez les deux membres) et blocages, avant sa suppression."""
-    _effacer(cursor, "membre1_id = ? OR membre2_id = ?", (utilisateur_id,) * 2)
+    effacer(cursor, "membre1_id = ? OR membre2_id = ?", (utilisateur_id,) * 2)
     cursor.execute("DELETE FROM blocages WHERE utilisateur_id = ? OR bloque_id = ?", (utilisateur_id,) * 2)

@@ -1,13 +1,18 @@
 """Messagerie du club : canaux (lot 7), messages privés entre adultes (lot 14), discussions des matchs et des journées (lot 15) ;
-règles dans canaux.py. /chat reste le canal Général des versions précédentes de l'application."""
-from typing import Annotated, List, Optional, Tuple
+réponses, réactions, photos, transfert, recherche, messages reçus et lus (lot 16). Règles dans canaux.py et messagerie.py ; les
+groupes des membres sont dans routers/salons.py. /chat reste le canal Général des versions précédentes de l'application."""
+from typing import Annotated, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field, StrictBool, StringConstraints
 
 import canaux as can
+import direct
+import messagerie
+import nuage
 import push
-from database import get_db_connection, insert, one, rows
+import salons
+from database import get_db_connection, one, rows
 from securite import a_le_role, utilisateur_courant
 
 router = APIRouter(dependencies=[Depends(utilisateur_courant)])
@@ -15,15 +20,32 @@ router = APIRouter(dependencies=[Depends(utilisateur_courant)])
 MAX_ID = 2**31 - 1
 CompteId = Annotated[int, Field(ge=1, le=MAX_ID)]
 PAGE = 50
-EXTRAIT = 120
+SAUT = 500  # messages lus d'un coup pour remonter jusqu'à l'un d'eux
+AUTOUR = 10  # messages qui précèdent celui-là
 INTROUVABLE = "Canal introuvable."
-PRIVE_FERME = "Cette conversation est fermée : tu ne peux pas y écrire."
-CHAMPS = "id, club_id, canal_id, auteur, auteur_id, contenu, date, mentions, epingle_le"
+CLE = r"^[A-Za-z0-9_-]{8,64}$"
 
 
-class MessageModel(BaseModel):
+class ContenuModel(BaseModel):
     contenu: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     mentions: List[CompteId] = Field(default_factory=list, max_length=10)
+
+
+class MessageModel(ContenuModel):
+    reponse_a: Optional[CompteId] = None
+    cle: Optional[Annotated[str, StringConstraints(pattern=CLE)]] = None
+
+
+class ReactionModel(BaseModel):
+    emoji: Literal[messagerie.REACTIONS]
+
+
+class TransfertModel(BaseModel):
+    canaux: List[CompteId] = Field(min_length=1, max_length=5)
+
+
+class EcritModel(BaseModel):
+    version: Annotated[str, StringConstraints(max_length=40)]
 
 
 class EpingleModel(BaseModel):
@@ -38,23 +60,7 @@ class BlocageModel(BaseModel):
     bloque: StrictBool
 
 
-def _mentions(texte: Optional[str]) -> List[int]:
-    return [int(x) for x in texte.split(",") if x.isdigit()] if texte else []
-
-
-def _message(m: dict) -> dict:
-    return {"id": m["id"], "canal_id": m["canal_id"], "auteur": m["auteur"], "auteur_id": m["auteur_id"],
-            "contenu": m["contenu"], "date": m["date"], "mentions": _mentions(m["mentions"]),
-            "epingle": m["epingle_le"] is not None}
-
-
-def _suivi(cursor, u: dict, c: dict) -> bool:
-    cursor.execute("SELECT suivi FROM canal_etats WHERE utilisateur_id = ? AND canal_id = ?", (u["id"], c["id"]))
-    r = cursor.fetchone()
-    return can.suivi_defaut(c) if r is None or r[0] is None else bool(r[0])
-
-
-def _canal(conn, u: dict, canal_id: int) -> dict:
+def canal_visible(conn, u: dict, canal_id: int) -> dict:
     """Canal ouvert que voit le compte (404 sinon : un canal invisible n'existe pas pour lui)."""
     cursor = conn.cursor()
     vus = can.visibles(cursor, u)
@@ -72,62 +78,31 @@ def _general(conn, u: dict) -> dict:
 
 
 def _du_message(conn, u: dict, message_id: int) -> Tuple[dict, dict]:
-    cursor = conn.cursor()
-    cursor.execute(f"SELECT {CHAMPS} FROM messages WHERE id = ? AND club_id = ?", (message_id, u["club_id"]))
-    m = one(cursor)
+    m = messagerie.du_message(conn.cursor(), u["club_id"], message_id)
     if m is None or m["canal_id"] is None:
         raise HTTPException(status_code=404, detail="Message introuvable.")
     try:
-        return m, _canal(conn, u, m["canal_id"])
+        c = canal_visible(conn, u, m["canal_id"])
     except HTTPException:
-        raise HTTPException(status_code=404, detail="Message introuvable.") from None
-
-
-def _lire(cursor, c: dict, avant: Optional[int] = None, n: int = PAGE) -> List[dict]:
-    """Les n derniers messages du canal (avant un identifiant), du plus ancien au plus récent."""
-    filtre = " AND id < ?" if avant is not None else ""
-    cursor.execute(f"SELECT {CHAMPS} FROM messages WHERE canal_id = ?{filtre} ORDER BY id DESC LIMIT ?",
-                   (c["id"],) + ((avant,) if avant is not None else ()) + (n,))
-    return rows(cursor)[::-1]
-
-
-def _envoyer(conn, taches: BackgroundTasks, u: dict, c: dict, msg: MessageModel) -> int:
-    """Auteur et club viennent du compte connecté. Mentions : identifiants de comptes (pas le texte « @Prénom »,
-    ambigu) ; seuls les membres actifs du canal, sans l'auteur ni doublon, sont gardés."""
-    cursor = conn.cursor()
-    prive = c["type"] == "prive"
-    if prive and not can.Prives(cursor, u).ouvert(c["autre"]):
-        raise HTTPException(status_code=403, detail=PRIVE_FERME)
-    ids = [m["id"] for m in can.membres(cursor, u["club_id"], c)]
-    autres = [i for i in ids if i != u["id"]]
-    # En privé, pas de mention : elle passerait outre des notifications coupées
-    mentions = [] if prive else [m for m in dict.fromkeys(msg.mentions) if m in set(autres)]
-    mid = insert(cursor, "INSERT INTO messages (club_id, canal_id, auteur, auteur_id, contenu, mentions) "
-                         "VALUES (?, ?, ?, ?, ?, ?)",
-                 (u["club_id"], c["id"], f"{u['prenom']} {u['nom']}", u["id"], msg.contenu,
-                  ",".join(map(str, mentions)) or None))
-    can.marquer_lu(cursor, u["id"], c["id"], mid)
-    abonnes = can.abonnes(cursor, c, autres)
-    conn.commit()
-    push.discussion(taches, u["club_id"], c["id"], "Message privé" if prive else c["nom"], u["id"],
-                    push.nom_court(u["prenom"], u["nom"]), mentions, abonnes)
-    return mid
+        c = None
+    if c is None or m["id"] <= messagerie.depuis(c):
+        raise HTTPException(status_code=404, detail="Message introuvable.")
+    return m, c
 
 
 def _resumes(cursor, u: dict, canaux: List[dict]) -> List[dict]:
     """Non-lus, dernier message (extrait) et suivi des notifications de chaque canal."""
     ids = [c["id"] for c in canaux]
     nl = can.non_lus(cursor, u, ids)
-    cursor.execute("SELECT canal_id, suivi FROM canal_etats WHERE utilisateur_id = ? AND suivi IS NOT NULL", (u["id"],))
-    choix = {r[0]: bool(r[1]) for r in cursor.fetchall()}
+    suivis = can.suivis(cursor, u, canaux)
     derniers = {}
     if ids:
-        cursor.execute(f"SELECT {CHAMPS} FROM messages WHERE id IN (SELECT MAX(id) FROM messages WHERE canal_id IN "
+        cursor.execute(f"SELECT {messagerie.CHAMPS} FROM messages WHERE id IN (SELECT MAX(id) FROM messages WHERE canal_id IN "
                        f"({', '.join('?' * len(ids))}) GROUP BY canal_id)", tuple(ids))
         derniers = {m["canal_id"]: m for m in rows(cursor)}
     return [{"id": c["id"], "code": c["code"], "type": c["type"], "nom": c["nom"], "non_lus": nl.get(c["id"], 0),
-             "suivi": choix.get(c["id"], can.suivi_defaut(c)), "epingler": c["epingler"],
-             "dernier": {"id": d["id"], "auteur": d["auteur"], "contenu": d["contenu"][:EXTRAIT], "date": d["date"]}
+             "suivi": suivis[c["id"]], "epingler": c["epingler"],
+             "dernier": {"id": d["id"], "auteur": d["auteur"], "contenu": messagerie.extrait(d), "date": d["date"]}
              if (d := derniers.get(c["id"])) else None, **({"match": c["match"]} if "match" in c else {})} for c in canaux]
 
 
@@ -136,14 +111,15 @@ def _resumes(cursor, u: dict, canaux: List[dict]) -> List[dict]:
 # ---------------------------------------------------------------------------
 @router.get("/canaux")
 def lister_canaux(matchs: bool = False, u: dict = Depends(utilisateur_courant)):
-    """Canaux ouverts que voit le compte (conversations privées à part : /prives). matchs : aussi les discussions des matchs
+    """Canaux ouverts que voit le compte (messages privés et groupes à part : /prives). matchs : aussi les discussions des matchs
     et des journées proches, que les versions précédentes de l'app ne savent pas afficher ; celles où l'on ne joue pas
     (bureau) n'y sont que si quelqu'un y a écrit."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        vus = [c for c in can.visibles(cursor, u) if c["type"] != "prive"]
+        vus = [c for c in can.visibles(cursor, u) if c["type"] not in can.ENTRE_NOUS]
         proches = can.du_moment(cursor, u) if matchs else []
+        can.marquer_recus(cursor, u)
         conn.commit()
         res = _resumes(cursor, u, vus + proches)
         return res[:len(vus)] + [r for r, c in zip(res[len(vus):], proches) if c["direct"] or r["dernier"]]
@@ -165,50 +141,230 @@ def lire_discussions(rencontre_id: int, u: dict = Depends(utilisateur_courant)):
         conn.close()
 
 
+def _dernier_lu(cursor, uid: int, canal_id: int) -> Optional[int]:
+    cursor.execute("SELECT dernier_lu FROM canal_etats WHERE utilisateur_id = ? AND canal_id = ?", (uid, canal_id))
+    r = cursor.fetchone()
+    return r[0] if r else None
+
+
 @router.get("/canaux/{canal_id}/messages")
-def lire_canal(canal_id: int, avant: Optional[int] = Query(None, ge=1), u: dict = Depends(utilisateur_courant)):
-    """Page de 50 messages (avant un identifiant pour remonter) et messages épinglés. La dernière page marque le canal lu."""
+def lire_canal(canal_id: int, avant: Optional[int] = Query(None, ge=1, le=MAX_ID),
+               jusqua: Optional[int] = Query(None, ge=1, le=MAX_ID), si: Optional[str] = Query(None, max_length=40),
+               u: dict = Depends(utilisateur_courant)):
+    """Page de 50 messages (avant un identifiant pour remonter ; jusqua : remonte d'un coup jusqu'à celui-là, 500 au plus) et
+    messages épinglés. La dernière page marque le canal lu ; vu : dernier message lu avant elle. si : version déjà reçue (vide à
+    la première lecture) ; tant que rien n'a changé, la réponse n'est que {inchange, version, ecrivent}. Sans lui, c'est une
+    version précédente de l'app, qui ne sait pas afficher un groupe."""
+    if si is not None and avant is None and direct.recue(canal_id, u["id"], si):
+        direct.regarde(canal_id, u["id"])
+        if si == direct.version(canal_id):
+            return {"inchange": True, "version": si, "ecrivent": direct.ecrivent(canal_id, u["id"])}
     conn = get_db_connection()
     try:
-        c = _canal(conn, u, canal_id)
+        c = canal_visible(conn, u, canal_id)
+        if c["type"] == "salon" and si is None and avant is None:
+            raise HTTPException(status_code=426, detail="Mets l'application à jour pour ouvrir ce groupe : ferme-la, puis rouvre-la.")
+        direct.acceder(c["id"], u["id"])
+        version = direct.version(c["id"])
         cursor = conn.cursor()
-        msgs = _lire(cursor, c, avant)
-        cursor.execute(f"SELECT {CHAMPS} FROM messages WHERE canal_id = ? AND epingle_le IS NOT NULL "
-                       "ORDER BY epingle_le DESC, id DESC LIMIT 10", (c["id"],))
-        epingles = rows(cursor)
-        if avant is None and msgs:
-            can.marquer_lu(cursor, u["id"], c["id"], msgs[-1]["id"])
-            conn.commit()
-        suivi = _suivi(cursor, u, c)
-        prive = {}
+        if avant is not None and jusqua is not None:
+            msgs = messagerie.lire(cursor, c, SAUT, avant, jusqua)
+            precedents = messagerie.lire(cursor, c, AUTOUR, msgs[0]["id"] if msgs else avant)
+            msgs, plus = precedents + msgs, len(precedents) == AUTOUR
+        else:
+            msgs = messagerie.lire(cursor, c, PAGE, avant)
+            plus = len(msgs) == PAGE
+        epingles = messagerie.epingles(cursor, c)
+        vu = _dernier_lu(cursor, u["id"], c["id"])
+        if avant is None:
+            direct.regarde(c["id"], u["id"])
+            if msgs and msgs[-1]["id"] > (vu or 0):
+                can.marquer_lu(cursor, u["id"], c["id"], msgs[-1]["id"])
+                conn.commit()
+                push.MESSAGES.liberer((u["id"], c["id"]))
+                version = direct.avancer(c["id"], version)
+        suivi = can.suivis(cursor, u, [c])[c["id"]]
+        lecteurs = can.lecteurs(cursor, u, c) if any(m["auteur_id"] == u["id"] for m in msgs) else []
+        messages = messagerie.vues(cursor, u, msgs, lecteurs)
+        epinglees = messagerie.vues(cursor, u, epingles)
+        propre = {}
         if c["type"] == "prive":
             p = can.Prives(cursor, u)
-            prive = {"autre": c["autre"], "ouvert": p.ouvert(c["autre"]), "bloque": c["autre"] in p.bloques}
+            propre = {"autre": c["autre"], "ouvert": p.ouvert(c["autre"]), "bloque": c["autre"] in p.bloques}
+        elif c["type"] == "salon":
+            propre = {"gere": c["gere"], "membres": len(c["membres"])}
     finally:
         conn.close()
     return {"canal": {"id": c["id"], "code": c["code"], "type": c["type"], "nom": c["nom"], "suivi": suivi,
-                      "epingler": c["epingler"], "moderer": a_le_role(u, "bureau") and not prive, **prive,
+                      "epingler": c["epingler"], "moderer": _modere(u, c), "photos": nuage.actif(), **propre,
                       **({"match": c["match"]} if "match" in c else {})},
-            "messages": [_message(m) for m in msgs], "epingles": [_message(m) for m in epingles],
-            "plus": len(msgs) == PAGE}
+            "messages": messages, "epingles": epinglees, "plus": plus, "vu": vu, "version": version,
+            "ecrivent": direct.ecrivent(c["id"], u["id"])}
+
+
+def _modere(u: dict, c: dict) -> bool:
+    """Peut supprimer le message d'un autre : le bureau dans les canaux du club, qui gère le groupe dans un groupe, personne en
+    privé."""
+    return c.get("gere", False) if c["type"] in can.ENTRE_NOUS else a_le_role(u, "bureau")
+
+
+@router.post("/canaux/{canal_id}/ecrit", status_code=204)
+def signaler_ecrit(canal_id: int, data: EcritModel, u: dict = Depends(utilisateur_courant)):
+    """Le compte est en train d'écrire. version : celle de sa dernière lecture, qui prouve qu'il voit le canal."""
+    if direct.recue(canal_id, u["id"], data.version):
+        direct.ecrit(canal_id, u["id"], u["prenom"])
+
+
+@router.get("/canaux/{canal_id}/photos")
+def lire_photos(canal_id: int, u: dict = Depends(utilisateur_courant)):
+    """Photos de la conversation, la plus récente d'abord (60 au plus)."""
+    conn = get_db_connection()
+    try:
+        return messagerie.dernieres_photos(conn.cursor(), u, canal_visible(conn, u, canal_id))
+    finally:
+        conn.close()
+
+
+@router.get("/messages/recherche")
+def rechercher(q: str = Query(min_length=2, max_length=80), canal: Optional[int] = Query(None, ge=1, le=MAX_ID),
+               u: dict = Depends(utilisateur_courant)):
+    """Messages qui contiennent tous les mots, accents et majuscules ignorés, dans mes conversations (ou une seule) ; les plus
+    récents d'abord, 40 au plus."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        canaux = [canal_visible(conn, u, canal)] if canal is not None else can.visibles(cursor, u) + can.du_moment(cursor, u)
+        conn.commit()
+        return messagerie.chercher(cursor, canaux, q, 40)
+    finally:
+        conn.close()
+
+
+@router.get("/messages/{message_id}/lectures")
+def lire_lectures(message_id: int, u: dict = Depends(utilisateur_courant)):
+    """Qui a lu mon message, qui l'a reçu sans l'ouvrir, et les autres : pour son auteur seulement."""
+    conn = get_db_connection()
+    try:
+        m, c = _du_message(conn, u, message_id)
+        if m["auteur_id"] != u["id"]:
+            raise HTTPException(status_code=403, detail="Seul l'auteur d'un message voit qui l'a lu.")
+        return can.etat(can.lecteurs(conn.cursor(), u, c), m)
+    finally:
+        conn.close()
 
 
 @router.post("/canaux/{canal_id}/messages")
 def ecrire(canal_id: int, msg: MessageModel, taches: BackgroundTasks, u: dict = Depends(utilisateur_courant)):
     conn = get_db_connection()
     try:
-        mid = _envoyer(conn, taches, u, _canal(conn, u, canal_id), msg)
+        mid = messagerie.envoyer(conn, taches, u, canal_visible(conn, u, canal_id), msg.contenu, msg.mentions, msg.reponse_a, msg.cle)
     finally:
         conn.close()
     return {"status": "envoyé", "id": mid}
 
 
+@router.patch("/messages/{message_id}")
+def modifier(message_id: int, data: ContenuModel, u: dict = Depends(utilisateur_courant)):
+    """Son auteur, dans le quart d'heure. Personne n'est prévenu ; le message porte la mention « modifié »."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        m, c = _du_message(conn, u, message_id)
+        if m["auteur_id"] != u["id"]:
+            raise HTTPException(status_code=403, detail="Seul son auteur modifie un message.")
+        if not messagerie.modifiable(m):
+            raise HTTPException(status_code=409, detail="Un message se modifie dans le quart d'heure qui suit son envoi.")
+        messagerie.verifier_ouvert(cursor, u, c)
+        autres = [x["id"] for x in can.membres(cursor, u["club_id"], c) if x["id"] != u["id"]]
+        cursor.execute("UPDATE messages SET contenu = ?, mentions = ?, modifie_le = ? WHERE id = ?",
+                       (data.contenu, ",".join(map(str, messagerie.mentions_gardees(c, data.mentions, autres))) or None,
+                        push.horodatage(), m["id"]))
+        conn.commit()
+        direct.change(c["id"])
+    finally:
+        conn.close()
+    return {"status": "modifié"}
+
+
+@router.post("/messages/{message_id}/transfert")
+def transferer(message_id: int, data: TransfertModel, taches: BackgroundTasks, u: dict = Depends(utilisateur_courant)):
+    """Copie le message (texte et photo) dans 5 conversations au plus, avec la mention « transféré »."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        m, _ = _du_message(conn, u, message_id)
+        if m["systeme"]:
+            raise HTTPException(status_code=400, detail="Ce message ne se transfère pas.")
+        cursor.execute("SELECT public_id, version, largeur, hauteur, octets FROM photos WHERE cible = 'message' AND cible_id = ?",
+                       (m["id"],))
+        photo = one(cursor)
+        cibles = [canal_visible(conn, u, i) for i in dict.fromkeys(data.canaux)]
+        for c in cibles:
+            messagerie.verifier_ouvert(cursor, u, c)
+        ids = [messagerie.envoyer(conn, taches, u, c, m["contenu"], transfere=True, photo=photo) for c in cibles]
+    finally:
+        conn.close()
+    return {"status": "envoyé", "ids": ids}
+
+
+@router.get("/messages/{message_id}/reactions")
+def lire_reactions(message_id: int, u: dict = Depends(utilisateur_courant)):
+    """Qui a réagi, et comment, pour les membres de la conversation."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        m, _ = _du_message(conn, u, message_id)
+        cursor.execute("SELECT r.emoji, x.id, x.prenom, x.nom FROM reactions r JOIN utilisateurs x ON x.id = r.utilisateur_id "
+                       "WHERE r.message_id = ? ORDER BY r.le, x.id", (m["id"],))
+        return rows(cursor)
+    finally:
+        conn.close()
+
+
+@router.put("/messages/{message_id}/reaction")
+def reagir(message_id: int, data: ReactionModel, u: dict = Depends(utilisateur_courant)):
+    """Un emoji par personne et par message : le nouveau remplace l'ancien. Personne n'est notifié."""
+    return _reagir(message_id, data.emoji, u)
+
+
+@router.delete("/messages/{message_id}/reaction")
+def retirer_reaction(message_id: int, u: dict = Depends(utilisateur_courant)):
+    return _reagir(message_id, None, u)
+
+
+def _reagir(message_id: int, emoji: Optional[str], u: dict) -> dict:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        m, c = _du_message(conn, u, message_id)
+        if m["systeme"]:
+            raise HTTPException(status_code=400, detail="On ne réagit pas à ce message.")
+        messagerie.verifier_ouvert(cursor, u, c)
+        if emoji:
+            cursor.execute("INSERT INTO reactions (message_id, utilisateur_id, emoji, le) VALUES (?, ?, ?, ?) ON CONFLICT "
+                           "(message_id, utilisateur_id) DO UPDATE SET emoji = excluded.emoji, le = excluded.le",
+                           (m["id"], u["id"], emoji, push.horodatage()))
+        else:
+            cursor.execute("DELETE FROM reactions WHERE message_id = ? AND utilisateur_id = ?", (m["id"], u["id"]))
+        conn.commit()
+        direct.change(c["id"])
+        return {"reactions": messagerie.reactions(cursor, u, [m["id"]]).get(m["id"], [])}
+    finally:
+        conn.close()
+
+
 @router.get("/canaux/{canal_id}/membres")
 def membres_canal(canal_id: int, u: dict = Depends(utilisateur_courant)):
-    """Membres du canal (prénom et nom), pour proposer les mentions."""
+    """Membres du canal (prénom et nom), pour proposer les mentions ; dans un groupe, gere : qui le gère."""
     conn = get_db_connection()
+    cursor = conn.cursor()
     try:
-        return can.membres(conn.cursor(), u["club_id"], _canal(conn, u, canal_id))
+        c = canal_visible(conn, u, canal_id)
+        membres = can.membres(cursor, u["club_id"], c)
+        if c["type"] != "salon":
+            return membres
+        gerants = set(salons.gerants(cursor, c["id"]))
+        return [{**m, "gere": m["id"] in gerants} for m in membres]
     finally:
         conn.close()
 
@@ -217,7 +373,7 @@ def membres_canal(canal_id: int, u: dict = Depends(utilisateur_courant)):
 def suivre(canal_id: int, data: SuiviModel, u: dict = Depends(utilisateur_courant)):
     conn = get_db_connection()
     try:
-        c = _canal(conn, u, canal_id)
+        c = canal_visible(conn, u, canal_id)
         conn.cursor().execute(
             "INSERT INTO canal_etats (utilisateur_id, canal_id, suivi) VALUES (?, ?, ?) "
             "ON CONFLICT (utilisateur_id, canal_id) DO UPDATE SET suivi = excluded.suivi",
@@ -239,6 +395,7 @@ def epingler(message_id: int, data: EpingleModel, u: dict = Depends(utilisateur_
         conn.cursor().execute("UPDATE messages SET epingle_le = ?, epingle_par = ? WHERE id = ?",
                               (push.horodatage(), u["id"], m["id"]) if data.epingle else (None, None, m["id"]))
         conn.commit()
+        direct.change(c["id"])
     finally:
         conn.close()
     return {"epingle": data.epingle}
@@ -246,14 +403,16 @@ def epingler(message_id: int, data: EpingleModel, u: dict = Depends(utilisateur_
 
 @router.delete("/messages/{message_id}")
 def supprimer_message(message_id: int, u: dict = Depends(utilisateur_courant)):
-    """Son auteur, ou le bureau et l'admin (modération, sauf dans une conversation privée). Personne n'est prévenu."""
+    """Son auteur ; un autre dans un canal du club (bureau et admin) ou dans un groupe (qui le gère), jamais en privé. Personne
+    n'est prévenu."""
     conn = get_db_connection()
     try:
         m, c = _du_message(conn, u, message_id)
-        if m["auteur_id"] != u["id"] and (c["type"] == "prive" or not a_le_role(u, "bureau")):
+        if m["systeme"] or (m["auteur_id"] != u["id"] and not _modere(u, c)):
             raise HTTPException(status_code=403, detail="Action réservée : auteur du message, bureau ou admin.")
-        conn.cursor().execute("DELETE FROM messages WHERE id = ?", (m["id"],))
+        can.effacer_messages(conn.cursor(), "id = ?", (m["id"],))
         conn.commit()
+        direct.change(c["id"])
     finally:
         conn.close()
     return {"status": "supprimé"}
@@ -264,19 +423,24 @@ def supprimer_message(message_id: int, u: dict = Depends(utilisateur_courant)):
 # ---------------------------------------------------------------------------
 @router.get("/prives")
 def lister_prives(u: dict = Depends(utilisateur_courant)):
-    """Mes conversations commencées, la plus récente d'abord. disponible : réservé aux adultes ; actif : réglage du compte."""
+    """Mes conversations commencées, la plus récente d'abord, et mes groupes (salons). disponible : réservé aux adultes ; actif :
+    réglage du compte."""
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        vus = [c for c in can.visibles(cursor, u) if c["type"] == "prive"]
+        vus = [c for c in can.visibles(cursor, u) if c["type"] in can.ENTRE_NOUS]
+        can.marquer_recus(cursor, u)
         conn.commit()
         p = can.Prives(cursor, u)
-        res = [{**r, "autre": c["autre"], "ouvert": p.ouvert(c["autre"]), "bloque": c["autre"] in p.bloques}
-               for r, c in zip(_resumes(cursor, u, vus), vus) if r["dernier"]]
+        paires = list(zip(_resumes(cursor, u, vus), vus))
     finally:
         conn.close()
-    return {"disponible": p.disponible, "actif": p.actif,
-            "conversations": sorted(res, key=lambda r: r["dernier"]["id"], reverse=True)}
+    prives = [{**r, "autre": c["autre"], "ouvert": p.ouvert(c["autre"]), "bloque": c["autre"] in p.bloques}
+              for r, c in paires if c["type"] == "prive" and r["dernier"]]
+    groupes = [{**r, "membres": len(c["membres"]), "gere": c["gere"]} for r, c in paires if c["type"] == "salon"]
+    recent = lambda r: r["dernier"]["id"] if r["dernier"] else 0
+    return {"disponible": p.disponible, "actif": p.actif, "conversations": sorted(prives, key=recent, reverse=True),
+            "salons": sorted(groupes, key=recent, reverse=True)}
 
 
 @router.get("/prives/contacts")
@@ -346,7 +510,7 @@ def bloquer(data: BlocageModel, compte_id: int = Path(ge=1, le=MAX_ID), u: dict 
 def envoyer_message(msg: MessageModel, taches: BackgroundTasks, u: dict = Depends(utilisateur_courant)):
     conn = get_db_connection()
     try:
-        _envoyer(conn, taches, u, _general(conn, u), msg)
+        messagerie.envoyer(conn, taches, u, _general(conn, u), msg.contenu, msg.mentions)
     finally:
         conn.close()
     return {"status": "envoyé"}
@@ -359,14 +523,14 @@ def lire_chat(u: dict = Depends(utilisateur_courant)):
     try:
         c = _general(conn, u)
         cursor = conn.cursor()
-        msgs = _lire(cursor, c)
+        msgs = messagerie.lire(cursor, c, PAGE)
         if msgs:
             can.marquer_lu(cursor, u["id"], c["id"], msgs[-1]["id"])
         conn.commit()
     finally:
         conn.close()
-    return [{**{k: m[k] for k in ("id", "club_id", "auteur", "auteur_id", "contenu", "date")},
-             "mentions": _mentions(m["mentions"])} for m in msgs]
+    return [{**{k: m[k] for k in ("id", "club_id", "auteur", "auteur_id", "date")}, "contenu": m["contenu"] or messagerie.PHOTO,
+             "mentions": messagerie.mentions_de(m["mentions"])} for m in msgs]
 
 
 @router.get("/chat/membres")

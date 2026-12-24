@@ -3,6 +3,19 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Menu > Nouveautés.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot16',
+    date: '24/12/2026',
+    titre: 'Les doubles, et une vraie messagerie',
+    items: [
+      'Doubles : le bilan de la première phase, paire par paire et joueur par joueur, comparé à ce qu’annonçaient les points.',
+      'Capitaines : pour chaque composition, les doubles conseillés, les chances de chaque paire et ce qu’elle a déjà fait ensemble.',
+      'Notifications selon ton rôle : joueur ou parent, membre, capitaine, entraîneur, bureau. Un trésorier peut ne garder que celles du bureau.',
+      'Messages : envoyé, reçu ou lu, et par qui. Les confirmations de lecture se coupent dans les réglages.',
+      'Réponds à un message précis en le glissant vers la droite ; garde le doigt dessus pour réagir avec un emoji, le modifier ou le transférer.',
+      'Photos dans les conversations, groupes entre adultes du club, recherche dans tous tes messages, et envoi automatique quand le réseau revient.',
+    ],
+  },
+  {
     cle: 'lot15',
     date: '23/12/2026',
     titre: 'Les matchs, de la dispo à la composition',

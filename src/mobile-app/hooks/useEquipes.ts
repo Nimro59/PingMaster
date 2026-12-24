@@ -8,9 +8,11 @@ import type {
   Candidats,
   ChampVue,
   CompteMini,
+  ConseilJoueurs,
   Convoc,
   Dispo,
   Dispos,
+  DoublesClub,
   EquipeDetail,
   IconName,
   ImportCal,
@@ -94,8 +96,8 @@ export const useEquipe = (id: number) => {
 const TOURS = 8;
 
 // Official sheets missing from the server's cache are read a few seconds at a time: asked again until all of them count.
-export const useBrulage = (saison?: string | null, phase?: number | null) => {
-  const { data, isLoad, isReady, err, run } = useFocused<Brulage | null>(`/championnat/brulage${qs(saison, phase)}`, null);
+function useFeuilles<T extends { feuilles: { jouees: number; lues: number } }>(path: string) {
+  const { data, isLoad, isReady, err, run } = useFocused<T | null>(path, null);
   const tours = useRef(0);
   const lues = data?.feuilles.lues ?? 0;
   const isPart = !!data && lues < data.feuilles.jouees;
@@ -109,8 +111,40 @@ export const useBrulage = (saison?: string | null, phase?: number | null) => {
     return () => clearTimeout(t);
   }, [isPart, data, run]);
 
-  return { b: data, isLoad, isReady, err, isPart, reload: run };
+  return { data, isLoad, isReady, err, isPart, reload: run };
+}
+
+export const useBrulage = (saison?: string | null, phase?: number | null) => {
+  const { data: b, ...rest } = useFeuilles<Brulage>(`/championnat/brulage${qs(saison, phase)}`);
+  return { b, ...rest };
 };
+
+export const useDoubles = () => {
+  const { data: d, ...rest } = useFeuilles<DoublesClub>('/championnat/doubles');
+  return { d, ...rest };
+};
+
+// Doubles advised for players being chosen, debounced. The previous answer stays while the next one is on its way (isOld);
+// nothing below two players.
+export function useConseil(equipeId: number | null, joueurs: number[] | null) {
+  const [res, setRes] = useState<{ key: string; c: ConseilJoueurs | null } | null>(null);
+  const key = equipeId && joueurs && joueurs.length > 1 ? [`equipe=${equipeId}`, ...joueurs.map(j => `joueurs=${j}`)].join('&') : null;
+
+  useEffect(() => {
+    if (!key) return;
+    let isOff = false;
+    const t = setTimeout(async () => {
+      const c = await api.get<ConseilJoueurs>(`/championnat/doubles/conseil?${key}`).catch(() => null);
+      if (!isOff) setRes({ key, c });
+    }, 350);
+    return () => {
+      isOff = true;
+      clearTimeout(t);
+    };
+  }, [key]);
+
+  return { conseil: key ? (res?.c ?? null) : null, isOld: !!key && res?.key !== key };
+}
 
 export const useRencontre = (id: number) => {
   const { data, setData, isReady, err, run } = useFocused<RencontreDetail | null>(id ? `/rencontres/${id}` : null, null);

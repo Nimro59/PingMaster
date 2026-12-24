@@ -60,6 +60,7 @@ def profil(cursor, u: dict) -> dict:
         "telephone": u.get("telephone"),
         "annuaire": bool(u.get("annuaire")),
         "prive": bool(u.get("prive")),
+        "lecture": bool(u.get("lecture")),
         "doit_changer_mdp": bool(u["doit_changer_mdp"]),
         "club": club_public(cursor, u["club_id"]),
         "joueurs": liens(cursor, [u["id"]])[u["id"]],

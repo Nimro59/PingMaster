@@ -1,20 +1,22 @@
-"""Photos des annonces et des rencontres (fin du lot 7, P2), stockées chez Cloudinary (nuage.py) ; la base ne garde que
-leur référence.
+"""Photos des annonces et des rencontres (fin du lot 7, P2) et des conversations (lot 16), stockées chez Cloudinary (nuage.py) ;
+la base ne garde que leur référence (images.py).
 
 Droits (décision de Gabriel du 12/11/2026) : sur une annonce, son auteur, le bureau, l'admin ; sur une rencontre, les
-joueurs de la composition (leurs comptes : eux-mêmes, leurs parents), le capitaine, le bureau, l'admin. Retirer : son
-auteur, le bureau, l'admin. Avant chaque envoi, l'auteur confirme le droit à l'image des personnes reconnaissables.
+joueurs de la composition (leurs comptes : eux-mêmes, leurs parents), le capitaine, le bureau, l'admin ; dans une
+conversation, qui peut y écrire. Retirer : son auteur, le bureau, l'admin (dans une conversation : avec le message). Avant
+chaque envoi, l'auteur confirme le droit à l'image des personnes reconnaissables.
 """
-from collections import defaultdict
-from typing import Dict, Iterable, List, Literal, Optional
+from typing import Iterable, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from starlette.formparsers import MultiPartParser
 
 import championnat as champ
+import messagerie
 import nuage
-import push
-from database import get_db_connection, insert, one, rows
+from database import get_db_connection, one
+from images import detruire, effacer, photos_de, rattacher, vue  # noqa: F401 (effacer, photos_de : annonces, rencontres)
+from routers.chat import CLE, MAX_ID, canal_visible
 from securite import a_le_role, utilisateur_courant
 
 router = APIRouter()
@@ -38,43 +40,6 @@ def format_image(b: bytes) -> Optional[str]:
     if b[4:8] == b"ftyp" and b[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"heif"):
         return "heic"
     return None
-
-
-def _vue(p: dict, u: dict) -> dict:
-    mini, grande = nuage.liens(p["public_id"], p["version"])
-    return {"id": p["id"], "mini": mini, "url": grande, "largeur": p["largeur"], "hauteur": p["hauteur"],
-            "retirer": p["auteur_id"] == u["id"] or a_le_role(u, "bureau")}
-
-
-def photos_de(cursor, u: dict, cible: str, ids: Iterable[int]) -> Dict[int, List[dict]]:
-    """Photos de ces annonces ou rencontres, dans l'ordre d'envoi, avec leurs liens signés."""
-    ids = sorted(set(ids))
-    res: Dict[int, List[dict]] = defaultdict(list)
-    if ids:
-        cursor.execute(f"SELECT * FROM photos WHERE cible = ? AND cible_id IN ({', '.join('?' * len(ids))}) ORDER BY id",
-                       (cible, *ids))
-        for p in rows(cursor):
-            res[p["cible_id"]].append(_vue(p, u))
-    return res
-
-
-def effacer(cursor, cible: str, ids: Iterable[int]):
-    """Photos d'annonces ou de rencontres supprimées : références effacées, fichiers retirés chez Cloudinary."""
-    ids = sorted(set(ids))
-    if not ids:
-        return
-    marques = ", ".join("?" * len(ids))
-    cursor.execute(f"SELECT public_id FROM photos WHERE cible = ? AND cible_id IN ({marques})", (cible, *ids))
-    for (public_id,) in cursor.fetchall():
-        _detruire(public_id)
-    cursor.execute(f"DELETE FROM photos WHERE cible = ? AND cible_id IN ({marques})", (cible, *ids))
-
-
-def _detruire(public_id: str):
-    try:
-        nuage.supprimer(public_id)
-    except Exception as e:  # le fichier orphelin ne gêne personne ; la référence, elle, est effacée
-        print(f"[photos] suppression chez Cloudinary en échec : {type(e).__name__}")
 
 
 def ajout_rencontre(cursor, u: dict, r: dict, e: dict) -> bool:
@@ -114,10 +79,25 @@ def _cible(cursor, u: dict, cible: str, cible_id: int):
         raise HTTPException(status_code=403, detail="Action réservée : joueurs de la rencontre, capitaine, bureau.")
 
 
+def _stocker(contenu: bytes, club_id: int) -> dict:
+    """Envoi à Cloudinary ; renvoie la référence à garder."""
+    try:
+        res = nuage.envoyer(contenu, club_id)
+    except Exception as e:
+        print(f"[photos] envoi à Cloudinary en échec : {type(e).__name__}")
+        raise HTTPException(status_code=502, detail="Envoi de la photo impossible : réessaie dans un instant.") from None
+    return {"public_id": res["public_id"], "version": res.get("version"), "largeur": res.get("width"),
+            "hauteur": res.get("height"), "octets": res.get("bytes")}
+
+
 @router.post(CHEMIN)
-def ajouter_photo(fichier: UploadFile = File(...), cible: Literal["post", "rencontre"] = Form(...),
-                  cible_id: int = Form(...), accord: bool = Form(False), u: dict = Depends(utilisateur_courant)):
-    """Une photo (JPEG, PNG, WebP ou HEIC, 10 Mo au plus) ; 4 par annonce, 30 par rencontre."""
+def ajouter_photo(taches: BackgroundTasks, fichier: UploadFile = File(...),
+                  cible: Literal["post", "rencontre", "canal"] = Form(...), cible_id: int = Form(..., ge=1, le=MAX_ID),
+                  accord: bool = Form(False), legende: str = Form("", max_length=2000),
+                  reponse_a: Optional[int] = Form(None, ge=1, le=MAX_ID), cle: Optional[str] = Form(None, pattern=CLE),
+                  u: dict = Depends(utilisateur_courant)):
+    """Une photo (JPEG, PNG, WebP ou HEIC, 10 Mo au plus) ; 4 par annonce, 30 par rencontre. canal : elle devient un message de
+    la conversation, avec sa légende ; renvoie alors {id} du message."""
     if not nuage.actif():
         raise HTTPException(status_code=503, detail=INDISPONIBLE)
     if not accord:
@@ -131,23 +111,24 @@ def ajouter_photo(fichier: UploadFile = File(...), cible: Literal["post", "renco
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
+        if cible == "canal":
+            c = canal_visible(conn, u, cible_id)
+            messagerie.verifier_ouvert(cursor, u, c)
+            mid = messagerie.deja_envoye(cursor, u, cle)
+            conn.commit()
+            if mid is None:
+                photo = _stocker(contenu, u["club_id"])
+                mid = messagerie.envoyer(conn, taches, u, c, legende.strip(), reponse_a=reponse_a, cle=cle, photo=photo)
+            return {"id": mid}
         _cible(cursor, u, cible, cible_id)
         cursor.execute("SELECT COUNT(*) FROM photos WHERE cible = ? AND cible_id = ?", (cible, cible_id))
         if cursor.fetchone()[0] >= PAR[cible]:
             raise HTTPException(status_code=409, detail=f"{PAR[cible]} photos au plus.")
         conn.commit()
-        try:
-            res = nuage.envoyer(contenu, u["club_id"])
-        except Exception as e:
-            print(f"[photos] envoi à Cloudinary en échec : {type(e).__name__}")
-            raise HTTPException(status_code=502, detail="Envoi de la photo impossible : réessaie dans un instant.") from None
-        pid = insert(cursor, "INSERT INTO photos (club_id, cible, cible_id, auteur_id, public_id, version, largeur, hauteur, "
-                             "octets, cree_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (u["club_id"], cible, cible_id, u["id"], res["public_id"], res.get("version"), res.get("width"),
-                      res.get("height"), res.get("bytes"), push.horodatage()))
+        pid = rattacher(cursor, u, cible, cible_id, _stocker(contenu, u["club_id"]))
         conn.commit()
         cursor.execute("SELECT * FROM photos WHERE id = ?", (pid,))
-        return _vue(one(cursor), u)
+        return vue(one(cursor), u)
     finally:
         conn.close()
 
@@ -157,7 +138,7 @@ def retirer_photo(photo_id: int, u: dict = Depends(utilisateur_courant)):
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM photos WHERE id = ? AND club_id = ?", (photo_id, u["club_id"]))
+        cursor.execute("SELECT * FROM photos WHERE id = ? AND club_id = ? AND cible <> 'message'", (photo_id, u["club_id"]))
         p = one(cursor)
         if p is None:
             raise HTTPException(status_code=404, detail="Photo introuvable.")
@@ -165,7 +146,7 @@ def retirer_photo(photo_id: int, u: dict = Depends(utilisateur_courant)):
             raise HTTPException(status_code=403, detail="Action réservée : auteur de la photo, bureau ou admin.")
         cursor.execute("DELETE FROM photos WHERE id = ?", (photo_id,))
         conn.commit()
+        detruire(cursor, p["public_id"])
     finally:
         conn.close()
-    _detruire(p["public_id"])
     return {"status": "supprimé"}

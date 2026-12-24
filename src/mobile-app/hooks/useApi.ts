@@ -1,6 +1,8 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
+import { AppState } from 'react-native';
 import { API_URL } from '@/constants/config';
+import { typo } from '@/utils/fmt';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Opt = { method?: Method; body?: unknown; isText?: boolean };
@@ -89,7 +91,7 @@ export const api = {
 
 export const errMsg = (e: unknown, fallback = 'Problème de connexion.') => {
   if (!(e instanceof Error)) return fallback;
-  return 'isApi' in e ? e.message : `${fallback} (${e.message})`;
+  return 'isApi' in e ? typo(e.message) : `${fallback} (${e.message})`;
 };
 
 export const errStatus = (e: unknown) =>
@@ -139,6 +141,23 @@ export function useApi<T>(path: string | null, init: T) {
   );
 
   return { data, setData, isLoad, isReady, err, run };
+}
+
+// Repeated while the screen is open and in front of someone: a phone in a pocket, or a hidden browser tab, asks nothing (and
+// so marks nothing as read). Back in front, it runs at once.
+export function usePoll(job: () => unknown, ms: number) {
+  useFocusEffect(
+    useCallback(() => {
+      const tick = () => AppState.currentState !== 'background' && AppState.currentState !== 'inactive' && job();
+      tick();
+      const t = setInterval(tick, ms);
+      const sub = AppState.addEventListener('change', st => st === 'active' && job());
+      return () => {
+        clearInterval(t);
+        sub.remove();
+      };
+    }, [job, ms]),
+  );
 }
 
 // Reloaded silently each time the screen comes back into focus.

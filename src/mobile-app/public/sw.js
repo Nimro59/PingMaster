@@ -20,7 +20,9 @@ self.addEventListener('push', event => {
     self.registration.showNotification(title, {
       body: typeof m.body === 'string' ? m.body : '',
       icon: '/icons/icon-192.png',
-      tag: typeof m.tag === 'string' ? m.tag : undefined,
+      tag: typeof m.tag === 'string' && m.tag ? m.tag : undefined,
+      // Celle qui remplace la précédente sonne aussi : elle annonce du nouveau.
+      renotify: typeof m.tag === 'string' && !!m.tag,
       data: { lien: isLien(m.lien) ? m.lien : '/' },
     }),
   );

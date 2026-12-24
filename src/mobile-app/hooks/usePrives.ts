@@ -1,30 +1,30 @@
-import { useFocusEffect } from 'expo-router';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { POLL } from '@/constants/config';
-import { api, useApi, useFocused } from '@/hooks/useApi';
+import { api, useApi, useFocused, usePoll } from '@/hooks/useApi';
 import { useSession } from '@/hooks/useSession';
 import { act } from '@/hooks/useSubmit';
 import type { ContactPrive, Membre, Moi, Prives } from '@/types';
 import { ask } from '@/utils/ask';
+import { parNom } from '@/utils/fmt';
 
-const NONE: Prives = { disponible: false, actif: false, conversations: [] };
+const NONE: Prives = { disponible: false, actif: false, conversations: [], salons: [] };
 
 export function usePrives() {
   const { data, isReady, err, run } = useApi<Prives>('/prives', NONE);
 
-  useFocusEffect(
-    useCallback(() => {
-      run(true);
-      const id = setInterval(() => run(true), POLL.canaux);
-      return () => clearInterval(id);
-    }, [run]),
+  usePoll(
+    useCallback(() => run(true), [run]),
+    POLL.canaux,
   );
 
   return { prives: data, isReady, err, reload: run };
 }
 
 // Members I may write to: read once the sheet (or the directory) opens.
-export const useContacts = (isOn: boolean) => useFocused<ContactPrive[]>(isOn ? '/prives/contacts' : null, []);
+export function useContacts(isOn: boolean) {
+  const { data, ...rest } = useFocused<ContactPrive[]>(isOn ? '/prives/contacts' : null, []);
+  return { data: useMemo(() => [...data].sort(parNom), [data]), ...rest };
+}
 
 export const openPrive = async (compteId: number) =>
   (await act(() => api.post<{ id: number }>(`/prives/${compteId}`), 'Message privé impossible'))?.id ?? null;
