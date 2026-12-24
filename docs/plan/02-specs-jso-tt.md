@@ -438,7 +438,8 @@ Réalisé le 24/12/2026 ; choix, règles à confirmer, mise en service et essais
 - [ ] Règles de lecture du lot 13 (`16-plan-lot13.md`, §4) et règles du lot 14 (`17-plan-lot14.md`, §3 : ex æquo, forme, bête noire, chances de gagner) : à confirmer.
 - [ ] Règles du lot 15 (`18-plan-lot15.md`, §3 et §4 : équipes proposées, discussions des matchs) : à confirmer.
 - [x] Lot 16 : le bureau n'est plus notifié d'office des canaux de toutes les équipes, mais peut rallumer ceux qu'il veut ; confirmations de lecture actives au départ ; groupes entre adultes, invisibles du bureau. → Confirmé par Gabriel, 24/12/2026.
-- [ ] Lot 16 : ce que valent la main et le style dans les doubles (`19-plan-lot16.md`, §2), et le détail de qui est prévenu de quoi (§3) : à confirmer.
+- [x] Lot 16 : ce que valent la main et le style dans les doubles (`19-plan-lot16.md`, §2). → Confirmé par Gabriel, 24/12/2026 ; l'application n'en montre rien, c'est un simple repère pour choisir qui joue ensemble.
+- [ ] Lot 16 : détail de qui est prévenu de quoi (`19-plan-lot16.md`, §3) : à confirmer.
 - [ ] Joueurs déjà alignés par le prochain adversaire (`FFTT_ADVERSAIRES=1`) : à annoncer un mois avant à la FFTT.
 
 ---

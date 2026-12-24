@@ -1373,8 +1373,8 @@ export type Prevision = PhaseRef & {
 };
 
 // chance: percentage of winning that doubles against the pairs of the division (adversaires), or a team of the same level.
-// What brings the hands and styles of two partners together, or keeps them apart (attaque_defense).
-export type Accord = 'mains' | 'attaque_bloc' | 'defense_defense' | 'attaque_defense';
+// What goes well together in the hands and styles of two partners.
+export type Accord = 'mains' | 'attaque_bloc' | 'defense_defense';
 
 export type PaireConseil = DoubleLigne & { joueurs: number[]; chance: number; accords: Accord[] };
 

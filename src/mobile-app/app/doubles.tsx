@@ -234,15 +234,9 @@ function Methode() {
             jouer ensemble passent devant.
           </Text>
           <Text style={[txt.sub, txt.para]}>
-            Un gaucher et un droitier se gênent moins autour de la table : l’application leur donne d’avance l’équivalent d’un double
-            gagné ensemble. Attaque et bloc, ou deux jeux de défense, vont bien ensemble ; attaque et défense, moins bien : cela compte
-            deux fois moins. Ce sont des repères d’entraîneurs, pas une mesure : dès que la paire a joué, ses résultats prennent le
-            dessus.
+            La main et le style de jeu servent de repère pour choisir qui joue ensemble : un gaucher va bien avec un droitier, un
+            attaquant avec un bloqueur. Le reste, c’est toi qui le connais : la forme du jour, l’envie, l’entente.
           </Text>
-          <Text style={[txt.sub, txt.para]}>
-            S’il n’y a qu’un gaucher à quatre, il joue de toute façon avec un droitier : sa main ne change pas l’ordre des choix.
-          </Text>
-          <Text style={[txt.sub, txt.para]}>Le reste, c’est toi qui le connais : la forme du jour, l’envie, l’entente.</Text>
         </Fold>
       </List>
       <View style={s.liens}>

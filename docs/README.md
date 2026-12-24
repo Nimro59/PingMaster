@@ -1,6 +1,6 @@
 # Documentation de PingMaster
 
-Index des documents du projet. Dernière mise à jour : 24 décembre 2026 (API 1.20.0, application 1.2.0 mise à jour par `eas update` ; lot 16 : doubles avec main et style de jeu, notifications par rôle, messagerie complète).
+Index des documents du projet. Dernière mise à jour : 24 décembre 2026 (API 1.20.1, application 1.2.0 mise à jour par `eas update` ; lot 16 : doubles avec main et style de jeu, notifications par rôle, messagerie complète).
 
 ## Présentation du projet (grand public)
 

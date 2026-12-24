@@ -574,7 +574,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.20.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.20.1", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -6230,7 +6230,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.20.0", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.20.1", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -10149,6 +10149,7 @@ ok([doubles.accords(J16(1, *x), J16(1, *y)) for x, y in ((("gaucher", None), ("d
                                                          (("gaucher", "bloc"), ("droitier", "attaque")), ((None, "defense"), ("gaucher", "defense")), ((None, "defense"), (None, "attaque")),
                                                          ((None, "attaque"), (None, "attaque")), ((None, "tout"), (None, "bloc")), ((None, "bloc"), (None, "defense")), ((None, None), ("gaucher", "attaque")))]
    == [["mains"], [], [], ["mains", "attaque_bloc"], ["defense_defense"], ["attaque_defense"], [], [], [], []], "accords : une main de chaque côté, styles qui se complètent ou se gênent ; rien s'il en manque un")
+ok(doubles.reperes(J16(1, "gaucher", "attaque"), J16(1, "droitier", "defense")) == ["mains"] and doubles.reperes(J16(1, None, "attaque"), J16(1, None, "defense")) == [], "montré : ce qui va bien ensemble, jamais ce qui va moins bien")
 ok(doubles.entente([], 20) == 20 and doubles.entente([partie16(0, 3, 0)], 20) > 20 > doubles.entente([partie16(0, 0, 3)], 20) and doubles.entente([partie16(0, 0, 3)] * 2, 20) < 0
    and 15 < doubles.entente([partie16(0, 3, 1)]) < 20 < doubles.entente([partie16(0, 3, 0)]) < 25, "un gaucher et un droitier : autant qu'un double gagné ensemble ; deux doubles perdus l'effacent")
 c16_, raison_, choix_ = conseil16((1000,) * 4, mains="ggdd")
@@ -10278,8 +10279,7 @@ with TestClient(api.app) as anon:
     ok(req("DELETE", "/moi", tok("seul16"), json={"mdp": MDP}).status_code == 200, "compte retiré")
     c_ = conseil("cap15", 3, Q[9], Q[10], Q[11], Q[12]).json()
     a16 = {tuple(sorted(p_["joueurs"])): p_["accords"] for x in c_["choix"] for p_ in x["paires"]}
-    ok(a16 == {(Q[9], Q[10]): ["attaque_defense"], (Q[11], Q[12]): ["attaque_defense"], (Q[9], Q[11]): ["mains", "attaque_defense"], (Q[10], Q[12]): ["mains", "attaque_defense"],
-               (Q[9], Q[12]): ["mains"], (Q[10], Q[11]): ["mains", "defense_defense"]} and [(x["main"], x["style"]) for x in c_["joueurs"]][:2] == [("gaucher", "attaque"), ("gaucher", "defense")], f"accords de chaque paire {a16}")
+    ok(a16 == {(Q[9], Q[10]): [], (Q[11], Q[12]): [], (Q[9], Q[11]): ["mains"], (Q[10], Q[12]): ["mains"], (Q[9], Q[12]): ["mains"], (Q[10], Q[11]): ["mains", "defense_defense"]} and [(x["main"], x["style"]) for x in c_["joueurs"]][:2] == [("gaucher", "attaque"), ("gaucher", "defense")], f"accords de chaque paire {a16}")
     ok({tuple(sorted(p_["joueurs"])) for p_ in c_["choix"][0]["paires"]} == {(Q[9], Q[12]), (Q[10], Q[11])}, f"une main de chaque côté, les deux défenseurs ensemble {c_['choix']}")
     for chemin, qui in (("/joueurs", "bur"), ("/classement", "jou15"), (f"/joueurs/{Q[9]}", "cap15"), (f"/equipes/{eq15(3)}", "cap15"), (f"/rencontres/{renc15(3, 4)}/candidats", "cap15"), ("/championnat/joueurs", "bur"),
                         ("/championnat/brulage", "cap15"), ("/championnat/prevision", "cap15"), ("/public/joueurs", None), ("/public/equipes/doubles", None), (f"/public/joueurs/{ID16(9)}", None)):

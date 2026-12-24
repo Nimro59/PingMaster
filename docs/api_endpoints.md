@@ -3,7 +3,7 @@
 | | |
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux, messages privés et groupes : membres, droits, non-lus, lectures), `src/backend/messagerie.py` (messages : réponses, réactions, photos, recherche), `src/backend/salons.py` (groupes des membres), `src/backend/direct.py` (ce qui se passe dans une conversation ouverte), `src/backend/images.py` (photos rattachées), `src/backend/qualites.py` (notifications par rôle), `src/backend/doubles.py` (bilan des doubles et paires conseillées), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.20.0 |
+| **Version** | 1.20.1 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
 | **Dernière mise à jour** | 24 décembre 2026 (lot 16) |
@@ -103,7 +103,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.20.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.20.1", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 
@@ -560,8 +560,9 @@ donnent que **trois façons** de former les paires, classées par le nombre de d
 
 * la force d'une paire est la moyenne des points de ses deux joueurs. Réglé sur les 59 doubles et 464 simples du club en
   phase 1 de 2026-2027 : ce calcul désigne le vainqueur de trois doubles sur quatre ;
-* s'y ajoute l'**accord** des mains et des styles, une fois donnés (`accords` de la paire) : `mains` (un gaucher et un droitier),
-  +20 points ; `attaque_bloc` et `defense_defense`, +10 ; `attaque_defense`, −10. Des repères d'entraîneurs, pas une mesure ;
+* s'y ajoute l'**accord** des mains et des styles, une fois donnés : un gaucher et un droitier, +20 points ; attaque et bloc, ou deux
+  défenses, +10 ; attaque et défense, −10. Des repères d'entraîneurs, pas une mesure. Ce poids ne sort pas de l'API et l'application n'en
+  dit rien (décision de Gabriel, 24/12/2026) : `accords` nomme seulement ce qui va bien ensemble ;
 * l'**entente** corrige le tout : manches gagnées ensemble au-delà, ou en deçà, de ce qu'annonçaient les points (l'effet reste
   mesuré tant que la paire a peu joué) ;
 * les adversaires sont les paires déjà rencontrées cette saison dans la division ; sans elles, une équipe du même niveau.
@@ -685,7 +686,7 @@ Prevision       = { saison, phase, mode, garder, seuil, equipes: [Equipe + gere]
                     joueurs: [{joueur_id, prenom, nom, points, championnat, equipe, joues, brule_en, brule_fin, plan: {journée: équipe}}],
                     types: [{equipe_id, titulaires, doubles, remplacants}], types_pour: {saison, phase}|null }
 EquipeDoubles   = Equipe + ConseilDoubles + { gere: bool, rencontre: Rencontre|null, origine: "publiee"|"brouillon"|"proposee"|"depart"|null, joueurs: [id] }
-ConseilDoubles  = { choix: [{ gagnes: float, paires: [{ joueurs: [id, id], chance: int (%), accords: ["mains"|"attaque_bloc"|"defense_defense"|"attaque_defense"],
+ConseilDoubles  = { choix: [{ gagnes: float, paires: [{ joueurs: [id, id], chance: int (%), accords: ["mains"|"attaque_bloc"|"defense_defense"],
                       victoires, defaites, manches_g, manches_p, attendues: float }] }] (3 au plus, le meilleur d'abord),
                     raison: "equilibre"|"forte"|"jeu"|"entente"|"habitude"|"serre"|null,
                     adversaires: { points: int, paires: int, division }|null }   // attendues : manches qu'annonçaient les points

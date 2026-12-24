@@ -30,13 +30,13 @@ class JeuModel(BaseModel):
 
 
 def _conseil(d: doubles.Doubles, e: dict, joueurs: Dict[int, dict], js: Sequence[int]) -> dict:
-    """Façons de former les doubles, la meilleure d'abord : paires, chance de chacune (%), accords de leurs mains et de leurs
-    styles, leurs doubles déjà joués ensemble, doubles gagnés en moyenne. adversaires : ceux qui servent au calcul ; None : une
-    équipe du même niveau."""
+    """Façons de former les doubles, la meilleure d'abord : paires, chance de chacune (%), leurs doubles déjà joués ensemble,
+    doubles gagnés en moyenne. accords : ce qui va bien ensemble, simple repère ; ni ce que cela vaut dans le calcul, ni ce qui va
+    moins bien. adversaires : ceux qui servent au calcul ; None : une équipe du même niveau."""
     faces, qui = doubles.adversaires(d, e), doubles.joueurs(joueurs, js)
     choix, raison = doubles.conseiller(qui, d, faces)
     return {"choix": [{"gagnes": round(c.gagnes, 2),
-                       "paires": [{"joueurs": list(p), "chance": round(100 * x), "accords": doubles.accords(*(qui[j] for j in p)),
+                       "paires": [{"joueurs": list(p), "chance": round(100 * x), "accords": doubles.reperes(*(qui[j] for j in p)),
                                    **doubles.compte(d.paires.get(frozenset(p), ()))}
                                   for p, x in zip(c.paires, c.chances)]} for c in choix],
             "raison": raison,

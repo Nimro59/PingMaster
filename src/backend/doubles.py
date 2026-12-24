@@ -52,6 +52,11 @@ def accords(a: Joueur, b: Joueur) -> List[str]:
     return res + [styles] if styles in ACCORDS else res
 
 
+def reperes(a: Joueur, b: Joueur) -> List[str]:
+    """Ceux des accords que l'application montre : ce qui va bien ensemble."""
+    return [x for x in accords(a, b) if ACCORDS[x] > 0]
+
+
 def _sigmoide(x: float) -> float:
     return 1 / (1 + math.exp(-x))
 

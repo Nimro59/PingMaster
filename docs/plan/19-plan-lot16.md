@@ -12,7 +12,7 @@ Lot fait le 24/12/2026, d'après les premiers retours des membres qui testent l'
 | Répondre à un message précis, réagir avec un emoji : une messagerie complète, pour remplacer entièrement WhatsApp | Réponse citée, réactions, photos, groupes, modifier, copier, transférer, rechercher, envoi repris quand le réseau revient (§4). |
 | Tenir compte de la main et du style de jeu dans les doubles ; chaque joueur les annonce dans les réglages de son compte (demande du soir, après la mise en ligne) | « Main et style de jeu » dans Mon compte, et pour les capitaines dans « Doubles conseillés » ; le calcul en tient compte et dit pourquoi (§2, point 4). |
 
-## 2. Doubles : méthode (point 4 à confirmer par Gabriel)
+## 2. Doubles : méthode (confirmée par Gabriel le 24/12/2026)
 
 1. Un joueur ne dispute qu'un double par rencontre (règlements sportifs, I.203.3) : quatre joueurs ne donnent que **trois
    façons** de former les paires. L'application les classe par nombre de doubles qu'elles devraient gagner.
@@ -34,6 +34,9 @@ Lot fait le 24/12/2026, d'après les premiers retours des membres qui testent l'
    Ce sont des **repères d'entraîneurs, pas une mesure** : aucune étude trouvée ne chiffre l'écart, et une phase du club (59 doubles) est
    bien trop courte pour le mesurer. Avec un seul gaucher à quatre, sa main ne change pas l'ordre des choix : il joue de toute façon avec
    un droitier. Les valeurs sont dans `doubles.py` (`ACCORDS`).
+
+   **L'application ne montre rien de ce système de points** (décision de Gabriel, 24/12/2026) : ni avance, ni retard, ni valeur. Une paire
+   indique seulement ce qui va bien ensemble, comme repère pour choisir ; attaque et défense ne sont pas signalées.
 5. **Adversaires** : les paires déjà rencontrées cette saison dans la division ; sans elles, une équipe du même niveau.
 6. **À chances égales** (moins de 0,05 double d'écart) : les paires qui ont déjà joué ensemble au moins deux doubles de plus, puis celles
    dont les mains et les styles vont le mieux ensemble ; sinon, l'application le dit et laisse le capitaine choisir.

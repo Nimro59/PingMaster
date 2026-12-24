@@ -11,13 +11,10 @@ export const STYLES_AIDE =
 export const jeuLabel = ({ main, style }: Jeu) =>
   [main && MAIN[main], style && (style === 'tout' ? 'jeu varié' : STYLE[style])].filter(Boolean).join(', ').toLowerCase();
 
-const PLUS: Partial<Record<Accord, string>> = {
+const ACCORD: Record<Accord, string> = {
   mains: 'mains gauche et droite',
   attaque_bloc: 'attaque et bloc',
   defense_defense: 'deux jeux de défense',
 };
-const MOINS: Partial<Record<Accord, string>> = { attaque_defense: 'attaque et défense' };
 
-const pick = (labels: Partial<Record<Accord, string>>, accords: Accord[] = []) => accords.flatMap(a => labels[a] ?? []).join(', ');
-
-export const accordOf = (accords?: Accord[]) => ({ plus: pick(PLUS, accords), moins: pick(MOINS, accords) });
+export const accordLabel = (accords: Accord[] = []) => accords.flatMap(a => ACCORD[a] ?? []).join(', ');

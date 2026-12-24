@@ -2,6 +2,14 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.20.1] — Doubles conseillés : la main et le style, simple repère — 2026-12-24
+
+À la demande de Gabriel. Aucune migration, pas de nouvel APK ; le calcul ne change pas.
+
+- L'application ne dit plus ce que la main et le style pèsent dans le calcul : ni avance, ni retard, ni valeur. Une paire montre seulement
+  ce qui va bien ensemble (« Bien assortis : mains gauche et droite »).
+- API : `accords` n'envoie plus ce qui va moins bien.
+
 ## [1.20.0] — Lot 16 (suite) : main et style de jeu dans les doubles — 2026-12-24
 
 **Une migration automatique (18, deux colonnes) ; pas de nouvel APK.** Même ordre : push, puis mise à jour de l'application, que GitHub
