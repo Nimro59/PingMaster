@@ -1,6 +1,6 @@
 # Documentation de PingMaster
 
-Index des documents du projet. Dernière mise à jour : 23 décembre 2026 (API 1.18.1, application 1.2.0 mise à jour par `eas update` ; lot 15 : disponibilités, équipes proposées, brûlage, discussions des matchs, installation).
+Index des documents du projet. Dernière mise à jour : 24 décembre 2026 (API 1.19.0, application 1.2.0 mise à jour par `eas update` ; lot 16 : doubles, notifications par rôle, messagerie complète).
 
 ## Présentation du projet (grand public)
 
@@ -40,6 +40,7 @@ Index des documents du projet. Dernière mise à jour : 23 décembre 2026 (API 1
 | [plan/16-plan-lot13.md](plan/16-plan-lot13.md) | Lot 13 : données de la FFTT (tout le reste de l'API) |
 | [plan/17-plan-lot14.md](plan/17-plan-lot14.md) | Lot 14 : refonte visuelle, analyse des matchs, messages privés ; audit des demandes d'origine |
 | [plan/18-plan-lot15.md](plan/18-plan-lot15.md) | Lot 15 : premiers retours du club (disponibilités, équipes proposées, brûlage, discussions des matchs, installation) |
+| [plan/19-plan-lot16.md](plan/19-plan-lot16.md) | Lot 16 : le club essaie l'application (doubles, notifications par rôle, messagerie complète) |
 
 ## Accès à l'API FFTT
 

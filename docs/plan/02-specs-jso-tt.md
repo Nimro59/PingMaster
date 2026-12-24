@@ -384,6 +384,16 @@ Demandé par Gabriel le 22/12/2026, après l'installation chez le président et 
 
 Réalisé le 23/12/2026 ; causes, règles à confirmer, mise en service et essais : `docs/plan/18-plan-lot15.md`.
 
+### Lot 16 — Le club essaie l'application
+
+Demandé par Gabriel le 24/12/2026, d'après les premiers retours des membres qui testent l'application.
+
+- **Doubles du championnat** : bilan de la phase 1 (paires, joueurs, équipes), puis doubles conseillés pour chaque composition.
+- **Notifications selon le rôle** : le trésorier peut ne garder que celles du bureau ; refus, équipes à compléter, calendrier, rattachements, licences et matériel signalé préviennent ceux qui s'en occupent.
+- **Messagerie complète**, pour se passer de WhatsApp : envoyé, reçu, lu ; réponse à un message ; réactions ; photos ; groupes ; modifier, transférer, rechercher ; envoi repris quand le réseau revient.
+
+Réalisé le 24/12/2026 ; choix, règles à confirmer, mise en service et essais : `docs/plan/19-plan-lot16.md`.
+
 ---
 
 ## 4. Qualité et exploitation (au fil des lots)
@@ -427,6 +437,7 @@ Réalisé le 23/12/2026 ; causes, règles à confirmer, mise en service et essai
 - [x] Messages privés (lot 14) : entre adultes seulement, illisibles par le bureau et l'admin, effacés après un an. → Confirmé par Gabriel, 22/12/2026.
 - [ ] Règles de lecture du lot 13 (`16-plan-lot13.md`, §4) et règles du lot 14 (`17-plan-lot14.md`, §3 : ex æquo, forme, bête noire, chances de gagner) : à confirmer.
 - [ ] Règles du lot 15 (`18-plan-lot15.md`, §3 et §4 : équipes proposées, discussions des matchs) : à confirmer.
+- [ ] Règles du lot 16 (`19-plan-lot16.md`, §2 à §4 : doubles, qui est prévenu de quoi, groupes et messages) : à confirmer.
 - [ ] Joueurs déjà alignés par le prochain adversaire (`FFTT_ADVERSAIRES=1`) : à annoncer un mois avant à la FFTT.
 
 ---
@@ -436,8 +447,8 @@ Réalisé le 23/12/2026 ; causes, règles à confirmer, mise en service et essai
 Ce qui reste à voir avant de tenir la version du club pour finie. À compléter au fil des essais.
 
 - [x] Noms des joueurs en « Prénom NOM » sur toutes les pages de la FFTT (22/12/2026, API 1.17.1).
-- [ ] Essais des lots 10 à 15 sur un téléphone Android : listes dans `17-plan-lot14.md`, §6, et `18-plan-lot15.md`, §6.
-- [ ] Nouvel APK avant d'inviter le club : l'ancien ne permet pas de créer un compte au premier lancement (`18-plan-lot15.md`, §5).
+- [ ] Essais des lots 10 à 16 sur un téléphone Android : listes dans `17-plan-lot14.md`, §6, `18-plan-lot15.md`, §6, et `19-plan-lot16.md`, §6.
+- [x] Nouvel APK avant d'inviter le club : l'ancien ne permettait pas de créer un compte au premier lancement (en ligne le 23/12/2026).
 - [ ] Compte de développeur vérifié par Google, demandé en 2027 pour installer un APK sans parcours spécial (`18-plan-lot15.md`, §5).
 - [x] Analyse vidéo réglée sur de vrais matchs, un jeu de données public : coups, rebonds, fin du point ; environ 85 % d'avis
   justes sur une vidéo nouvelle (22/12/2026, `12-plan-lot9.md`, §6).

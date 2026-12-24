@@ -2,11 +2,11 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux et messages privés : membres, droits, non-lus), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.18.1 |
+| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux, messages privés et groupes : membres, droits, non-lus, lectures), `src/backend/messagerie.py` (messages : réponses, réactions, photos, recherche), `src/backend/salons.py` (groupes des membres), `src/backend/direct.py` (ce qui se passe dans une conversation ouverte), `src/backend/images.py` (photos rattachées), `src/backend/qualites.py` (notifications par rôle), `src/backend/doubles.py` (bilan des doubles et paires conseillées), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
+| **Version** | 1.19.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
-| **Dernière mise à jour** | 23 décembre 2026 (lot 15) |
+| **Dernière mise à jour** | 24 décembre 2026 (lot 16) |
 
 ## Sommaire
 
@@ -19,7 +19,7 @@
 7. [Entraînements, présences et assiduité](#7-entraînements-présences-et-assiduité)
 8. [Championnat par équipes](#8-championnat-par-équipes)
 9. [Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers, tenues, sondages, signalements](#9-vie-du-club--accueil-annonces-agenda-documents-annuaire-dossiers-tenues-sondages-signalements)
-10. [Messagerie : canaux et messages privés](#10-messagerie--canaux-et-messages-privés)
+10. [Messagerie : canaux, messages privés et groupes](#10-messagerie--canaux-messages-privés-et-groupes)
 11. [Tournois internes](#11-tournois-internes)
 12. [Scores en direct](#12-scores-en-direct)
 13. [Correspondance écrans de l'application ↔ routes](#13-correspondance-écrans-de-lapplication--routes)
@@ -103,7 +103,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.18.1", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.19.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 
@@ -115,7 +115,8 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 Club    = { id, nom, numero_affiliation: str|null, ville: str|null, salle_nom: str|null, salle_adresse: str|null }
 Lien    = { id, joueur_id, nom, prenom, lien: "moi"|"enfant", statut: "en_attente"|"valide"|"refuse" }
 Equipe  = { id, nom, numero, capitaine: bool }
-Moi     = { id, email, prenom, nom, role, telephone: str|null, annuaire: bool, prive: bool, doit_changer_mdp: bool,
+Moi     = { id, email, prenom, nom, role, telephone: str|null, annuaire: bool, prive: bool, lecture: bool,
+            doit_changer_mdp: bool,
             club: Club, joueurs: Lien[], equipes: Equipe[] }
 Session = { jeton: str, appareil: str, utilisateur: Moi }
 ```
@@ -131,7 +132,7 @@ Dans `Lien`, `nom` et `prenom` sont ceux du **licencié** rattaché. `equipes` :
 | `POST` | `/auth/inscription` | public | `{"email": "lea@exemple.fr", "mdp": "8 caractères min.", "prenom": "Léa", "nom": "Martin", "code_club": "…", "consentement": true}` | `Session` |
 | `POST` | `/auth/connexion` | public | `{"email": "lea@exemple.fr", "mdp": "…", "appareil"?: "jeton d'appareil"}` | `Session` |
 | `GET` | `/moi` | membre | — | `Moi` |
-| `PATCH` | `/moi` | membre | `{"prenom"?: "…", "nom"?: "…", "telephone"?: "06 12 34 56 78", "annuaire"?: true, "prive"?: true}` | `Moi` |
+| `PATCH` | `/moi` | membre | `{"prenom"?: "…", "nom"?: "…", "telephone"?: "06 12 34 56 78", "annuaire"?: true, "prive"?: true, "lecture"?: true}` | `Moi` |
 | `POST` | `/moi/mdp` | membre | `{"ancien": "…", "nouveau": "8 caractères min."}` | `{"jeton": "…"}` |
 | `POST` | `/moi/deconnexion` | membre | — | `{"jeton": "…"}` |
 | `POST` | `/moi/joueurs` | membre | `{"joueurs": [{"joueur_id": 12, "lien": "moi"}, {"joueur_id": 31, "lien": "enfant"}]}` | `Moi` |
@@ -140,7 +141,7 @@ Dans `Lien`, `nom` et `prenom` sont ceux du **licencié** rattaché. `equipes` :
 | `GET` | `/moi/suivi` | membre | — | `{"saison", "licencies": SuiviLicencie[]}` (§9) |
 | `PUT` | `/moi/droit-image/{joueur_id}` | membre (voir §9) | `{"autorise": true}` | `SuiviLicencie` |
 
-**`PATCH /moi`** (téléphone et annuaire, lot 7) : `telephone` facultatif (espaces en trop retirés, 8 à 21 chiffres, espaces, points ou tirets, `+` en tête ; sinon `400` « Numéro de téléphone invalide. ») ; chaîne vide = numéro effacé, et le compte sort de l'annuaire. `annuaire: true` sans numéro : `400` « Ajoute d'abord ton numéro de téléphone. ». `prive` (lot 14, vrai par défaut) : accepte les messages privés (§10).
+**`PATCH /moi`** (téléphone et annuaire, lot 7) : `telephone` facultatif (espaces en trop retirés, 8 à 21 chiffres, espaces, points ou tirets, `+` en tête ; sinon `400` « Numéro de téléphone invalide. ») ; chaîne vide = numéro effacé, et le compte sort de l'annuaire. `annuaire: true` sans numéro : `400` « Ajoute d'abord ton numéro de téléphone. ». `prive` (lot 14, vrai par défaut) : accepte les messages privés et l'ajout à des groupes (§10). `lecture` (lot 16, vrai par défaut) : confirmations de lecture ; coupées, personne ne voit que le compte a lu un message, et il ne voit plus qui lit les siens.
 
 **`POST /auth/inscription`** — contrôles dans cet ordre :
 
@@ -186,11 +187,11 @@ Le nouveau mot de passe doit suivre la règle du §1 et différer de l'actuel (`
 * licencié déjà rattaché au compte (lien non refusé), ou présent deux fois dans la demande : `409` ;
 * lien `moi` : un seul lien `moi` non refusé par compte (`409`), et `409` « Ce licencié est déjà rattaché à un autre compte. » si un autre compte a déjà un lien `moi` **validé** vers ce licencié ;
 * lien `enfant` : plusieurs parents peuvent demander le même enfant ;
-* statut : `en_attente`, ou directement `valide` si le demandeur est `bureau` ou `admin` ; redemander un lien `refuse` le remet `en_attente`.
+* statut : `en_attente`, ou directement `valide` si le demandeur est `bureau` ou `admin` ; redemander un lien `refuse` le remet `en_attente`. Le bureau est prévenu d'une demande (catégorie `affiliations`, une fois toutes les 10 min par compte), le demandeur de son acceptation.
 
 **`DELETE /moi/joueurs/{lien_id}`** — retire un rattachement du compte (`404` s'il n'appartient pas au compte).
 
-**`DELETE /moi`** (suppression du compte, RGPD) — mauvais mot de passe : `400` ; dernier administrateur actif : `409` « Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte. ». Effets : rattachements, lectures et suivis de canaux, réponses aux événements et directs du compte supprimés, conversations privées et blocages effacés (chez l'autre membre aussi), annonces et messages des canaux anonymisés (`auteur` = « Ancien membre », `auteur_id` = `null`), auteur de ses imports de licenciés mis à `null` (`imports.utilisateur_id`), compte supprimé. Les fiches licenciés (`joueurs`) sont conservées. L'e-mail peut ensuite servir à une nouvelle inscription.
+**`DELETE /moi`** (suppression du compte, RGPD) — mauvais mot de passe : `400` ; dernier administrateur actif : `409` « Tu es le seul administrateur : nomme un autre admin avant de supprimer ton compte. ». Effets : rattachements, lectures et suivis de canaux, réactions, réponses aux événements et directs du compte supprimés, conversations privées et blocages effacés (chez l'autre membre aussi), groupes quittés, annonces et messages des canaux et des groupes anonymisés (`auteur` = « Ancien membre », `auteur_id` = `null`), auteur de ses imports de licenciés mis à `null` (`imports.utilisateur_id`), compte supprimé. Les fiches licenciés (`joueurs`) sont conservées. L'e-mail peut ensuite servir à une nouvelle inscription.
 
 ---
 
@@ -545,6 +546,27 @@ coéquipiers. Une place vide coûte plus que tout le reste, d'abord dans la prem
 pour le brûlage des suivantes. Jamais proposés : indisponible, pas libre à ce moment-là, brûlé, hors des points de la division,
 déjà pris la même journée ou le même jour, au-delà des limites de la 2e journée, des étrangers et des mutés.
 
+### Doubles (lot 16)
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/championnat/doubles` | capitaine, bureau | Pour chaque équipe, les joueurs de sa prochaine rencontre et ses doubles conseillés ; **rien n'est enregistré**. `{saison, phase, feuilles: {jouees, lues}, equipes: [EquipeDoubles], joueurs: [JoueurDouble]}`. `origine` des joueurs : `publiee`, `brouillon`, `proposee` (équipes proposées) ou `depart` (pas de calendrier : équipes de départ de la phase suivante, celle que donne la réponse). `joueurs` : licenciés de compétition à choisir à leur place, avec leurs doubles de la saison. | — |
+| `GET` | `/championnat/doubles/conseil?equipe=&joueurs=&joueurs=` | capitaine, bureau | Les mêmes conseils pour 2 à 6 joueurs au choix : `ConseilDoubles + {joueurs: [JoueurDouble]}`. Joueur en double : `400` ; inactif : `404`. | — |
+
+Une équipe de quatre joue deux doubles et un joueur n'en dispute qu'un (règlements sportifs, I.203.3) : quatre joueurs ne
+donnent que **trois façons** de former les paires, classées par le nombre de doubles qu'elles devraient gagner (`doubles.py`) :
+
+* la force d'une paire est la moyenne des points de ses deux joueurs. Réglé sur les 59 doubles et 464 simples du club en
+  phase 1 de 2026-2027 : ce calcul désigne le vainqueur de trois doubles sur quatre ;
+* l'**entente** la corrige : manches gagnées ensemble au-delà, ou en deçà, de ce qu'annonçaient les points (l'effet reste
+  mesuré tant que la paire a peu joué) ;
+* les adversaires sont les paires déjà rencontrées cette saison dans la division ; sans elles, une équipe du même niveau.
+
+`raison` dit ce qui distingue le premier choix du suivant : `equilibre` ou `forte` (niveaux), `entente` (résultats ensemble),
+`habitude` (chances égales : les paires qui ont le plus joué ensemble), `serre` (chances égales : au capitaine de choisir selon
+le style de chacun). `/championnat/prevision` donne aussi la meilleure façon (`doubles`) de chaque rencontre et de chaque équipe
+de départ. Le bilan public est au §15.
+
 ### Composition, convocations, contrôles
 
 | Méthode | Route | Rôle | Description | Corps |
@@ -554,7 +576,7 @@ déjà pris la même journée ou le même jour, au-delà des limites de la 2e jo
 | `POST` | `/rencontres/{id}/controle` | capitaine, bureau | Avertissements d'une composition envisagée, sans rien enregistrer : `{alertes: [Alerte]}`. | `{"joueurs": [3, 8, 12, 5]}` |
 | `PUT` | `/rencontres/{id}/composition` | capitaine, bureau | Composition dans l'ordre (`nb_joueurs` au plus, `400` ; doublon `400` ; licencié inactif `404` ; rencontre jouée `409`). `publier` ou composition déjà publiée : les joueurs ajoutés reçoivent leur convocation, les joueurs retirés (sauf ceux qui avaient décliné) sont prévenus ; une réponse déjà donnée est gardée. Rencontre passée : personne n'est prévenu. Réponse : `RencontreDetail` + `alertes`. | `{"joueurs": [3, 8, 12, 5], "publier": true}` |
 | `GET` | `/rencontres/{id}/feuille` | capitaine, bureau | Feuille de la rencontre à remplir (lot 14, `feuille.py`) : `{"nom": "feuille-j3-ouroux1.xlsx", "contenu": base64}`. Équipes, joueurs de la composition enregistrée (refus écartés), ordre des parties de la formule de l'équipe (règlements sportifs, I.203 : 2, 3, 4 ou 6 joueurs ; 14 ou 18 parties à 4 d'après les rencontres déjà jouées dans la poule), score calculé dans le classeur. Numéros de licence écrits pour le bureau seulement ; ni points ni classement de la FFTT. | — |
-| `POST` | `/rencontres/{id}/reponse` | membre (soi, ses enfants convoqués), capitaine, bureau | `confirme` ou `decline` ; un refus prévient le capitaine (« Refus : Ouroux 1 »). Pas de convocation publiée ou rencontre jouée : `409` ; joueur non convoqué : `404`. | `{"joueur_id": 8, "statut": "decline"}` |
+| `POST` | `/rencontres/{id}/reponse` | membre (soi, ses enfants convoqués), capitaine, bureau | `confirme` ou `decline` ; un refus prévient le capitaine et le bureau (« Refus : Ouroux 1 »). Pas de convocation publiée ou rencontre jouée : `409` ; joueur non convoqué : `404`. | `{"joueur_id": 8, "statut": "decline"}` |
 
 **Contrôles réglementaires** (`championnat.py`, règles validées par Gabriel, JA1, le 12/11/2026, d'après les règlements FFTT
 2025) : toujours des avertissements, jamais un blocage. `Alerte = {code, niveau: "alerte"|"info", joueur_id|null, message}`.
@@ -654,9 +676,15 @@ Ouverture       = { numero, motif: null|"licence"|"brulage"|"meme_poule"|"points
                   // motif null : il peut y jouer ; apres : équipe où une rencontre de plus avec elle le brûlerait
 Prevision       = { saison, phase, mode, garder, seuil, equipes: [Equipe + gere],
                     journees: [{ journee, date, rencontres: [Rencontre + { gardee: null|"brouillon"|"publiee", gere,
-                      joueurs: [{joueur_id, prenom, nom, sexe, points, equipe, dispo, voiture, brule}], manque, remplacants, alertes }] }],
+                      joueurs: [{joueur_id, prenom, nom, sexe, points, equipe, dispo, voiture, brule}], doubles: [[id, id]], manque,
+                      remplacants, alertes }] }],
                     joueurs: [{joueur_id, prenom, nom, points, championnat, equipe, joues, brule_en, brule_fin, plan: {journée: équipe}}],
-                    types: [{equipe_id, titulaires, remplacants}], types_pour: {saison, phase}|null }
+                    types: [{equipe_id, titulaires, doubles, remplacants}], types_pour: {saison, phase}|null }
+EquipeDoubles   = Equipe + ConseilDoubles + { gere: bool, rencontre: Rencontre|null, origine: "publiee"|"brouillon"|"proposee"|"depart"|null, joueurs: [id] }
+ConseilDoubles  = { choix: [{ gagnes: float, paires: [{ joueurs: [id, id], chance: int (%), victoires, defaites, manches_g, manches_p,
+                      attendues: float }] }] (3 au plus, le meilleur d'abord), raison: "equilibre"|"forte"|"entente"|"habitude"|"serre"|null,
+                    adversaires: { points: int, paires: int, division }|null }   // attendues : manches qu'annonçaient les points
+JoueurDouble    = { joueur_id, prenom, nom, sexe, points, victoires, defaites }   // doubles de la saison, tous partenaires
 Convocation     = Rencontre + { equipe: nom, mes: [{joueur_id, prenom, statut: "convoque"|"confirme"|"decline"}] }
 RencontreDetail = Rencontre + { adresse, compte_rendu, equipe: Equipe, gere: bool, bureau: bool,
                     juge_arbitre: {joueur_id, nom}|null, compo: [{joueur_id, prenom, nom, points, position, statut?}],
@@ -670,9 +698,11 @@ RencontreDetail = Rencontre + { adresse, compte_rendu, equipe: Equipe, gere: boo
 
 **Notifications** (catégorie `championnat`, activée par défaut ; jamais de nom complet) : convocation (« Convocation :
 Ouroux 1 », « J3 contre TT Mâcon 2 (domicile), sam. 21/11 à 17:00. Confirme dans l'app. »), retrait de la composition,
-refus (au capitaine), rencontre modifiée ou reportée (aux convoqués), et par la tâche quotidienne : dispos à donner à J-7 puis
-J-3 (joueurs attendus sans réponse pour la journée), rappel la veille (convoqués et capitaine). Lien :
-`/rencontre/{id}` ou `/dispos`.
+rencontre modifiée ou reportée (aux convoqués), et par la tâche quotidienne : dispos à donner à J-7 puis
+J-3 (joueurs attendus sans réponse pour la journée), rappel la veille (convoqués et capitaine). Catégorie `organisation`
+(lot 16, capitaine de l'équipe et bureau) : refus, calendrier de la FFTT publié ou modifié, équipes à compléter à J-2 (composition
+à publier, joueur manquant ; une fois par journée, jamais pour une équipe qui n'a encore publié aucune composition). Lien :
+`/rencontre/{id}`, `/equipes` ou `/dispos`.
 
 ---
 
@@ -796,14 +826,14 @@ Sondage = { id, question, multiple, anonyme, cloture: "AAAA-MM-JJTHH:MM"|null, o
 | `POST` | `/sondages/{id}/cloture` | auteur, bureau, admin | Clôt à la main (`409` si déjà clos). | — |
 | `DELETE` | `/sondages/{id}` | auteur, bureau, admin | Supprime le sondage, ses choix et ses votes. | — |
 
-### Photos des annonces et des rencontres
+### Photos des annonces, des rencontres et des conversations
 
 Stockées chez Cloudinary (`nuage.py`, variable Render `CLOUDINARY_URL`), en accès « authenticated » : l'API ne renvoie que des liens signés. `Photo = { id, mini (carrée 480 px), url (1600 px au plus), largeur, hauteur, retirer }`. Les annonces de `GET /vestiaire` ont `photos: Photo[]` ; `GET /rencontres/{id}` a `photos`, `photos_ajout` (puis-je en ajouter) et, si oui, `sans_accord` (« Prénom NOM » des joueurs de la composition sans droit à l'image).
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/photos` | annonce : son auteur, bureau ; rencontre : joueurs de la composition (leurs comptes), capitaine, bureau | Formulaire multipart. JPEG, PNG, WebP ou HEIC (`415` sinon), 10 Mo au plus (`413`), 4 par annonce et 30 par rencontre (`409`). `accord` doit valoir vrai : l'auteur confirme le droit à l'image des personnes reconnaissables (`400` sinon). Stockage non configuré : `503` ; Cloudinary injoignable : `502`, rien d'enregistré. L'image reste en mémoire, jamais écrite sur le disque du serveur : un envoi à la fois par compte, 3 sur le serveur (`429` immédiat avec `Retry-After: 3` ; l'application attend puis renvoie la même photo, une minute au plus) ; un envoi qui n'avance plus assez est arrêté (`408` après 30 s sans octet reçu, sous 0,1 Mbit/s en moyenne, ou après 2 minutes sur la dernière place libre du serveur ; §1, « Protections communes »). Débit : 60 photos d'affilée, puis 2 par minute. | `fichier`, `cible` (`post`/`rencontre`), `cible_id`, `accord` |
-| `DELETE` | `/photos/{id}` | auteur, bureau, admin | Retire la photo (référence et fichier). | — |
+| `POST` | `/photos` | annonce : son auteur, bureau ; rencontre : joueurs de la composition (leurs comptes), capitaine, bureau ; conversation : qui peut y écrire | Formulaire multipart. JPEG, PNG, WebP ou HEIC (`415` sinon), 10 Mo au plus (`413`), 4 par annonce et 30 par rencontre (`409`). `accord` doit valoir vrai : l'auteur confirme le droit à l'image des personnes reconnaissables (`400` sinon). Stockage non configuré : `503` ; Cloudinary injoignable : `502`, rien d'enregistré. L'image reste en mémoire, jamais écrite sur le disque du serveur : un envoi à la fois par compte, 3 sur le serveur (`429` immédiat avec `Retry-After: 3` ; l'application attend puis renvoie la même photo, une minute au plus) ; un envoi qui n'avance plus assez est arrêté (`408` après 30 s sans octet reçu, sous 0,1 Mbit/s en moyenne, ou après 2 minutes sur la dernière place libre du serveur ; §1, « Protections communes »). Débit : 60 photos d'affilée, puis 2 par minute. `cible=canal` (lot 16) : la photo devient un message de la conversation, avec sa légende (`legende`), la réponse à un message (`reponse_a`) et la clé de l'envoi (`cle`, §10) ; réponse `{"id"}` du message. | `fichier`, `cible` (`post`/`rencontre`/`canal`), `cible_id`, `accord`, `legende`?, `reponse_a`?, `cle`? |
+| `DELETE` | `/photos/{id}` | auteur, bureau, admin | Retire la photo d'une annonce ou d'une rencontre (référence et fichier). Celle d'une conversation s'en va avec son message ; transférée, son fichier reste tant qu'un message la montre. | — |
 | `GET` | `/droit-image/sans-accord` | entraineur | Licenciés actifs sans autorisation : `[{"joueur_id", "prenom", "nom", "categorie", "refus"}]` (`refus` : non explicite ; sinon pas de réponse). | — |
 
 ### Salle aujourd'hui
@@ -819,7 +849,7 @@ Un porteur de clé (désigné par le bureau) indique que la salle est ouverte, o
 
 ### Signalements du matériel et de la salle
 
-Tout membre signale ; l'encadrement suit le traitement. Ni prêt de matériel ni créneaux de salle (décision de Gabriel du 12/11/2026 : la salle est ouverte à tous).
+Tout membre signale ; l'encadrement est prévenu (catégorie `materiel`, lot 16 : l'objet, jamais le détail) et suit le traitement. Ni prêt de matériel ni créneaux de salle (décision de Gabriel du 12/11/2026 : la salle est ouverte à tous).
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
@@ -830,30 +860,59 @@ Tout membre signale ; l'encadrement suit le traitement. Ni prêt de matériel ni
 
 ---
 
-## 10. Messagerie : canaux et messages privés
+## 10. Messagerie : canaux, messages privés et groupes
 
 Canaux (décisions de Gabriel du 12/11/2026) : **Général** (tout le club), **un par équipe** de la phase en cours (comptes rattachés aux joueurs de l'effectif, capitaine, bureau et admin ; il garde ses messages d'une phase à l'autre), **Parents des jeunes** (comptes rattachés à un mineur actif, encadrement), **Entraîneurs** (entraîneurs, bureau, admin), **Bureau** (bureau, admin). Chacun écrit dans les canaux qu'il voit ; un canal invisible répond `404` « Canal introuvable. ». Épingler : l'encadrement, et le capitaine dans le canal de son équipe. Supprimer un message : son auteur, le bureau et l'admin.
+
+S'y ajoutent les discussions des matchs, les messages privés et les groupes (plus bas). Une conversation, quel que soit son type, se lit et s'écrit par les mêmes routes `/canaux/{id}/…`.
 
 ```text
 Canal   = { id, code, type: "general"|"equipe"|"parents"|"entraineurs"|"bureau"|"match"|"journee", nom, non_lus, suivi: bool, epingler: bool,
             dernier: { id, auteur, contenu (120 caractères), date }|null,
             match?: { rencontre_id: id|null, journee, date, heure } }            // discussions des matchs
 Prive   = Canal (type "prive", nom = l'autre membre) + { autre: id du compte, ouvert: bool, bloque: bool }
+Salon   = Canal (type "salon") + { membres: int, gere: bool }                    // groupe créé par un membre
 Message = { id, canal_id, auteur, auteur_id, contenu, date, mentions: [id], epingle: bool }
+          // et, seulement s'ils ont quelque chose à dire (lot 16) :
+          + { reponse: { id, auteur|null (supprimé), auteur_id, contenu (120 caractères), photo: lien|null },
+              reactions: [{ emoji, n, moi: bool }], photo: Photo (§9), muet: true (photo sans texte : contenu vaut « 📷 Photo »),
+              modifie: true, transfere: true, systeme: true (changement d'un groupe, sans auteur),
+              etat: { lus, recus, sur } }                                         // mes messages seulement
 ```
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/canaux?matchs=` | membre | Mes canaux, dans l'ordre : Général, équipes, Parents des jeunes, Entraîneurs, Bureau. `non_lus` : messages des autres après mon dernier lu (sans lecture : depuis la création du compte). `matchs=true` : d'abord les discussions des matchs (ci-dessous) ; sans lui, les versions précédentes de l'app ne reçoivent aucun type nouveau. | — |
-| `GET` | `/canaux/{id}/messages` | membre du canal | `{"canal": {id, code, type, nom, suivi, epingler, moderer}, "messages": Message[], "epingles": Message[], "plus": bool}` : les 50 derniers messages (du plus ancien au plus récent), `?avant={id}` pour la page précédente ; jusqu'à 10 messages épinglés. La dernière page marque le canal lu. | — |
-| `POST` | `/canaux/{id}/messages` | membre du canal | Envoie un message (1 à 2 000 caractères, espaces autour retirés). **Auteur et club viennent du compte**. `mentions` : membres actifs du canal (10 au plus, soi exclu). | `{"contenu": "RDV 13 h 30 @Léa Dupont", "mentions"?: [12]}` |
-| `GET` | `/canaux/{id}/membres` | membre du canal | `[{"id", "prenom", "nom"}]`, pour proposer les mentions. | — |
-| `PUT` | `/canaux/{id}/suivi` | membre du canal | Notifications de ce canal ou non (booléen strict). | `{"suivi": false}` |
-| `POST` | `/messages/{id}/epingle` | encadrement ; capitaine (son équipe) | Épingle ou retire l'épingle (`403` « Action réservée : encadrement, ou capitaine de l'équipe. »). | `{"epingle": true}` |
-| `DELETE` | `/messages/{id}` | auteur, bureau, admin | Supprime le message (`403` « Action réservée : auteur du message, bureau ou admin. »). Personne n'est prévenu. | — |
+| `GET` | `/canaux?matchs=` | membre | Mes canaux, dans l'ordre : Général, équipes, Parents des jeunes, Entraîneurs, Bureau. `non_lus` : messages des autres après mon dernier lu (sans lecture : depuis la création du compte). `matchs=true` : d'abord les discussions des matchs (ci-dessous) ; sans lui, les versions précédentes de l'app ne reçoivent aucun type nouveau. Messages privés et groupes : `GET /prives`. | — |
+| `GET` | `/canaux/{id}/messages` | membre du canal | `{"canal": {id, code, type, nom, suivi, epingler, moderer, photos: bool}, "messages": Message[], "epingles": Message[], "plus": bool, "vu": id|null, "version": str, "ecrivent": [prénom]}` : les 50 derniers messages (du plus ancien au plus récent), `?avant={id}` pour la page précédente (`&jusqua={id}` : remonte d'un coup jusqu'à ce message, 500 au plus) ; jusqu'à 10 messages épinglés. La dernière page marque le canal lu ; `vu` : dernier message lu avant elle. | — |
+| `GET` | `/canaux/{id}/messages?si={version}` | membre du canal | Conversation ouverte, redemandée toutes les 2 s : tant que rien n'a changé depuis cette version, `{"inchange": true, "version", "ecrivent"}`, sans lire la base. Version vide à la première lecture. | — |
+| `POST` | `/canaux/{id}/messages` | membre du canal | Envoie un message (1 à 2 000 caractères, espaces autour retirés). **Auteur et club viennent du compte**. `mentions` : membres actifs du canal (10 au plus, soi exclu). `reponse_a` : message de la même conversation (`400` sinon). `cle` (8 à 64 caractères) : identifiant donné par l'application ; le même envoi, répété après une coupure, ne compte qu'une fois. Réponse : `{"status", "id"}`. | `{"contenu": "RDV 13 h 30 @Léa Dupont", "mentions"?: [12], "reponse_a"?: 87, "cle"?: "m3x9k2-q7f0a1b2"}` |
+| `POST` | `/photos` (`cible=canal`) | membre du canal | Une photo devient un message, avec sa légende (§9). | `multipart/form-data` |
+| `POST` | `/canaux/{id}/ecrit` | membre du canal | « … écrit » chez les autres pendant 7 s (`204`). `version` : celle de sa dernière lecture, qui prouve qu'il voit le canal. Rien n'est enregistré. | `{"version": "…"}` |
+| `GET` | `/canaux/{id}/membres` | membre du canal | `[{"id", "prenom", "nom"}]`, pour proposer les mentions ; dans un groupe, `gere`. | — |
+| `GET` | `/canaux/{id}/photos` | membre du canal | Photos de la conversation, la plus récente d'abord (60 au plus). | — |
+| `PUT` | `/canaux/{id}/suivi` | membre du canal | Notifications de cette conversation ou non (booléen strict). | `{"suivi": false}` |
+| `GET` | `/messages/recherche?q=&canal=` | membre | Messages qui contiennent tous les mots (2 à 80 caractères ; accents et majuscules ignorés), dans mes conversations ou une seule : 40 au plus, les plus récents d'abord, parmi les 6 000 derniers. `Message` réduit au passage trouvé, avec `canal: {id, nom, type}`. | — |
+| `GET` | `/messages/{id}/lectures` | auteur | Qui a lu mon message, qui l'a reçu sans l'ouvrir, et les autres : `{"lus", "recus", "envoyes"}`, listes de membres (`403` pour un autre que l'auteur). | — |
+| `PATCH` | `/messages/{id}` | auteur | Corrige un message dans le quart d'heure qui suit l'envoi (`409` ensuite) ; il porte alors la mention « modifié ». Personne n'est prévenu. | `{"contenu": "…", "mentions"?: [12]}` |
+| `POST` | `/messages/{id}/transfert` | membre du canal | Copie le message, texte et photo, dans 1 à 5 de mes conversations, avec la mention « transféré ». | `{"canaux": [4, 12]}` |
+| `GET` | `/messages/{id}/reactions` | membre du canal | Qui a réagi, et comment : `[{"emoji", "id", "prenom", "nom"}]`. | — |
+| `PUT` | `/messages/{id}/reaction` | membre du canal | Un emoji par personne et par message, parmi 24 (`messagerie.REACTIONS`) : le nouveau remplace l'ancien. Réponse `{"reactions"}`. Personne n'est notifié. | `{"emoji": "👍"}` |
+| `DELETE` | `/messages/{id}/reaction` | membre du canal | Retire ma réaction. | — |
+| `POST` | `/messages/{id}/epingle` | encadrement ; capitaine (son équipe) ; qui gère le groupe | Épingle ou retire l'épingle (`403` « Action réservée : encadrement, ou capitaine de l'équipe. »). | `{"epingle": true}` |
+| `DELETE` | `/messages/{id}` | auteur ; bureau et admin (canaux du club) ; qui gère le groupe | Supprime le message, ses réactions et sa photo (`403` « Action réservée : auteur du message, bureau ou admin. »). Personne n'est prévenu. | — |
 | `POST` | `/chat` | membre | Versions précédentes de l'application : envoie dans **Général**. Réponse `{"status": "envoyé"}`. | comme ci-dessus |
 | `GET` | `/chat` | membre | Les 50 derniers messages de Général (`[{"id", "club_id", "auteur", "auteur_id", "contenu", "date", "mentions"}]`), qui sont ensuite lus. | — |
 | `GET` | `/chat/membres` | membre | Comptes actifs du club (membres de Général). | — |
+
+**Envoyé, reçu, lu (lot 16).** « Reçu » : l'application du destinataire s'est ouverte, ou a demandé ses conversations, depuis
+l'envoi (`utilisateurs.messages_recus`) ; « lu » : il a ouvert la conversation. On ne compte que ceux que le canal concerne : dans
+le canal d'une équipe, ses joueurs, leurs parents et le capitaine, pas le bureau qui peut tout lire ; un compte créé après le
+message n'en est pas un destinataire. Un message lu n'apparaît que « reçu » quand l'auteur ou le lecteur a coupé les
+confirmations de lecture (`PATCH /moi`, `lecture`).
+
+**En direct** (`direct.py`) : version de chaque conversation, qui écrit et qui regarde sont en mémoire du serveur, jamais en
+base ; après un redémarrage, chacun relit tout une fois. L'application relit tout, contrôle d'accès compris, une fois sur dix
+(20 s) ; au bout de 60 s sans cela, le serveur l'exige : un membre retiré d'un canal n'en apprend plus rien.
 
 ### Discussions des matchs (lot 15)
 
@@ -867,11 +926,9 @@ encadrement et capitaine. Rencontre supprimée : sa discussion aussi. Messages e
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/rencontres/{id}/discussions` | membre | Discussion de la rencontre puis de sa journée, à toute date, si elles me concernent (`[]` sinon). | — |
 
-Lecture, envoi, suivi, mentions et épingles passent par les routes `/canaux/{id}/…` ci-dessus.
-
 ### Messages privés (lot 14)
 
-Une conversation est un canal à deux membres : lecture, envoi, suivi et suppression passent par les routes `/canaux/{id}/…` ci-dessus (`GET /canaux` ne la montre pas). Règles (`canaux.py`) :
+Une conversation est un canal à deux membres (`GET /canaux` ne la montre pas). Règles (`canaux.py`) :
 
 * **Entre adultes seulement** : une licence d'adulte à son nom ; à défaut, être parent rattaché d'un licencié ou encadrer le club. Un jeune, ou un compte dont l'âge n'est pas connu, n'écrit ni ne reçoit de message privé : on lui écrit dans les canaux, ou à ses parents.
 * **Personne d'autre ne lit** la conversation, pas même un admin : ni modération, ni épingle, ni mention, ni sauvegarde. Chacun supprime ses propres messages.
@@ -880,7 +937,7 @@ Une conversation est un canal à deux membres : lecture, envoi, suivi et suppres
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/prives` | membre | `{"disponible": bool (adulte), "actif": bool (réglage du compte), "conversations": Prive[]}` : celles qui ont au moins un message, la plus récente d'abord. | — |
+| `GET` | `/prives` | membre | `{"disponible": bool (adulte), "actif": bool (réglage du compte), "conversations": Prive[], "salons": Salon[]}` : conversations qui ont au moins un message, et mes groupes, les plus récents d'abord. | — |
 | `GET` | `/prives/contacts` | membre | Membres à qui écrire : `[{"id", "prenom", "nom", "role"}]`. | — |
 | `GET` | `/prives/blocages` | membre | Membres que j'ai bloqués : `[{"id", "prenom", "nom"}]`. | — |
 | `POST` | `/prives/{compte_id}` | membre | Ouvre ma conversation avec ce membre : `{"id": canal}`. `403` « Les messages privés sont réservés aux adultes du club. » ; `404` « Ce membre ne reçoit pas de message privé de ta part. » (mineur, réglage coupé, blocage : la raison n'est pas dite). | — |
@@ -888,9 +945,34 @@ Une conversation est un canal à deux membres : lecture, envoi, suivi et suppres
 
 `GET /canaux/{id}/messages` ajoute `autre`, `ouvert` et `bloque` au canal d'une conversation ; écrire dans une conversation fermée répond `403` « Cette conversation est fermée : tu ne peux pas y écrire. ».
 
+### Groupes (lot 16)
+
+Une conversation à plusieurs, créée par un membre. « Salon » dans l'API : les « groupes » y sont ceux de l'entraînement (§7).
+
+* **Entre adultes**, comme les messages privés : on n'ajoute que les membres à qui l'on peut écrire en privé (`404` sinon).
+* **Seuls ses membres** le voient, ni le bureau ni l'admin ; absent de la sauvegarde. Un nouveau membre ne voit que ce qui s'écrit depuis son arrivée.
+* Qui le crée le **gère** (renommer, ajouter, retirer, épingler, supprimer un message ou le groupe), et peut confier ce rôle à d'autres. Il en reste toujours au moins un ; s'il part, c'est le plus ancien membre.
+* Chaque changement s'écrit dans la conversation (« Loïc G. a ajouté Karim B. », message `systeme`).
+* Messages **effacés après un an** ; le groupe, avec son dernier membre.
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/salons` | adulte du club | Crée un groupe : `{"id": canal}`. Nom de 1 à 60 caractères, 100 membres au plus. Ceux qu'on y met sont notifiés. `403` : réservé aux adultes, ou messages privés coupés dans ses réglages. | `{"nom": "Repas de fin d'année", "membres": [12, 31]}` |
+| `PATCH` | `/salons/{id}` | qui le gère | Renomme. | `{"nom": "…"}` |
+| `POST` | `/salons/{id}/membres` | qui le gère | Ajoute des membres (`409` au-delà de 100). | `{"membres": [44]}` |
+| `PUT` | `/salons/{id}/membres/{compte_id}` | qui le gère | Confie ou retire la gestion (`409` s'il ne reste plus personne). | `{"gere": true}` |
+| `DELETE` | `/salons/{id}/membres/{compte_id}` | soi ; qui le gère | Quitter le groupe, ou en retirer un membre. | — |
+| `DELETE` | `/salons/{id}` | qui le gère | Efface le groupe, ses messages et ses photos, pour tous. | — |
+
+`GET /canaux/{id}/messages` ajoute `gere` et `membres` (leur nombre) au canal d'un groupe. Une version précédente de l'application, qui lit sans `si` et ne connaît pas ce type de canal, reçoit `426` « Mets l'application à jour pour ouvrir ce groupe : ferme-la, puis rouvre-la. ».
+
 ### Notifications
 
-Jamais le texte du message : titre = nom du canal (« Message privé » pour une conversation), lien `/canal/{id}`. Les mentionnés d'abord (catégorie `mentions`, coupée par défaut ; au plus 1 toutes les 2 min par couple auteur-destinataire, 30 par heure et par auteur), puis les **abonnés** du canal : membres qui le suivent (par défaut tous les canaux sauf Général) et dont la catégorie « Canaux suivis et messages privés » est active (par défaut, depuis le lot 7) ; au plus 1 notification toutes les 10 min par personne **et par canal** (tag `canal-{id}`). L'application interroge un canal ouvert toutes les 2 s (`POLL.chat`) et la liste des canaux toutes les 10 s (`POLL.canaux`).
+Jamais le texte du message : titre = nom de la conversation (« Message privé » pour un message privé), lien `/canal/{id}`. Dans l'ordre : l'auteur du message auquel on répond (« Loïc G. t'a répondu ») et les mentionnés (catégorie `mentions`, coupée par défaut ; au plus 1 toutes les 2 min par couple auteur-destinataire, 30 par heure et par auteur), puis ceux qui **suivent** la conversation (catégorie `messages` pour les canaux, `prives` pour les messages privés et les groupes, actives par défaut).
+
+* **Suivi par défaut** (sans choix du membre) : ses messages privés et ses groupes, les canaux qui le concernent (ceux de ses équipes et de ses rôles, tant qu'il ne les a pas coupés, §14), jamais Général. Le bureau lit les canaux de toutes les équipes sans en être notifié (lot 16).
+* **Une notification par conversation** tant qu'elle n'est pas lue, puis une toutes les 10 min au plus (tag `canal-{id}`) ; aucune à qui a la conversation à l'écran.
+* L'application interroge un canal ouvert toutes les 2 s (`POLL.chat`) et la liste des conversations toutes les 10 s (`POLL.canaux`), seulement au premier plan. Lire une conversation retire sa notification du téléphone.
 
 ---
 
@@ -970,7 +1052,7 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Bienvenue, Me connecter, Créer mon compte, et session | `useAcces`, `useSession` | `POST /auth/connexion`, `POST /auth/inscription`, `GET /moi` |
 | « Qui es-tu ? » et Mon compte (identité, téléphone et annuaire, droit à l'image, dossier) | `useCompte`, `useSuivi` | `GET /joueurs`, `POST /moi/joueurs`, `DELETE /moi/joueurs/{id}`, `PATCH /moi`, `DELETE /moi`, `GET /moi/suivi`, `PUT /moi/droit-image/{id}` |
 | Changement de mot de passe | `useMdp` | `POST /moi/mdp` |
-| Menu et Réglages (notifications, compte et sécurité, messages privés, vibrations, version et mise à jour) | `useNotifs`, `usePrives`, `useMaj` | `GET`/`PUT /moi/notifications…`, `PATCH /moi`, `POST /moi/deconnexion` ; mise à jour : `expo-updates` sur Android, rechargement de la page sur le web |
+| Menu et Réglages (notifications par rôle, par sujet et par canal, confirmations de lecture, messages privés, compte et sécurité, vibrations, version et mise à jour) | `useNotifs`, `usePrives`, `useMaj` | `GET /moi/notifications/roles`, `PUT /moi/notifications/roles/{code}`, `PUT /moi/notifications/{categorie}`, `PUT /canaux/{id}/suivi`, `PATCH /moi`, `POST /moi/deconnexion` ; mise à jour : `expo-updates` sur Android, rechargement de la page sur le web |
 | Menu → Administration (Liens, Membres, Club) | `useAdmin` | `GET/PATCH /admin/utilisateurs…`, `POST …/mdp-temporaire`, `GET /admin/rattachements`, `POST …/valider`, `GET/PUT /admin/club`, `POST /admin/club/code`, `POST /admin/sauvegarde` |
 | Menu → Administration → Licenciés (liste, import, ajout, modification) | `useLicencies`, `useImport` | `GET /admin/licencies`, `POST /admin/licencies/import`, `POST /admin/licencies`, `PATCH /admin/licencies/{id}` |
 | Accueil (à toi de jouer, prochaine rencontre et ma réponse, nos équipes, mes points, critérium, non-lus) | `useAccueil`, `useEquipes` | `GET /accueil`, `PUT /dispos`, `POST /rencontres/{id}/reponse` |
@@ -983,13 +1065,13 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Fiche joueur | `useFiche` | `GET /joueurs/{id}` |
 | Joueurs du club, fiche FFTT, « Prévoir un match », club en chiffres (pages publiques `/public/joueurs`, `/public/joueur/{id}`, `/public/duel?a=&b=`, `/public/club`, sans compte) | `useStats`, `useFiche` | `GET /public/joueurs`, `GET /public/joueurs/{id}`, `GET /public/duel` (et `GET /face-a-face` pour un membre connecté), `GET /public/club` |
 | Critérium fédéral (pages publiques `/public/criterium`, `/public/criterium/{tableau}`, `/public/criterium/division/{id}`) | `useFiche` | `GET /public/criterium`, `GET /public/criterium/{tableau}`, `GET /public/criterium/divisions/{id}` |
-| Équipes du club, poule, feuille de match, prochain adversaire, bilans individuels (pages publiques `/public/equipes`, `/public/equipe/{cle}`, `/public/rencontre/{renc}?e={cle}`, `/public/adversaire/{cle}?j=`, `/public/bilan`, sans compte) | `useFiche` | `GET /public/equipes`, `GET /public/equipes/{cle}`, `GET /public/equipes/{cle}/rencontres/{renc}`, `GET /public/equipes/{cle}/adversaire/{journee}`, `GET /public/equipes/bilan` |
+| Équipes du club, poule, feuille de match, prochain adversaire, bilan individuel et bilan des doubles (pages publiques `/public/equipes`, `/public/equipe/{cle}`, `/public/rencontre/{renc}?e={cle}`, `/public/adversaire/{cle}?j=`, `/public/bilan`, `/public/doubles`, sans compte) | `useFiche` | `GET /public/equipes`, `GET /public/equipes/{cle}`, `GET /public/equipes/{cle}/rencontres/{renc}`, `GET /public/equipes/{cle}/adversaire/{journee}`, `GET /public/equipes/bilan`, `GET /public/equipes/doubles` |
 | Menu → Administration → Club : « Données de la FFTT » (interrupteur, état, actualisation) | `useAdmin` | `GET`/`PUT /admin/fftt`, `POST /admin/fftt/actualiser` |
 | Équipes (onglet), équipe, rencontre, composition du capitaine, mes disponibilités, carte de l'accueil | `useEquipes` | `GET /championnat`, `GET /equipes/{id}`, `GET /rencontres/{id}`, `GET …/candidats`, `GET …/suggestion` (« Proposer une composition »), `POST …/controle`, `PUT …/composition`, `POST …/reponse`, `PUT`/`DELETE …/resultat`, `GET …/feuille` (« Télécharger la feuille à remplir »), `PUT /equipes/{id}/rang`, `PATCH /rencontres/{id}`, covoiturage, `GET`/`PUT /dispos`, `GET /championnat/brulage` |
-| Équipes → « Préparer les équipes » (capitaines, bureau) : Équipes proposées, Qui est disponible ?, Brûlage | `useEquipes` | `GET /championnat/prevision`, `POST …/brouillons`, `GET /championnat/dispos`, `PUT /dispos`, `POST /championnat/dispos/relance`, `GET /championnat/brulage` |
+| Équipes → « Préparer les équipes » (capitaines, bureau) : Équipes proposées, Qui est disponible ?, Doubles conseillés, Brûlage | `useEquipes` | `GET /championnat/prevision`, `GET /championnat/doubles`, `GET /championnat/doubles/conseil`, `POST …/brouillons`, `GET /championnat/dispos`, `PUT /dispos`, `POST /championnat/dispos/relance`, `GET /championnat/brulage` |
 | Menu → Championnat (bureau) : équipes, calendrier, règles, officiels, statuts | `useEquipes`, `usePlayers` | `/equipes…`, `/rencontres`, `POST /championnat/import`, `POST /championnat/fftt` (« Mettre à jour depuis la FFTT »), `POST /championnat/copie`, `GET /championnat/comptes`, `/championnat/regles`, `/championnat/joueurs…`, `/officiels…`, `GET /joueurs` |
 | Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` (dont `POST /tournois/invite`) sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
-| Discussion (matchs, canaux, un canal), messages privés | `useCanaux`, `usePrives` | `GET /canaux?matchs=true`, `GET /rencontres/{id}/discussions`, `GET`/`POST /canaux/{id}/messages`, `GET /canaux/{id}/membres`, `PUT /canaux/{id}/suivi`, `POST /messages/{id}/epingle`, `DELETE /messages/{id}`, `/prives…` |
+| Discussion (matchs, canaux, messages privés, groupes), une conversation et ses infos | `useConversations`, `useConversation`, `useCanaux`, `usePrives`, `useSalons` | `GET /canaux?matchs=true`, `GET /rencontres/{id}/discussions`, `/canaux/{id}/…` (messages, écrit, membres, photos, suivi), `/messages/{id}…` (modifier, transférer, réagir, lectures, épingler, supprimer), `GET /messages/recherche`, `POST /photos`, `/prives…`, `/salons…` |
 | Menu → Annuaire, Documents du club | `useDocs` | `GET /annuaire`, `GET/POST/PATCH/DELETE /documents…` |
 | Photos (composition d'une annonce, page d'une rencontre, visionneuse), carte « Salle aujourd'hui », porteurs de clé | `usePhotos` | `POST /photos`, `DELETE /photos/{id}`, `GET /droit-image/sans-accord`, `GET/POST/DELETE /salle`, `PUT /salle/porteurs/{id}`, `GET /chat/membres` |
 | Menu → Tenues (galerie du club, mes créations gardées sur l'appareil, studio où la tenue tourne), Sondages, Matériel et salle | `useVie`, `useCreations` (sans appel) | `GET/POST/PATCH/DELETE /tenues…`, `GET/POST /sondages`, `PUT /sondages/{id}/vote`, `POST …/cloture`, `DELETE /sondages/{id}`, `GET/POST /signalements`, `PATCH`/`DELETE /signalements/{id}` |
@@ -1003,19 +1085,41 @@ Toutes ces routes, sauf `GET /`, `/auth/*` et `/public/*`, sont appelées avec l
 
 ## 14. Notifications et tâche quotidienne
 
-Service d'envoi : `push.py`, en tâche de fond après la réponse : téléphones Android → API Expo (`exp.host`), lots de 100 ; navigateurs (version web, iPhone compris, lot 8) → protocole Web Push, un envoi par navigateur, chiffré pour lui (aes128gcm) et signé VAPID (variable Render `VAPID_PRIVE`, clé P-256 brute en base64url ; sans elle, aucun envoi web et `VAPID absente` dans les erreurs). Réponse `404`/`410` du service web : abonnement désactivé (`DeviceNotRegistered`). Destinataires : comptes actifs du club, appareil actif dont la session n'a pas été coupée (`version` = `jeton_version` ; l'application réinscrit l'appareil après chaque nouveau jeton, et après une session expirée même si elle l'avait déjà fait le jour même), catégorie active (choix du compte, sinon défaut), jamais l'auteur. Variable Render `PUSH_POUR` : absente = tout le monde ; `aucun` = aucun envoi (arrêt d'urgence) ; liste d'identifiants = seulement ces comptes (mode d'essai). Le journal ne contient que des compteurs.
+Service d'envoi : `push.py`, en tâche de fond après la réponse : téléphones Android → API Expo (`exp.host`), lots de 100 ; navigateurs (version web, iPhone compris, lot 8) → protocole Web Push, un envoi par navigateur, chiffré pour lui (aes128gcm) et signé VAPID (variable Render `VAPID_PRIVE`, clé P-256 brute en base64url ; sans elle, aucun envoi web et `VAPID absente` dans les erreurs). Réponse `404`/`410` du service web : abonnement désactivé (`DeviceNotRegistered`). Destinataires : comptes actifs du club, appareil actif dont la session n'a pas été coupée (`version` = `jeton_version` ; l'application réinscrit l'appareil après chaque nouveau jeton, et après une session expirée même si elle l'avait déjà fait le jour même), catégorie reçue par le compte (ci-dessous), jamais l'auteur. Variable Render `PUSH_POUR` : absente = tout le monde ; `aucun` = aucun envoi (arrêt d'urgence) ; liste d'identifiants = seulement ces comptes (mode d'essai). Le journal ne contient que des compteurs.
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/moi/notifications/web` | membre | Clé publique VAPID du serveur (`applicationServerKey` de l'abonnement du navigateur) : `{"cle"}`. `503` si `VAPID_PRIVE` est absente ou illisible. | — |
-| `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone ou ce navigateur (10 appareils au plus par compte). Un appareil déjà connu passe au compte connecté. Android : jeton Expo. Web : `token` = adresse d'envoi du navigateur, acceptée seulement chez les services Web Push connus (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`, en `https`, 1 024 caractères au plus) ; `cles` = `{"p256dh", "auth"}` d'un vrai navigateur (point P-256 de 65 octets, secret de 16 octets). `422` : « Jeton de notification invalide. », « Clés de notification invalides. » ou « Plateforme non prise en charge : android ou web. » ; jamais le corps reçu. | `{"token": "ExponentPushToken[…]", "plateforme": "android"}` ou `{"token": "https://fcm.googleapis.com/fcm/send/…", "plateforme": "web", "cles": {"p256dh": "…", "auth": "…"}}` |
+| `POST` | `/moi/appareils` | membre (hors mot de passe forcé) | Enregistre ou rafraîchit ce téléphone ou ce navigateur (10 appareils au plus par compte). Un appareil déjà connu passe au compte connecté. Android : jeton Expo. Web : `token` = adresse d'envoi du navigateur, acceptée seulement chez les services Web Push connus (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`, en `https`, 1 024 caractères au plus) ; `cles` = `{"p256dh", "auth"}` d'un vrai navigateur (point P-256 de 65 octets, secret de 16 octets). `422` : « Jeton de notification invalide. », « Clés de notification invalides. » ou « Plateforme non prise en charge : android ou web. » ; jamais le corps reçu. `bandeau` (lot 16) : l'application a créé le canal Android « conversations », dont les messages s'affichent en haut de l'écran ; sans lui, le serveur garde l'ancien canal « messages ». | `{"token": "ExponentPushToken[…]", "plateforme": "android", "bandeau": true}` ou `{"token": "https://fcm.googleapis.com/fcm/send/…", "plateforme": "web", "cles": {"p256dh": "…", "auth": "…"}}` |
 | `POST` | `/appareils/retrait` | **sans session** | Retire l'appareil qui détient ce jeton ou cette adresse web (déconnexion, autorisation retirée). Réponse toujours identique ; 30 par heure et par adresse IP (`429`). | `{"token": "…"}` |
-| `GET` | `/moi/notifications` | membre | `[{"categorie", "libelle", "active"}]` : `annonces`, `entrainements`, `championnat` (« Championnat et critérium »), `tournois`, `agenda` (« Mes inscriptions à l'agenda »), `sondages` et `messages` (« Canaux suivis et messages privés ») activées par défaut ; `evenements` et `mentions` coupées par défaut ; pour un admin seulement, `securite` (« Alertes de sécurité » du journal, §4), activée par défaut, en dernier. | — |
-| `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si inconnue, ou `securite` pour un compte qui n'est pas admin). | `{"active": true}` |
+| `GET` | `/moi/notifications` | membre | Catégories du compte, `[{"categorie", "libelle", "detail", "active"}]` : celles de ses rôles, et celles qui sont à tout le monde. | — |
+| `PUT` | `/moi/notifications/{categorie}` | membre | Active ou coupe une catégorie (`404` si elle n'est pas de ses rôles). | `{"active": true}` |
+| `GET` | `/moi/notifications/roles` | membre | Tout ce que règle l'écran Notifications (lot 16) : `{"roles": [{"code", "libelle", "detail", "active"}], "categories": […], "canaux": [{"id", "nom", "type", "suivi"}]}`. | — |
+| `PUT` | `/moi/notifications/roles/{code}` | membre | Coupe ou rétablit tout ce qui vient d'un de ses rôles (`404` sinon) ; les choix précis faits pour ses catégories et ses canaux s'effacent. Réponse : les réglages à jour. | `{"active": false}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo ; `VAPID absente` : notifications web pas configurées). | — |
-| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), messages privés et discussions des matchs de plus d'un an effacés (`messages_effaces`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours, réponses FFTT de plus de 24 h supprimées (`fftt_purges`) et, avec `FFTT_REGISTRE=1` seulement, synchronisation des licenciés avec la FFTT (`fftt_registre` : résumé `Resume` + `applique`, ou `"indisponible"` sans faire échouer le reste) ; avec les identifiants FFTT, championnat par équipes (`fftt_championnat` : équipes et calendrier synchronisés comme `POST /championnat/fftt`, convoqués prévenus d'un changement, puis cache rempli pour la journée : classement et calendrier de chaque équipe du club, feuilles des rencontres jouées du club tant que la phase de l'équipe n'est pas finie ; `{equipes, rencontres, prevenus, feuilles}` ou `"indisponible"`) ; critérium fédéral (`fftt_criterium` : repères parcourus les jours utiles (§15), un événement `type: "criterium"` « Critérium fédéral, tour N » par tour à venir (créé une fois, à la première date du tour, lieu « Selon convocation » ; date et précisions suivent la FFTT tant qu'il est à venir, heure et lieu jamais touchés ; supprimé par le bureau, il ne revient pas), classements des tours joués mis en cache, rappel la veille du premier jour d'un tour aux joueurs du club de la saison et à leurs parents, places du club après un tour quand tous ses groupes sont saisis (ou 3 jours après, jamais au-delà de 7) à tout le club ; catégorie `championnat`, lien `/public/criterium`, une seule fois chacun (table `rappels`) ; `{divisions, evenements, notifications}` ou `"indisponible"`) ; nouvelle situation mensuelle (`fftt_points` : « Points FFTT du mois » à chaque joueur classé rattaché à un compte et à ses parents, quand ses points ont changé, catégorie `championnat`, lien `/joueur/{id}` ; rien à la première lecture ; les points ne sont pas gardés, seule une empreinte l'est, réglage `situation`) ; fin de l'habilitation de la FFTT dans 90, 30 puis 7 jours : rappel aux admins (catégorie `securite`, lien `/admin`). Pendant la tâche, toute réponse de la FFTT de plus de 6 h est relue. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
+| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Appelée chaque jour à 18 h 07 (Paris) par le workflow GitHub `taches-quotidiennes.yml` : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_equipes` : équipes à compléter à J-2, au bureau et à leurs capitaines ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), messages privés, groupes et discussions des matchs de plus d'un an effacés (`messages_effaces`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours, réponses FFTT de plus de 24 h supprimées (`fftt_purges`) et, avec `FFTT_REGISTRE=1` seulement, synchronisation des licenciés avec la FFTT (`fftt_registre` : résumé `Resume` + `applique`, ou `"indisponible"` sans faire échouer le reste) ; avec les identifiants FFTT, championnat par équipes (`fftt_championnat` : équipes et calendrier synchronisés comme `POST /championnat/fftt`, convoqués prévenus d'un changement, capitaines et bureau d'un calendrier publié ou modifié, puis cache rempli pour la journée : classement et calendrier de chaque équipe du club, feuilles des rencontres jouées depuis le début de la saison, la dernière phase d'abord ; `{equipes, rencontres, prevenus, feuilles}` ou `"indisponible"`) ; critérium fédéral (`fftt_criterium` : repères parcourus les jours utiles (§15), un événement `type: "criterium"` « Critérium fédéral, tour N » par tour à venir (créé une fois, à la première date du tour, lieu « Selon convocation » ; date et précisions suivent la FFTT tant qu'il est à venir, heure et lieu jamais touchés ; supprimé par le bureau, il ne revient pas), classements des tours joués mis en cache, rappel la veille du premier jour d'un tour aux joueurs du club de la saison et à leurs parents, places du club après un tour quand tous ses groupes sont saisis (ou 3 jours après, jamais au-delà de 7) à tout le club ; catégorie `championnat`, lien `/public/criterium`, une seule fois chacun (table `rappels`) ; `{divisions, evenements, notifications}` ou `"indisponible"`) ; nouvelle situation mensuelle (`fftt_points` : « Points FFTT du mois » à chaque joueur classé rattaché à un compte et à ses parents, quand ses points ont changé, catégorie `championnat`, lien `/joueur/{id}` ; rien à la première lecture ; les points ne sont pas gardés, seule une empreinte l'est, réglage `situation`) ; licences validées à la FFTT depuis la veille, annoncées au bureau (`fftt_licences`, catégorie `affiliations`, lien `/admin` ; rien à la première lecture de la saison ; seule une empreinte des n° est gardée, réglage `licences`) ; fin de l'habilitation de la FFTT dans 90, 30 puis 7 jours : rappel aux admins (catégorie `securite`, lien `/admin`). Pendant la tâche, toute réponse de la FFTT de plus de 6 h est relue. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
-Sur le web, le service worker de l'app (`public/sw.js`) affiche le message `{"title", "body", "lien", "categorie", "tag"?}` et, à l'appui, passe le lien à l'app déjà ouverte ou ouvre cette adresse. Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier), `/sondages` (nouveau sondage), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 : Léa M. », aux joueurs appelés et à l'arbitre), `/joueur/{id}` (points du mois), `/public/criterium` (critérium), `/securite` et `/admin` (alertes). L'application n'ouvre que les adresses de sa liste (`utils/push.ts`, `isSafeLink`).
+**À quel titre un compte est prévenu** (lot 16, `qualites.py`). Un compte a souvent plusieurs rôles : le trésorier joue aussi en
+équipe 3. Chaque catégorie appartient à un ou plusieurs rôles ; sans choix précis, elle est reçue tant que l'un d'eux n'est pas
+coupé. Un choix fait pour une catégorie ou un canal passe devant celui du rôle.
+
+| Catégorie | Rôles | Par défaut |
+| :--- | :--- | :--- |
+| `annonces` (annonces importantes), `agenda` (mes inscriptions), `sondages` | membre du club | active |
+| `evenements` (chaque nouveau rendez-vous) | membre du club | coupée |
+| `entrainements` (séance annulée ou déplacée) | joueur ou parent, entraîneur | active |
+| `championnat` (championnat et critérium), `tournois` | joueur ou parent | active |
+| `organisation` (refus, équipe à compléter, calendrier modifié) | capitaine, bureau | active |
+| `affiliations` (rattachement à valider, licence validée à la FFTT) | bureau | active |
+| `materiel` (matériel signalé) | entraîneur, bureau | active |
+| `securite` (alertes du journal, §4) | administrateur | active |
+| `messages` (canaux suivis), `prives` (messages privés et groupes) | tout le monde | active |
+| `mentions` | tout le monde | coupée |
+
+Rôles : `joueur` (joueur ou parent) et `membre` pour tous ; `capitaine` d'une équipe de la saison ; `entraineur` (son rôle, ou un
+membre du bureau chargé d'un créneau) ; `bureau` ; `admin`. Les canaux suivent la même règle (§10).
+
+Sur le web, le service worker de l'app (`public/sw.js`) affiche le message `{"title", "body", "lien", "categorie", "tag"?}` et, à l'appui, passe le lien à l'app déjà ouverte ou ouvre cette adresse. Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier, rattachement validé), `/signalements` (matériel signalé), `/equipes` (équipes à compléter, calendrier), `/sondages` (nouveau sondage), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 : Léa M. », aux joueurs appelés et à l'arbitre), `/joueur/{id}` (points du mois), `/public/criterium` (critérium), `/securite` et `/admin` (alertes). L'application n'ouvre que les adresses de sa liste (`utils/push.ts`, `isSafeLink`).
 
 ---
 
@@ -1080,6 +1184,7 @@ Le numéro d'affiliation du club (8 chiffres, Admin › Club, `PUT /admin/club`)
 | `GET` | `/public/duel?a=&b=` | **sans compte** | « Prévoir un match » : face-à-face de deux joueurs du club (`a`, `b` : identifiants FFTT), ou d'un joueur et d'un adversaire dont on donne les points (`points=` 500 à 4500, ni gardés ni envoyés à la FFTT) : `DuelFFTT`. `422` : ni l'un ni l'autre, les deux, ou le même joueur ; `404` : joueur inconnu du club. |
 | `GET` | `/public/equipes` | **sans compte** | Équipes du club de la saison (championnat par équipes d'abord, puis les autres épreuves), avec leur place, leur goal-average et leurs rencontres : `EquipesFFTT`. |
 | `GET` | `/public/equipes/bilan` | **sans compte** | Bilan individuel des joueurs du club au championnat par équipes, d'après les feuilles officielles : `BilanFFTT`. Feuilles manquantes lues pendant 8 s ; `incomplet` tant qu'il en reste. |
+| `GET` | `/public/equipes/doubles` | **sans compte** | Bilan des doubles du club au championnat par équipes (lot 16), d'après les mêmes feuilles : `DoublesFFTT`. Un double contre un joueur seul n'en est pas un. |
 | `GET` | `/public/equipes/{cle}` | **sans compte** | Poule d'une équipe du club : `PouleFFTT` (classement avec goal-average, règle qui départage les ex æquo, rencontres par journée ; `id` seulement pour les feuilles consultables). `cle` = `idequipe-poule` (`422` sinon) ; `404` « Équipe introuvable parmi celles du club. ». |
 | `GET` | `/public/equipes/{cle}/rencontres/{renc}` | **sans compte** | Feuille d'une rencontre jouée de l'équipe : `FeuilleFFTT`. Seules les rencontres du club ; les paramètres de l'appel viennent du calendrier de la FFTT, jamais de la requête. `404` sinon. |
 | `GET` | `/public/equipes/{cle}/adversaire/{journee}` | **sans compte** | Adversaire d'une rencontre à venir de l'équipe : `AdversaireFFTT` (place, résultats dans la poule ; joueurs déjà alignés avec `FFTT_ADVERSAIRES=1`). `404` « Pas d'adversaire à venir pour cette journée. » (jouée, exempt). |
@@ -1135,6 +1240,12 @@ Egalite     = { pts: int, equipes: str[], regle: "parties"|"directe"|null }   //
 BilanFFTT   = { club, source: "FFTT", maj, feuilles: int, lues: int, incomplet: bool, equipes: [{ cle, libelle, … }],
                 joueurs: [{ id: str|null, nom } + Compte + { equipes: [{ cle } + Compte] }] }
 Compte      = { rencontres, victoires, defaites, doubles_v, doubles_d, perfs: int }
+DoublesFFTT = { club, source: "FFTT", maj, feuilles: int, lues: int, incomplet: bool,
+                equipes: [{ cle, libelle, … , doubles_v, doubles_d, simples_v, simples_d,
+                            serrees: [{ journee, adversaire, score_pour, score_contre, gagnes, perdus }] }],   // à un double près
+                paires: [{ joueurs: [{ id: str|null, nom }],
+                           equipes: [{ cle, victoires, defaites, manches_g, manches_p, attendues: float }] }] }
+                // attendues : manches qu'annonçaient les points des joueurs, à comparer à manches_g
 AdversaireFFTT = MatchFFTT + { club, source: "FFTT", maj, equipe: {cle, …}, rang: LignePoule (sans club)|null, equipes: int,
                    nous: { rang, pts, ga }|null, resultats: MatchFFTT[], incomplet: bool,
                    joueurs: [{ nom, points: int|null, rencontres: int }]|null }   // null sans FFTT_ADVERSAIRES=1

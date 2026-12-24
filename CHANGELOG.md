@@ -2,6 +2,50 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.19.0] — Lot 16 : doubles, notifications par rôle, messagerie complète — 2026-12-24
+
+**Deux migrations automatiques (16 et 17, ajouts seulement) ; pas de nouvel APK.** Ordre : push (API et site), puis `eas update`. Une
+application pas encore mise à jour continue de marcher. Demandes, choix, règles à confirmer et essais : `docs/plan/19-plan-lot16.md`.
+
+### Doubles du championnat
+- **Bilan des doubles** (onglet Équipes, page ouverte sans compte) : par paire, par joueur et par équipe, comparé à ce qu'annonçaient
+  les points ; rencontres jouées à un double près.
+- **Doubles conseillés** (capitaines et bureau) : pour la prochaine rencontre de chaque équipe, ou pour les joueurs de son choix, les
+  façons de former les paires, les chances de chacune, ce qu'elle a déjà fait ensemble et pourquoi elle passe devant. Repris dans la
+  composition, la page du match et les équipes proposées.
+
+### Notifications
+- **Selon le rôle** : joueur ou parent, membre, capitaine, entraîneur, bureau, administrateur. Chacun se coupe d'un geste ; sujet par
+  sujet et canal par canal pour qui veut aller plus loin.
+- Trois nouveaux sujets : **organisation des équipes** (refus, équipes à compléter l'avant-veille, calendrier de la FFTT publié ou
+  modifié), **licences et rattachements**, **matériel signalé**. Un membre est prévenu quand son rattachement est validé.
+- Le bureau n'est plus notifié des canaux de toutes les équipes, seulement de ceux qui le concernent.
+- Une notification par conversation tant qu'elle n'est pas lue, aucune à qui l'a sous les yeux ; sur Android, en haut de l'écran.
+  Elle disparaît quand on lit la conversation.
+
+### Messagerie
+- **Envoyé, reçu, lu** : « Lu par 3 sur 8 », et les noms au toucher. Confirmations de lecture à couper dans Réglages.
+- **Répondre** à un message précis (le glisser vers la droite), **réagir** avec un emoji, **modifier** dans le quart d'heure, copier,
+  **transférer**.
+- **Photos** dans les conversations, avec un mot ; toutes les photos d'une conversation dans ses infos.
+- **Groupes** entre adultes du club : visibles de leurs seuls membres, gérés par qui les crée.
+- **Recherche** dans toutes ses conversations, ou dans une seule.
+- Lecture plus claire : jours, « Nouveaux messages », suites d'une même personne, liens et numéros à toucher, retour en bas.
+- « Émilie écrit… » ; brouillon gardé ; un message écrit sans réseau attend et part tout seul, une seule fois.
+
+### Corrigé
+- Un onglet caché, ou un téléphone dans la poche, ne marque plus les messages comme lus.
+- « Renommer » : le champ reçoit le clavier à l'ouverture du panneau.
+- Les lecteurs d'écran n'annoncent plus « désactivé » un interrupteur qui ne l'est pas.
+- Version web : une notification qui en remplace une autre sonne aussi.
+
+### API
+- Nouvelles routes : `GET /championnat/doubles` et `/conseil`, `GET /public/equipes/doubles` ; `GET /moi/notifications/roles`,
+  `PUT /moi/notifications/roles/{code}` ; `PATCH /messages/{id}`, `POST …/transfert`, `GET …/lectures`, `GET …/reactions`,
+  `PUT`/`DELETE …/reaction`, `GET /messages/recherche` ; `POST /canaux/{id}/ecrit`, `GET /canaux/{id}/photos` ; `/salons…`.
+- `GET /canaux/{id}/messages?si=` : quelques octets, sans lire la base, tant que rien n'a changé. `POST /photos` avec `cible=canal`.
+  `PATCH /moi` : `lecture`. `POST /moi/appareils` : `bandeau`.
+
 ## [1.18.1] — Équipes proposées d'après les habitués — 2026-12-23
 
 Premiers réglages du lot 15 avec les vraies données du club. Aucune migration. Application et site à jour le 23/12/2026, nouvel APK sur

@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Dossier source** | `src/mobile-app` |
 | **Technologies** | React Native 0.81 · Expo SDK 54 · Expo Router 6 · TypeScript 5.9 · Reanimated 4 |
-| **Dernière mise à jour** | 23 décembre 2026 (lot 15) |
+| **Dernière mise à jour** | 24 décembre 2026 (lot 16) |
 
 Une seule idée tient toute l'application : **la table et la balle**. Un match se lit toujours sur une table vue de
 dessus, chaque camp de son côté du filet ; la **balle dorée** veut dire « c'est à toi ». Tout le reste est calme :
@@ -44,7 +44,11 @@ l'icône de l'application, pensé pour un gymnase : contraste élevé, grandes z
    quoi faire ; une erreur dit ce qui s'est passé et propose « Réessayer ».
 8. **Données de la FFTT** : la source et la date des données figurent sur chaque écran (`Source`, ou « Source : FFTT »
    dans le titre de la section). Aucun bouton d'impression ni d'export de ces données.
-9. **Accessibilité** : libellé sur tout bouton sans texte, état annoncé (`accessibilityState`), contraste du texte d'au
+9. **Une conversation se lit d'un coup d'œil** : mes messages à droite, en bleu ; les messages d'une même personne se
+   suivent sans répéter son nom ; l'heure au bout de chaque suite. L'état de mon dernier message s'écrit en toutes lettres
+   (« Lu par 3 sur 8 »), les autres n'ont que leurs coches. Ce qu'on peut faire d'un message est dans un seul panneau
+   (appui long, ou « … » à la souris).
+10. **Accessibilité** : libellé sur tout bouton sans texte, état annoncé (`accessibilityState`), contraste du texte d'au
    moins 4,5 pour 1, 38 px au moins pour une zone tactile, mouvement coupé si le téléphone le demande.
 
 ---
@@ -108,7 +112,7 @@ coupe les déplacements.
 | :--- | :--- |
 | `Screen`, `Header` | Écran et ses marges de sécurité ; titre, sous-titre, boutons à droite, retour (ou « Accueil » quand la page s'ouvre depuis un lien partagé). |
 | `MatchTable`, `Board` | La table vue de dessus : deux camps (`nom`, `big`, `sub`), la balle d'un côté ; `Board` seul pour y poser autre chose (score en direct). |
-| `Section`, `Group`, `List`, `Row`, `edge` | Titre et lien « Tout voir » ; section et sa liste ; carte de lignes ; ligne (icône neutre facultative, libellé, précision, élément à droite) ; la même carte dessinée ligne par ligne dans une `FlatList`. `edge` écrit toutes ses bordures, même nulles, et une liste filtrée garde `removeClippedSubviews={false}` : sans cela, Android n'affiche que le fond des lignes. |
+| `Section`, `Group`, `List`, `Row`, `edge` | Titre et lien « Tout voir » ; section et sa liste ; carte de lignes ; ligne (icône neutre facultative, libellé, précision, élément à droite ; sans action, ce n'est pas un bouton) ; la même carte dessinée ligne par ligne dans une `FlatList`. `edge` écrit toutes ses bordures, même nulles, et une liste filtrée garde `removeClippedSubviews={false}` : sans cela, Android n'affiche que le fond des lignes. |
 | `Fold` | Partie repliée d'une liste (Confidentialité). |
 | `PersonRow`, `Avatar` | Ligne d'une personne. |
 | `DateTile` | Jour, quantième et mois d'une ligne datée ; « auj. » en or. |
@@ -116,7 +120,7 @@ coupe les déplacements.
 | `Btn`, `IconBtn`, `Fab` | Bouton (`primary`, `secondary`, `ghost`, `danger` ; 38, 48 ou 56 px), bouton rond, bouton flottant. |
 | `Chip`, `Chips`, `ChipBar`, `Segmented`, `Toggle` | Choix, filtres (repliés ou défilants), onglets d'un écran, interrupteur. |
 | `Badge`, `Dot`, `Ball` | État en un mot, point de couleur, « à toi ». |
-| `Input`, `SearchInput`, `MdpInput` | Champs ; `err` écrit l'erreur sous le champ, en rouge. |
+| `Input`, `SearchInput`, `MdpInput` | Champs ; `err` écrit l'erreur sous le champ, en rouge ; `autoFocus` attend que le panneau soit en place. |
 | `Check` | Case à cocher en toutes lettres (dossier, consentement, moments d'une dispo). |
 | `Card`, `Sheet`, `Notice` | Carte, panneau du bas, message d'information ou d'erreur. |
 | `Empty`, `Loader`, `LoadState`, `pull` | Vide, chargement, erreur avec « Réessayer », tirer pour rafraîchir. |
@@ -134,18 +138,18 @@ coupe les déplacements.
 | Équipes | `(tabs)/equipes.tsx` | Phase à jouer d'abord : mes convocations, mes disponibilités, « Préparer les équipes » (capitaines et bureau), puis chaque équipe : place, points, goal-average, prochaine rencontre. |
 | Stats | `(tabs)/stats.tsx` | Classement interne : points, progression, assiduité ; filtres. |
 | Menu | `(tabs)/menu.tsx` | Mon profil, « La vie du club », « Jouer », « Gérer le club » (selon le rôle), Réglages et aide. |
-| Réglages | `reglages.tsx` | Notifications, compte et sécurité, messages privés, vibrations, mise à jour. |
+| Réglages | `reglages.tsx`, `notifications.tsx` | Notifications, confirmations de lecture, messages privés, compte et sécurité, vibrations, mise à jour. Notifications : d'abord un interrupteur par rôle, puis, replié, sujet par sujet et canal par canal. |
 | Annonces, Agenda | `actus.tsx`, `agenda.tsx` | Fil complet ; événements par type, à venir et passés. |
-| Discussion | `chat.tsx`, `canal/[id].tsx` | Matchs proches, canaux du club, messages privés ; une conversation. |
+| Discussion | `chat.tsx`, `canal/[id].tsx`, `canal/infos/[id].tsx` | Toutes les conversations, la plus récente d'abord, matchs proches en tête ; filtres (non lues, club, groupes, privés) et recherche dans les messages. Une conversation ; ses infos (membres, photos, notifications, gestion d'un groupe). |
 | Équipe, match, composition | `equipe/[id].tsx`, `rencontre/[id].tsx`, `compo/[id].tsx` | Poule, calendrier et équipes ouvertes à chaque joueur ; réponses, discussion, équipe, covoiturage, salle, feuille de rencontre ; composition et alertes. |
-| Préparer les équipes | `prevision.tsx`, `disponibles.tsx`, `brulage.tsx` | Équipes proposées par journée ou par joueur ; réponses de tout le club et relance ; équipes où chacun peut encore jouer. |
+| Préparer les équipes | `prevision.tsx`, `disponibles.tsx`, `doubles.tsx`, `brulage.tsx` | Équipes proposées par journée ou par joueur ; réponses de tout le club et relance ; doubles conseillés ; équipes où chacun peut encore jouer. |
 | Fiche d'un joueur | `joueur/[id].tsx` | Points, présences, tournois, face-à-face, lien vers la fiche FFTT. |
-| Pages de la FFTT, **sans compte** | `public/…` | Joueurs, fiche d'un joueur (Points, Saison, Parties), « Prévoir un match » (`duel.tsx`), équipes, adversaire, feuille d'une rencontre, bilans, club en chiffres, critérium. |
+| Pages de la FFTT, **sans compte** | `public/…` | Joueurs, fiche d'un joueur (Points, Saison, Parties), « Prévoir un match » (`duel.tsx`), équipes, adversaire, feuille d'une rencontre, bilan individuel, bilan des doubles (`doubles.tsx`), club en chiffres, critérium. |
 | Jeu | `scoreboard.tsx`, `tournoi.tsx`, `tournoi/[id].tsx`, `analyse.tsx` | Score en direct ; tournois internes ; analyse vidéo (web). |
 | Tenues | `tenues.tsx`, `studio.tsx` | Tenues du club et créations de l'appareil ; studio où la tenue tourne sous le doigt. |
 | Mes disponibilités | `dispos.tsx` | Une réponse par journée (`DispoTiles`), détails, toute la phase d'un coup. |
 | Bureau | `championnat.tsx`, `assiduite.tsx`, `groupes.tsx`, `dossiers.tsx`, `admin.tsx`, `securite.tsx` | Gestion. |
-| Compte | `bienvenue.tsx`, `connexion.tsx`, `inscription.tsx`, `qui.tsx`, `compte.tsx`, `mdp.tsx`, `notifications.tsx`, `confidentialite.tsx`, `installer.tsx`, `nouveautes.tsx` | Première page (deux portes), connexion, inscription, rattachement, profil, notifications, données personnelles, installation dessinée étape par étape, nouveautés. |
+| Compte | `bienvenue.tsx`, `connexion.tsx`, `inscription.tsx`, `qui.tsx`, `compte.tsx`, `mdp.tsx`, `confidentialite.tsx`, `installer.tsx`, `nouveautes.tsx` | Première page (deux portes), connexion, inscription, rattachement, profil, données personnelles, installation dessinée étape par étape, nouveautés. |
 | Adresse inconnue | `+not-found.tsx` | « Page introuvable ». |
 
 `_layout.tsx` protège les écrans du club (`Stack.Protected`) ; les pages de la FFTT, l'analyse vidéo, l'installation et
@@ -158,9 +162,10 @@ permises par `utils/push.ts` (`isSafeLink`) : **y ajouter toute nouvelle destina
 
 | Dossier | Composants marquants |
 | :--- | :--- |
-| `club/` | `Todos` (à toi de jouer), `PostCard` et `PostLine`, `EventRow`, `SalleCard`, `PointsCard`, `PtsLine` (courbe des points), `MonthBars`, `StatTile` (`StatGrid`), `CanalRow`, `ContactSheet`, `Bubble`, `PlayerPicker`, `NewsSheet`, `MajCard` (nouvelle version prête), `EtapeInstall` (étape dessinée, la balle sur ce qu'il faut toucher). |
-| `equipes/` | `MatchHero` (prochaine rencontre), `Bilan` (place, points, goal-average, bilan), `ClubTable`, `PouleTable` (règle qui départage les ex æquo), `RencontreRow`, `Reponses`, `AlertesBox`, `DispoTiles` (les quatre réponses, partout les mêmes), `DispoSheets`, `Ouvertes` (en vert, les équipes où il peut jouer ; barré, il ne peut pas ; cerné, la sienne), `BrulageViews`, `PrevisionViews`. |
-| `fftt/` | `FichePoints`, `FicheSaison`, `Forme` (forme, bête noire, favori, bilan par niveau), `CountBars`, `ChoixJoueur`, `Source`. |
+| `club/` | `Todos` (à toi de jouer), `PostCard` et `PostLine`, `EventRow`, `SalleCard`, `PointsCard`, `PtsLine` (courbe des points), `MonthBars`, `StatTile` (`StatGrid`), `CanalRow`, `ContactSheet`, `PlayerPicker`, `NewsSheet`, `MajCard` (nouvelle version prête), `EtapeInstall` (étape dessinée, la balle sur ce qu'il faut toucher). |
+| `discussion/` | `Fil` (la conversation, dessinée à l'envers : elle s'ouvre sur le dernier message), `Bulle`, `Citation` (message auquel on répond), `Glisser` (glisser vers la droite pour répondre), `Etat` (envoyé, reçu, lu), `Saisie`, `MessageSheet` (réagir, répondre, copier, transférer, modifier, épingler, supprimer, qui a lu), `PhotoSheet`, `TransfertSheet`, `SalonSheets` (groupes), `Resultats` (recherche). |
+| `equipes/` | `MatchHero` (prochaine rencontre), `Bilan` (place, points, goal-average, bilan), `ClubTable`, `PouleTable` (règle qui départage les ex æquo), `RencontreRow`, `Reponses`, `AlertesBox`, `DispoTiles` (les quatre réponses, partout les mêmes), `DispoSheets`, `Ouvertes` (en vert, les équipes où il peut jouer ; barré, il ne peut pas ; cerné, la sienne), `BrulageViews`, `PrevisionViews`, `Doubles` (paires, chances, écart avec ce qu'annonçaient les points). |
+| `fftt/` | `FichePoints`, `FicheSaison`, `Forme` (forme, bête noire, favori, bilan par niveau), `CountBars`, `ChoixJoueur`, `Filtres` et `ScoreVD` (communs aux deux bilans), `Source`. |
 | `tournoi/` | `TournoiRow`, `Inscrits`, `AddBar`, `PoolCard`, `MatchRow`, `BracketView`, `TableauView`, `TablesView` (appel des matchs), `ScoreModal` (score sur la table), `Classement`, `PalmaresSheet`. |
 | `traceur/` | `Traceur.web` (calage, analyse, relecture), `Resultats`, `Echanges` (fin probable du point), `Schemas`, `Guide`. |
 | `tenue/` | `TenueSvg` (dessin), `Stage` (rotation), `Palette`. |
@@ -177,19 +182,21 @@ valeur au toucher. Dessinés avec `View` ou `react-native-svg`, sans bibliothèq
 src/mobile-app/
 ├── app/            Écrans (routage par fichiers Expo Router)
 ├── components/     ui/ (briques), puis un dossier par domaine
-├── constants/      theme.ts (jetons), config.ts (adresse de l'API), nouveautes.ts (« Quoi de neuf »),
+├── constants/      theme.ts (jetons), config.ts (adresse de l'API), nouveautes.ts (« Quoi de neuf »), emojis.ts,
 │                   installation.ts (étapes de la page /installer, de l'affiche et du guide)
-├── hooks/          Logique et appels au serveur (useApi, useSession, useAccueil, useEquipes, useCanaux, usePrives…)
+├── hooks/          Logique et appels au serveur (useApi, useSession, useAccueil, useEquipes, useConversation, usePrives…)
 ├── types/          Types partagés, alignés sur l'API
-└── utils/          Formats (fmt.ts), vibration, jeton de session, rôles, confirmations, notifications, fichiers,
+└── utils/          Formats (fmt.ts), liens et emojis d'un message (texte.ts), brouillons et envois en attente (envois.ts), vibration, jeton de session, rôles, confirmations, notifications, fichiers,
                     agenda, moteur de l'analyse vidéo (traceur/)
 ```
 
 * Les écrans n'appellent jamais `fetch` : ils passent par un hook, lui-même sur `useApi.ts` (erreurs, session expirée,
   réveil du serveur).
+* Une page qui se rafraîchit seule passe par `usePoll` : il s'arrête dès qu'elle n'est plus au premier plan, pour ne rien
+  demander, ni marquer lu, dans la poche de quelqu'un.
 * TypeScript strict, aucun `any` nouveau, pas de commentaire évident.
-* Une dépendance native impose un nouvel APK : la signaler. Le lot 14 n'en ajoute aucune (`expo-font` est déjà dans
-  l'APK 1.2.0).
+* Une dépendance native impose un nouvel APK : la signaler. Les lots 14 à 16 n'en ajoutent aucune (`expo-font`,
+  `react-native-gesture-handler` et le presse-papiers sont déjà dans l'APK 1.2.0).
 
 ---
 
