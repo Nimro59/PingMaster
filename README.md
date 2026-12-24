@@ -37,7 +37,7 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 | **Application** | React Native 0.81, Expo SDK 54, Expo Router, TypeScript | APK Android via **EAS Build**, mises à jour `eas update` ; version web en site statique **Render** |
 | **API REST** | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt | Service web **Render** |
 | **Base de données** | PostgreSQL (production) / SQLite (développement) | **Neon** |
-| **Services** | Notifications Expo et Web Push, photos Cloudinary, données de la FFTT (Smartping 2.0), GitHub Actions : tâche quotidienne et tests à chaque push | |
+| **Services** | Notifications Expo et Web Push, photos Cloudinary, données de la FFTT (Smartping 2.0), GitHub Actions : tâche quotidienne, tests à chaque push, mise à jour de l'application | |
 
 Le moteur de base de données est choisi automatiquement : PostgreSQL si la variable `DATABASE_URL` est définie, SQLite (`src/backend/pingpong.db`) sinon.
 
@@ -47,7 +47,7 @@ PingMaster/
 ├── CHANGELOG.md               Journal des modifications, par lot
 ├── CLAUDE.md                  Consignes de développement avec Claude Code
 ├── render.yaml                Version web (site statique Render)
-├── .github/workflows/         Tâche quotidienne et tests automatiques
+├── .github/workflows/         Tâche quotidienne, tests automatiques, mise à jour de l'application Android
 ├── docs/                      Documentation (voir docs/README.md)
 └── src/
     ├── backend/               API Python
@@ -161,6 +161,12 @@ npm run lint
 ```
 
 GitHub Actions relance ces vérifications à chaque push : serveur sur SQLite et sur PostgreSQL, application (`.github/workflows/verifications.yml`).
+
+### 4. Mettre en ligne
+
+1. **`git push` sur `main`** : Render déploie l'API et reconstruit la version web.
+2. **Application Android**, une fois la nouvelle API en ligne (l'application a besoin d'elle, jamais l'inverse) : `npm run maj` depuis `src/mobile-app`. La commande lance `eas update` sur le canal `preview`, avec le titre de la dernière nouveauté pour message. Sans ordinateur : GitHub → Actions → « Application Android » → « Run workflow », après avoir ajouté une fois pour toutes au dépôt le secret `EXPO_TOKEN` (jeton créé sur expo.dev, accès limité au rôle Developer).
+3. **Nouvel APK** (`eas build -p android --profile preview`) seulement quand un module natif a été ajouté.
 
 ---
 

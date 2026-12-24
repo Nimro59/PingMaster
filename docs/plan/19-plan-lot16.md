@@ -73,10 +73,9 @@ vocaux demandent un module natif, donc un nouvel APK : à décider avec le club.
 
 1. **Push sur `main`** : Render déploie l'API (migrations 16 et 17, ajouts seulement) et reconstruit le site. Vérifier :
    `/championnat/doubles` répond 401 sans compte (404 : ancienne version).
-2. **`npm run maj`**, depuis `src/mobile-app` : lance `eas update` (canal `preview`, Android) avec, pour message, le titre de la dernière
-   nouveauté. Il passe par le compte Expo de Gabriel, sur son ordinateur. La nouvelle app a
-   besoin de la nouvelle API : jamais l'inverse. Une app pas encore mise à jour continue de marcher (vérifié) ; si on l'ajoute à un
-   groupe, elle demande la mise à jour au lieu de l'ouvrir.
+2. **Mise à jour Android** : `npm run maj` depuis `src/mobile-app`, ou, sans ordinateur, le workflow GitHub « Application Android »
+   ([README](../../README.md), « Mettre en ligne »). La nouvelle app a besoin de la nouvelle API : jamais l'inverse. Une app pas encore
+   mise à jour continue de marcher (vérifié) ; si on l'ajoute à un groupe, elle demande la mise à jour au lieu de l'ouvrir.
 3. **Aucun nouvel APK** : pas de module natif de plus.
 4. Annoncer la mise à jour dans l'application (« Quoi de neuf » s'affiche tout seul) et montrer au trésorier son réglage (§3).
 
