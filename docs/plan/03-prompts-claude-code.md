@@ -74,5 +74,5 @@ Ajoute des tests de 3 à 40 joueurs en mode « tous classés », avec et sans ex
 ```powershell
 git push origin main                                         # l'API se redéploie sur Render
 cd src\mobile-app
-eas update --branch preview --message "Lot N : …"            # ou eas build si le lot a ajouté un module natif
+npm run maj                                                  # eas update ; ou eas build si le lot a ajouté un module natif
 ```
