@@ -120,7 +120,7 @@ export default function CompoScreen() {
         key={j.joueur_id}
         onPress={() => flip(j.joueur_id)}
         accessibilityRole="checkbox"
-        accessibilityState={{ checked: isOn }}
+        aria-checked={isOn}
         style={({ pressed }) => [gs.row, s.cand, pressed && s.pressed]}
       >
         <Ionicons name={isOn ? 'checkbox' : 'square-outline'} size={22} color={isOn ? C.primary : C.textMuted} />

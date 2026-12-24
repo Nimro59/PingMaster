@@ -20,7 +20,7 @@ export function Chip({ label, tint: { fg, bg } = tone.primary, isOn, onPress, is
       onPress={onPress}
       hitSlop={SLOP}
       accessibilityRole="radio"
-      accessibilityState={{ checked: isOn }}
+      aria-checked={isOn}
       style={[gs.row, s.chip, isFill && s.fill, isOn && { backgroundColor: bg, borderColor: fg }]}
     >
       {isDot && <Dot color={fg} />}
@@ -56,6 +56,6 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.border,
   },
-  fill: { flexGrow: 1, justifyContent: 'center' },
+  fill: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: sp.sm },
   txt: { color: C.textSub, fontSize: 14, fontWeight: '600' },
 });

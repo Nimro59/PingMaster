@@ -30,7 +30,7 @@ export function PersonRow({ name, sub, right, isOn, onPress }: Props) {
     <Pressable
       onPress={onPress}
       accessibilityRole={isOn === undefined ? 'button' : 'checkbox'}
-      accessibilityState={isOn === undefined ? undefined : { checked: isOn }}
+      aria-checked={isOn}
       style={({ pressed }) => [gs.row, s.row, pressed && s.pressed]}
     >
       {body}

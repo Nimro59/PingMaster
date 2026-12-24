@@ -3,6 +3,15 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Menu > Nouveautés.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot16-jeu',
+    date: '24/12/2026',
+    titre: 'Droitier ou gaucher ?',
+    items: [
+      'Donne ta main et ton style de jeu (attaque, bloc, défense) dans Réglages, Mon compte. Un parent le fait pour son enfant.',
+      'Capitaines : les doubles conseillés en tiennent compte et disent quels joueurs vont bien ensemble. Complète ceux de ton équipe depuis « Doubles conseillés ».',
+    ],
+  },
+  {
     cle: 'lot16',
     date: '24/12/2026',
     titre: 'Les doubles, et une vraie messagerie',

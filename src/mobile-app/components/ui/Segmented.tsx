@@ -43,7 +43,8 @@ export function Segmented<K extends string>({ opts, value, onChange, style }: Pr
             style={s.seg}
             disabled={o.disabled}
             accessibilityRole="tab"
-            accessibilityState={{ selected: isOn, disabled: !!o.disabled }}
+            aria-selected={isOn}
+            aria-disabled={!!o.disabled}
             onPress={() => {
               if (isOn) return;
               hap.tap();

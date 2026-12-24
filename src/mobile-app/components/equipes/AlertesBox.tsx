@@ -4,6 +4,7 @@ import { Card } from '@/components/ui/Card';
 import { Notice } from '@/components/ui/Notice';
 import { C, gs, sp, txt } from '@/constants/theme';
 import type { Alerte } from '@/types';
+import { typo } from '@/utils/fmt';
 
 // Regulatory checks are warnings for the captain, never a block (rules validated by the club's JA1).
 export function AlertesBox({ alertes }: { alertes: Alerte[] | null }) {
@@ -18,7 +19,7 @@ export function AlertesBox({ alertes }: { alertes: Alerte[] | null }) {
         return (
           <View key={`${a.code}-${a.joueur_id ?? 'e'}-${i}`} style={[gs.row, s.line]}>
             <Ionicons name={hot ? 'warning' : 'information-circle-outline'} size={18} color={hot ? C.live : C.textMuted} />
-            <Text style={[txt.sub, txt.para, gs.fill, hot && s.hot]}>{a.message}</Text>
+            <Text style={[txt.sub, txt.para, gs.fill, hot && s.hot]}>{typo(a.message)}</Text>
           </View>
         );
       })}

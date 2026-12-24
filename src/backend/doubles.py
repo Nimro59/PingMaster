@@ -6,7 +6,9 @@ joueurs ne donnent que trois façons de former les paires. Elles sont classées 
 gagner :
 - la force d'une paire est la moyenne des points de ses deux joueurs. Sur les 59 doubles et 464 simples du club à la phase 1
   de 2026-2027, la même courbe convient aux deux et désigne le vainqueur de trois doubles sur quatre ;
-- les manches gagnées ensemble, au-delà ou en deçà de ce qu'annonçaient les points, corrigent cette force (entente). Un peu
+- s'y ajoute l'accord de leurs mains et de leurs styles, quand ils les ont indiqués (ACCORDS) : des repères d'entraîneurs, que
+  si peu de doubles ne permettent pas de mesurer ;
+- les manches gagnées ensemble, au-delà ou en deçà de ce qu'annonçaient les points, corrigent le tout (entente). Un peu
   seulement : sur ces mêmes doubles, une correction plus forte ne prévoit pas mieux ;
 - les adversaires sont les paires déjà rencontrées dans la division ; sans elles, une équipe du même niveau.
 Entre quatre joueurs de niveaux proches, l'écart est souvent faible : on garde alors les paires qui ont l'habitude de jouer
@@ -15,7 +17,7 @@ ensemble. Rien n'est enregistré : tout se recalcule des feuilles du cache.
 import itertools
 import math
 from collections import defaultdict
-from typing import Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 import equipes_fftt as ef
 from fftt import cle
@@ -26,6 +28,28 @@ SERRE = 0.05  # doubles gagnés : en dessous, deux choix se valent
 HABITUDE, HABITUDE_MAX = 0.005, 6  # doubles gagnés, par double déjà joué ensemble : ne départage que des choix voisins
 CONNUES = 2  # doubles joués ensemble de plus, pour dire que ces paires ont l'habitude
 SANS_POINTS = 500.0
+# Points que vaut l'accord de deux partenaires avant leur premier double. Un gaucher et un droitier dégagent la table sans se
+# croiser : à peu près un double déjà gagné ensemble. Les styles, moitié moins : un bloqueur prépare la balle de l'attaquant,
+# deux défenseurs jouent au même rythme ; un défenseur laisse venir l'attaque adverse, que l'attaquant doit alors subir.
+MAINS = "mains"
+ACCORDS = {MAINS: 20.0, "attaque_bloc": 10.0, "defense_defense": 10.0, "attaque_defense": -10.0}
+
+
+class Joueur(NamedTuple):
+    points: Optional[float]
+    main: Optional[str] = None
+    style: Optional[str] = None
+
+
+def joueurs(fiches: Dict[int, dict], ids: Iterable[int]) -> Dict[int, Joueur]:
+    return {j: Joueur(*(fiches[j][k] for k in Joueur._fields)) for j in ids}
+
+
+def accords(a: Joueur, b: Joueur) -> List[str]:
+    """Ce qui rapproche, ou éloigne, le jeu de deux partenaires (clés d'ACCORDS) ; rien tant qu'ils ne l'ont pas indiqué."""
+    res = [MAINS] if a.main and b.main and a.main != b.main else []
+    styles = "_".join(sorted((a.style, b.style))) if a.style and b.style else ""
+    return res + [styles] if styles in ACCORDS else res
 
 
 def _sigmoide(x: float) -> float:
@@ -37,23 +61,24 @@ def chance(points: float, face: float) -> float:
     return _sigmoide(PENTE * (points - face) / 100)
 
 
-def attendues(p: ef.Partie) -> float:
-    """Manches qu'annonçaient les points des joueurs ; celles qui ont été gagnées s'il manque des points sur la feuille."""
+def attendues(p: ef.Partie, accord: float = 0.0) -> float:
+    """Manches qu'annonçaient les points des joueurs, et leur accord ; celles qui ont été gagnées s'il manque des points sur la
+    feuille."""
     if p.points is None or p.points_face is None:
         return p.manches[0]
-    return sum(p.manches) * _sigmoide(PENTE_MANCHE * (p.points - p.points_face) / 100)
+    return sum(p.manches) * _sigmoide(PENTE_MANCHE * (p.points + accord - p.points_face) / 100)
 
 
-def entente(ps: Iterable[ef.Partie]) -> float:
-    """Points à ajouter à une paire d'après ses doubles : maximum a posteriori de son écart au niveau de ses joueurs, un pas de
-    Newton depuis zéro."""
+def entente(ps: Iterable[ef.Partie], accord: float = 0.0) -> float:
+    """Points à ajouter à une paire d'après son accord, puis ses doubles : maximum a posteriori de son écart au niveau de ses
+    joueurs, un pas de Newton depuis l'accord."""
     k = PENTE_MANCHE / 100
     ecart = information = 0.0
     for p in ps:
-        n, a = sum(p.manches), attendues(p)
+        n, a = sum(p.manches), attendues(p, accord)
         ecart += p.manches[0] - a
         information += a * (n - a) / n if n else 0.0
-    return k * ecart / (k * k * information + 1 / ENTENTE ** 2)
+    return accord + k * ecart / (k * k * information + 1 / ENTENTE ** 2)
 
 
 # ---------------------------------------------------------------------------
@@ -176,22 +201,27 @@ def combinaisons(js: Sequence[int]) -> List[Tuple[Paire, ...]]:
     return [(p, q) for p, q in itertools.combinations(paires, 2) if not set(p) & set(q)]
 
 
-def conseiller(points: Dict[int, Optional[float]], d: Doubles, faces: Sequence[float] = (),
+def conseiller(qui: Dict[int, Joueur], d: Doubles, faces: Sequence[float] = (),
                maxi: int = 3) -> Tuple[List[Choix], Optional[str]]:
-    """Façons de former les doubles de ces joueurs (points de chacun), la meilleure d'abord, et ce qui la distingue de la
-    suivante : equilibre ou forte (les niveaux), entente (les résultats ensemble), habitude, serre (rien)."""
-    js = sorted(points, key=lambda j: (-(points[j] or SANS_POINTS), j))
+    """Façons de former les doubles de ces joueurs, la meilleure d'abord, et ce qui la distingue de la suivante : equilibre ou
+    forte (les niveaux), jeu (les mains et les styles), entente (les résultats ensemble), habitude, serre (rien)."""
+    force = {j: x.points or SANS_POINTS for j, x in qui.items()}
+    js = sorted(force, key=lambda j: (-force[j], j))
     if len(js) < 2:
         return [], None
-    force = {j: points[j] or SANS_POINTS for j in js}
     faces = list(faces) or [sum(force.values()) / len(force)]
 
     def moyenne(p: Paire) -> float:
         return (force[p[0]] + force[p[1]]) / 2
 
-    def chances(ps: Sequence[Paire], avec_entente: bool = True) -> Tuple[float, ...]:
-        forces = [moyenne(p) + (entente(d.paires.get(frozenset(p), ())) if avec_entente else 0.0) for p in ps]
-        return tuple(sum(chance(f, x) for x in faces) / len(faces) for f in forces)
+    def accord(p: Paire) -> float:
+        return sum(ACCORDS[x] for x in accords(qui[p[0]], qui[p[1]]))
+
+    def accord_corrige(p: Paire) -> float:
+        return entente(d.paires.get(frozenset(p), ()), accord(p))
+
+    def chances(ps: Sequence[Paire], ajout: Callable[[Paire], float] = accord_corrige) -> Tuple[float, ...]:
+        return tuple(sum(chance(moyenne(p) + ajout(p), x) for x in faces) / len(faces) for p in ps)
 
     def habitude(c: Choix) -> int:
         return sum(min(HABITUDE_MAX, len(d.paires.get(frozenset(p), ()))) for p in c.paires)
@@ -202,21 +232,26 @@ def conseiller(points: Dict[int, Optional[float]], d: Doubles, faces: Sequence[f
         ordre = sorted(range(len(ps)), key=lambda i: -cs[i])
         choix.append(Choix(tuple(ps[i] for i in ordre), tuple(cs[i] for i in ordre)))
     choix.sort(key=lambda c: -(c.gagnes + HABITUDE * habitude(c)))
+    choix = choix[:maxi]
     if len(choix) < 2:
         return choix, None
     a, b = choix[:2]
-    ecart = a.gagnes - b.gagnes
+    # Écart entre les deux : d'après les points seuls, avec les mains et les styles, avec les résultats
+    seuls, avec, ecart = (sum(chances(a.paires, x)) - sum(chances(b.paires, x)) for x in (lambda _: 0.0, accord, accord_corrige))
     if ecart < SERRE:
-        return choix[:maxi], "habitude" if habitude(a) >= habitude(b) + CONNUES else "serre"
-    if sum(chances(a.paires, False)) - sum(chances(b.paires, False)) < ecart / 2:
-        return choix[:maxi], "entente"
+        if habitude(a) >= habitude(b) + CONNUES:
+            return choix, "habitude"
+        accordes = [sum(map(accord, c.paires)) for c in choix]
+        return choix, "jeu" if accordes[0] == max(accordes) > min(accordes) else "serre"
+    if seuls < ecart / 2:
+        return choix, "jeu" if avec - seuls > ecart - avec else "entente"
     if len(a.paires) < 2:
-        return choix[:maxi], "forte"
+        return choix, "forte"
     trous = [abs(moyenne(c.paires[0]) - moyenne(c.paires[1])) for c in (a, b)]
-    return choix[:maxi], "equilibre" if trous[0] < trous[1] else "forte"
+    return choix, "equilibre" if trous[0] < trous[1] else "forte"
 
 
-def paires(points: Dict[int, Optional[float]], d: Doubles, e: dict) -> List[List[int]]:
+def paires(qui: Dict[int, Joueur], d: Doubles, e: dict) -> List[List[int]]:
     """Paires conseillées seules, à afficher sous une composition ; vide à moins de deux joueurs."""
-    choix, _ = conseiller(points, d, adversaires(d, e))
+    choix, _ = conseiller(qui, d, adversaires(d, e))
     return [list(p) for p in choix[0].paires] if choix else []

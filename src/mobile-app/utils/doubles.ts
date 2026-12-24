@@ -47,9 +47,10 @@ export function serreLabel(m: MatchSerre) {
 const RAISON: Record<RaisonDoubles, string> = {
   equilibre: 'Deux paires de force proche : chacune garde une vraie chance de gagner.',
   forte: 'Une paire forte, pour assurer un double.',
-  entente: 'Ensemble, ces joueurs gagnent plus que leurs points ne l’annoncent.',
-  habitude: 'Les chances sont presque les mêmes partout : ce choix garde les paires qui ont le plus joué ensemble.',
-  serre: 'Les chances sont presque les mêmes partout : choisis selon le style et l’envie de chacun.',
+  jeu: 'C’est le choix qui marie le mieux les mains et les styles de jeu.',
+  entente: 'Ce sont les doubles déjà joués ensemble qui font la différence.',
+  habitude: 'Un autre choix donne presque les mêmes chances : celui-ci garde les paires qui ont le plus joué ensemble.',
+  serre: 'Un autre choix donne presque les mêmes chances : décide selon la forme et l’envie de chacun.',
 };
 
 export const raisonLabel = ({ choix, raison }: ConseilDoubles) =>

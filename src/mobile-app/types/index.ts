@@ -899,7 +899,14 @@ export type ClubInfo = {
   salle_adresse: string | null;
 };
 
-export type Lien = {
+export type Main = 'droitier' | 'gaucher';
+export type Style = 'attaque' | 'bloc' | 'defense' | 'tout';
+
+// null: not said yet.
+export type Jeu = { main: Main | null; style: Style | null };
+
+// main, style: once the link is accepted.
+export type Lien = Jeu & {
   id: number;
   joueur_id: number;
   nom: string;
@@ -1366,12 +1373,15 @@ export type Prevision = PhaseRef & {
 };
 
 // chance: percentage of winning that doubles against the pairs of the division (adversaires), or a team of the same level.
-export type PaireConseil = DoubleLigne & { joueurs: number[]; chance: number };
+// What brings the hands and styles of two partners together, or keeps them apart (attaque_defense).
+export type Accord = 'mains' | 'attaque_bloc' | 'defense_defense' | 'attaque_defense';
+
+export type PaireConseil = DoubleLigne & { joueurs: number[]; chance: number; accords: Accord[] };
 
 export type ChoixDoubles = { gagnes: number; paires: PaireConseil[] };
 
 // raison: what sets the first choice apart from the second.
-export type RaisonDoubles = 'equilibre' | 'forte' | 'entente' | 'habitude' | 'serre';
+export type RaisonDoubles = 'equilibre' | 'forte' | 'jeu' | 'entente' | 'habitude' | 'serre';
 
 export type ConseilDoubles = {
   choix: ChoixDoubles[];
@@ -1379,13 +1389,14 @@ export type ConseilDoubles = {
   adversaires: { points: number; paires: number; division: string | null } | null;
 };
 
-export type JoueurDouble = VD & {
-  joueur_id: number;
-  prenom: string;
-  nom: string;
-  sexe: string | null;
-  points: number | null;
-};
+export type JoueurDouble = VD &
+  Jeu & {
+    joueur_id: number;
+    prenom: string;
+    nom: string;
+    sexe: string | null;
+    points: number | null;
+  };
 
 export type ConseilJoueurs = ConseilDoubles & { joueurs: JoueurDouble[] };
 
@@ -1469,6 +1480,7 @@ export type Accueil = {
     dossier: number;
     sondages: number;
     signalements: number;
+    jeu: number;
   };
   convocation: Convocation | null;
   rencontre: MaRencontre | null;

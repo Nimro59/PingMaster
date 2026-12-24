@@ -119,7 +119,7 @@ function Rencontre({ r, p, isSave, keep, isSeule }: { r: RencontrePrevue; p: Pre
               }}
             />
           )}
-          <Btn label={r.gardee ? 'Ouvrir la composition' : 'Composer moi-même'} size="sm" variant="ghost" style={gs.fill} onPress={open} />
+          <Btn label={r.gardee ? 'Ouvrir la composition' : 'Composer'} size="sm" variant="ghost" style={gs.fill} onPress={open} />
         </View>
       )}
     </Section>

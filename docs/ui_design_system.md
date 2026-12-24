@@ -48,7 +48,7 @@ l'icône de l'application, pensé pour un gymnase : contraste élevé, grandes z
    suivent sans répéter son nom ; l'heure au bout de chaque suite. L'état de mon dernier message s'écrit en toutes lettres
    (« Lu par 3 sur 8 »), les autres n'ont que leurs coches. Ce qu'on peut faire d'un message est dans un seul panneau
    (appui long, ou « … » à la souris).
-10. **Accessibilité** : libellé sur tout bouton sans texte, état annoncé (`accessibilityState`), contraste du texte d'au
+10. **Accessibilité** : libellé sur tout bouton sans texte, état annoncé (`aria-checked`, `aria-selected`, `aria-expanded`… : la version web ignore `accessibilityState`), contraste du texte d'au
    moins 4,5 pour 1, 38 px au moins pour une zone tactile, mouvement coupé si le téléphone le demande.
 
 ---
@@ -142,7 +142,7 @@ coupe les déplacements.
 | Annonces, Agenda | `actus.tsx`, `agenda.tsx` | Fil complet ; événements par type, à venir et passés. |
 | Discussion | `chat.tsx`, `canal/[id].tsx`, `canal/infos/[id].tsx` | Toutes les conversations, la plus récente d'abord, matchs proches en tête ; filtres (non lues, club, groupes, privés) et recherche dans les messages. Une conversation ; ses infos (membres, photos, notifications, gestion d'un groupe). |
 | Équipe, match, composition | `equipe/[id].tsx`, `rencontre/[id].tsx`, `compo/[id].tsx` | Poule, calendrier et équipes ouvertes à chaque joueur ; réponses, discussion, équipe, covoiturage, salle, feuille de rencontre ; composition et alertes. |
-| Préparer les équipes | `prevision.tsx`, `disponibles.tsx`, `doubles.tsx`, `brulage.tsx` | Équipes proposées par journée ou par joueur ; réponses de tout le club et relance ; doubles conseillés ; équipes où chacun peut encore jouer. |
+| Préparer les équipes | `prevision.tsx`, `disponibles.tsx`, `doubles.tsx`, `brulage.tsx` | Équipes proposées par journée ou par joueur ; réponses de tout le club et relance ; doubles conseillés, avec la main et le style de chacun (`JeuChoix`, aussi dans Mon compte) ; équipes où chacun peut encore jouer. |
 | Fiche d'un joueur | `joueur/[id].tsx` | Points, présences, tournois, face-à-face, lien vers la fiche FFTT. |
 | Pages de la FFTT, **sans compte** | `public/…` | Joueurs, fiche d'un joueur (Points, Saison, Parties), « Prévoir un match » (`duel.tsx`), équipes, adversaire, feuille d'une rencontre, bilan individuel, bilan des doubles (`doubles.tsx`), club en chiffres, critérium. |
 | Jeu | `scoreboard.tsx`, `tournoi.tsx`, `tournoi/[id].tsx`, `analyse.tsx` | Score en direct ; tournois internes ; analyse vidéo (web). |

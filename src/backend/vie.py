@@ -93,7 +93,7 @@ def anonymiser(jour: Optional[date] = None) -> int:
             lot = tuple(cibles[i:i + 500])
             marques = ", ".join("?" * len(lot))
             cursor.execute(f"""UPDATE joueurs SET prenom = ?, nom = ?, licence = NULL, points = NULL, sexe = NULL,
-                categorie = NULL, type_licence = NULL, etranger = 0, mute_saison = NULL, mutation_exceptionnelle = 0,
+                categorie = NULL, type_licence = NULL, main = NULL, style = NULL, etranger = 0, mute_saison = NULL, mutation_exceptionnelle = 0,
                 club_quitte = NULL, maj_le = ?, anonymise_le = ? WHERE id IN ({marques})""",
                            (*ANONYME, jour.isoformat(), jour.isoformat(), *lot))
             for table in EFFACES:

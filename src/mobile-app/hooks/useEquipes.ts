@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Tone } from '@/constants/theme';
 import { api, useApi, useFocused } from '@/hooks/useApi';
+import { direJeu } from '@/hooks/useJeu';
 import { act } from '@/hooks/useSubmit';
 import type {
   Alerte,
@@ -16,6 +17,8 @@ import type {
   EquipeDetail,
   IconName,
   ImportCal,
+  Jeu,
+  JoueurDouble,
   MaDispo,
   ModePrevision,
   Officiel,
@@ -97,7 +100,7 @@ const TOURS = 8;
 
 // Official sheets missing from the server's cache are read a few seconds at a time: asked again until all of them count.
 function useFeuilles<T extends { feuilles: { jouees: number; lues: number } }>(path: string) {
-  const { data, isLoad, isReady, err, run } = useFocused<T | null>(path, null);
+  const { data, setData, isLoad, isReady, err, run } = useFocused<T | null>(path, null);
   const tours = useRef(0);
   const lues = data?.feuilles.lues ?? 0;
   const isPart = !!data && lues < data.feuilles.jouees;
@@ -111,7 +114,7 @@ function useFeuilles<T extends { feuilles: { jouees: number; lues: number } }>(p
     return () => clearTimeout(t);
   }, [isPart, data, run]);
 
-  return { data, isLoad, isReady, err, isPart, reload: run };
+  return { data, setData, isLoad, isReady, err, isPart, reload: run };
 }
 
 export const useBrulage = (saison?: string | null, phase?: number | null) => {
@@ -119,29 +122,47 @@ export const useBrulage = (saison?: string | null, phase?: number | null) => {
   return { b, ...rest };
 };
 
-export const useDoubles = () => {
-  const { data: d, ...rest } = useFeuilles<DoublesClub>('/championnat/doubles');
-  return { d, ...rest };
-};
+// setJeu: hand or style of a player; the pairs are worked out again (rev) once they are all given: redo.
+export function useDoubles() {
+  const { data: d, setData, reload, ...rest } = useFeuilles<DoublesClub>('/championnat/doubles');
+  const [rev, setRev] = useState(0);
+  const jobs = useRef<Promise<boolean>[]>([]);
+
+  const setJeu = (j: JoueurDouble, x: Partial<Jeu>) => {
+    const show = (y: Partial<Jeu>) =>
+      setData(v => v && { ...v, joueurs: v.joueurs.map(o => (o.joueur_id === j.joueur_id ? { ...o, ...y } : o)) });
+    jobs.current.push(direJeu(j.joueur_id, j, x, show));
+  };
+
+  const redo = async () => {
+    const done = await Promise.all(jobs.current.splice(0));
+    if (!done.includes(true)) return;
+    setRev(n => n + 1);
+    reload();
+  };
+
+  return { d, reload, rev, setJeu, redo, ...rest };
+}
 
 // Doubles advised for players being chosen, debounced. The previous answer stays while the next one is on its way (isOld);
-// nothing below two players.
-export function useConseil(equipeId: number | null, joueurs: number[] | null) {
+// nothing below two players. rev: asked again when it changes.
+export function useConseil(equipeId: number | null, joueurs: number[] | null, rev = 0) {
   const [res, setRes] = useState<{ key: string; c: ConseilJoueurs | null } | null>(null);
-  const key = equipeId && joueurs && joueurs.length > 1 ? [`equipe=${equipeId}`, ...joueurs.map(j => `joueurs=${j}`)].join('&') : null;
+  const q = equipeId && joueurs && joueurs.length > 1 ? [`equipe=${equipeId}`, ...joueurs.map(j => `joueurs=${j}`)].join('&') : null;
+  const key = q && `${rev} ${q}`;
 
   useEffect(() => {
     if (!key) return;
     let isOff = false;
     const t = setTimeout(async () => {
-      const c = await api.get<ConseilJoueurs>(`/championnat/doubles/conseil?${key}`).catch(() => null);
+      const c = await api.get<ConseilJoueurs>(`/championnat/doubles/conseil?${q}`).catch(() => null);
       if (!isOff) setRes({ key, c });
     }, 350);
     return () => {
       isOff = true;
       clearTimeout(t);
     };
-  }, [key]);
+  }, [key, q]);
 
   return { conseil: key ? (res?.c ?? null) : null, isOld: !!key && res?.key !== key };
 }

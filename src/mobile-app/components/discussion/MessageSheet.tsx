@@ -63,7 +63,7 @@ function Contenu({ m, isLu, isMe, isDuo, isOuvert, canPin, canDel, onClose, ...a
               key={e}
               accessibilityRole="button"
               accessibilityLabel={`Réagir avec ${e}`}
-              accessibilityState={{ selected: mine === e }}
+              aria-selected={mine === e}
               onPress={() => {
                 hap.tap();
                 onClose();

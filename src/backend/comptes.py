@@ -20,13 +20,14 @@ def club_public(cursor, club_id: int) -> dict:
 
 
 def liens(cursor, utilisateur_ids: List[int]) -> Dict[int, List[dict]]:
-    """Rattachements (Lien[]) de chaque compte demandé."""
+    """Rattachements (Lien[]) de chaque compte demandé ; main et style du licencié une fois le rattachement validé."""
     resultat: Dict[int, List[dict]] = {u: [] for u in utilisateur_ids}
     if not utilisateur_ids:
         return resultat
     marques = ", ".join("?" * len(utilisateur_ids))
     cursor.execute(f"""
-        SELECT uj.id, uj.utilisateur_id, uj.joueur_id, j.nom, j.prenom, uj.lien, uj.statut
+        SELECT uj.id, uj.utilisateur_id, uj.joueur_id, j.nom, j.prenom, uj.lien, uj.statut,
+               CASE WHEN uj.statut = 'valide' THEN j.main END AS main, CASE WHEN uj.statut = 'valide' THEN j.style END AS style
         FROM utilisateur_joueurs uj JOIN joueurs j ON j.id = uj.joueur_id
         WHERE uj.utilisateur_id IN ({marques}) ORDER BY uj.id
     """, tuple(utilisateur_ids))
@@ -47,6 +48,14 @@ def equipes_du_compte(cursor, u: dict) -> List[dict]:
     """, (u["id"], u["club_id"], ent.saison(jour), phase_de(jour).numero, u["id"]))
     return [{"id": e["id"], "nom": e["nom"], "numero": e["numero"], "capitaine": e["capitaine_id"] == u["id"]}
             for e in rows(cursor)]
+
+
+def sans_main(cursor, u: dict) -> int:
+    """Joueurs de compétition du compte (lui, ses enfants) qui n'ont pas dit leur main : elle sert à former les doubles."""
+    cursor.execute("""SELECT COUNT(DISTINCT j.id) FROM utilisateur_joueurs uj JOIN joueurs j ON j.id = uj.joueur_id
+        WHERE uj.utilisateur_id = ? AND uj.statut = 'valide' AND j.actif = 1 AND j.main IS NULL
+          AND COALESCE(j.type_licence, '') NOT IN ('loisir', 'non_licencie')""", (u["id"],))
+    return cursor.fetchone()[0]
 
 
 def profil(cursor, u: dict) -> dict:

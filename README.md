@@ -6,7 +6,7 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 
 | | |
 | :--- | :--- |
-| **Version** | API 1.19.0, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
+| **Version** | API 1.20.0, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
 | **Plateformes** | Android (APK) · iPhone et ordinateur par la version web installable |
 | **Statut** | En production pour le J.S. Ouroux TT depuis novembre 2026 |
 
@@ -19,7 +19,7 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 | **Comptes et rôles** | Inscription avec le code du club, rôles membre / entraîneur / bureau / admin, rattachement des parents à leurs enfants validé par le bureau, suppression du compte |
 | **Licenciés et classement** | Effectif importé par le bureau depuis le fichier du club (aperçu avant toute modification), classement du club par points officiels, fiche joueur (points, progression, forme, bête noire, assiduité, équipes, tournois) |
 | **Entraînements** | Groupes et créneaux, séances générées, « je suis là » et absences prévenues, vue de l'entraîneur, statistiques d'assiduité, export |
-| **Championnat par équipes** | Équipes, calendrier, résultats et classements repris de la FFTT (goal-average, règle qui départage les ex æquo), disponibilités (dont « en réserve ») et relance, équipes proposées pour toutes les rencontres à venir, bilan des doubles et paires conseillées, contrôles réglementaires, brûlage et équipes encore ouvertes à chacun, convocations, covoiturage, feuille de rencontre à remplir (.xlsx) |
+| **Championnat par équipes** | Équipes, calendrier, résultats et classements repris de la FFTT (goal-average, règle qui départage les ex æquo), disponibilités (dont « en réserve ») et relance, équipes proposées pour toutes les rencontres à venir, bilan des doubles et paires conseillées (niveau, main et style de chacun, résultats ensemble), contrôles réglementaires, brûlage et équipes encore ouvertes à chacun, convocations, covoiturage, feuille de rencontre à remplir (.xlsx) |
 | **Tournois internes** | Poules, tableaux à places, consolante, simple ou double, handicap, appel des matchs et attribution des tables, palmarès |
 | **Vie du club** | Accueil qui montre d'abord ce qui attend une réponse, annonces par catégorie, agenda avec réponses, sondages, documents, droit à l'image, suivi administratif, tenues du club, signalements, salle ouverte |
 | **Messagerie** | Une discussion par match, par équipe et pour tout le club, messages privés et groupes entre adultes ; réponse à un message précis, réactions, photos, « envoyé, reçu, lu », transfert, recherche, envoi repris quand le réseau revient |

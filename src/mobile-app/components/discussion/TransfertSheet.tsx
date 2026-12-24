@@ -57,7 +57,8 @@ function Choix({ m, onClose, onDone }: Props & { m: Message }) {
                 key={c.id}
                 onPress={() => flip(c.id)}
                 accessibilityRole="checkbox"
-                accessibilityState={{ checked: isOn, disabled: !isOn && sel.length >= MAX }}
+                aria-checked={isOn}
+                aria-disabled={!isOn && sel.length >= MAX}
                 style={({ pressed }) => [gs.row, s.row, pressed && s.pressed]}
               >
                 <Ionicons name={isOn ? 'checkbox' : 'square-outline'} size={22} color={isOn ? C.primary : C.textMuted} />

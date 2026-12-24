@@ -7,6 +7,7 @@ import { Header } from '@/components/ui/Header';
 import { Screen } from '@/components/ui/Screen';
 import { C, gs, sp, txt } from '@/constants/theme';
 import { useSession } from '@/hooks/useSession';
+import { colle } from '@/utils/fmt';
 
 type Part = { title: string; items: string[] };
 
@@ -26,6 +27,7 @@ const parts = (ofClub: string): Part[] => [
       'Tes rattachements aux licenciés du club (toi, tes enfants) et leur statut.',
       'Ton groupe d’entraînement et celui de tes enfants, les présences aux séances et les absences prévenues avec leur motif (malade, blessure, école ou travail, indisponible, autre), sans aucun détail médical.',
       'Pour le championnat par équipes : les équipes, tes disponibilités par journée (avec les moments où tu n’es pas libre, ta voiture et le mot que tu y ajoutes), les compositions, tes réponses aux convocations, les résultats et les comptes rendus ; les voitures proposées et leurs passagers.',
+      'Si tu les donnes, ta main (droite ou gauche) et ton style de jeu, ou ceux de tes enfants, pour former les doubles. Un capitaine ou le bureau peut les compléter ; tu peux les corriger ou les effacer dans Mon compte.',
       'Pour les contrôles réglementaires, le bureau peut noter qu’un joueur compte comme étranger ou qu’il est muté cette saison, jamais sa nationalité.',
       'Entre adultes du club, tes messages privés et ceux des groupes dont tu es membre, ton choix d’en recevoir et les personnes que tu as bloquées.',
       'Les messages des canaux de discussion et les annonces publiées. Pour un message : celui auquel il répond, les personnes mentionnées (@), sa photo, s’il a été épinglé, modifié ou transféré, et les emojis choisis en réaction, avec leur auteur.',
@@ -68,7 +70,7 @@ const parts = (ofClub: string): Part[] => [
       'Ton e-mail et tes rattachements ne sont visibles que par le bureau et l’administrateur, pour la gestion du club.',
       'Pour les mentions (@), la liste des membres (prénom et nom) est visible de tous les membres connectés.',
       'Feuille de rencontre : le capitaine et le bureau peuvent télécharger une feuille déjà remplie avec le nom des joueurs alignés ; leur n° de licence n’y est écrit que pour le bureau.',
-      'Championnat : les compositions publiées et les résultats sont visibles de tous les membres ; tes disponibilités et ton mot, seulement des capitaines et du bureau ; les statuts étranger et muté, du bureau et des capitaines ; la liste des arbitres du club, du bureau ; le covoiturage, des convoqués, de leurs parents, des conducteurs et du capitaine (le numéro d’un conducteur seulement s’il figure dans l’annuaire).',
+      'Championnat : les compositions publiées et les résultats sont visibles de tous les membres ; tes disponibilités et ton mot, seulement des capitaines et du bureau ; les statuts étranger et muté, la main et le style de jeu, du bureau et des capitaines ; la liste des arbitres du club, du bureau ; le covoiturage, des convoqués, de leurs parents, des conducteurs et du capitaine (le numéro d’un conducteur seulement s’il figure dans l’annuaire).',
       'Canaux : Général pour tous les membres ; le canal d’une équipe pour ses joueurs, leurs parents, le capitaine et le bureau ; Parents des jeunes pour les parents d’un mineur et l’encadrement ; Entraîneurs et Bureau pour ces seuls rôles.',
       'Discussions des matchs : celle d’une rencontre est ouverte aux joueurs de l’équipe et aux convoqués, à leurs parents, au capitaine et au bureau ; celle d’une journée, à tous les joueurs du championnat et à leurs parents, aux capitaines et au bureau.',
       'Messages privés et groupes : dans l’application, seuls leurs membres les lisent, ni le bureau ni l’administrateur n’y ont accès. Ils sont enregistrés sur le serveur du club, sans chiffrement de bout en bout. Un nouveau membre d’un groupe ne voit que ce qui s’écrit depuis son arrivée. Une personne bloquée n’en est pas informée.',
@@ -96,7 +98,7 @@ const parts = (ofClub: string): Part[] => [
       'Victoires, défaites, performances, bilans, forme du moment et adversaires fréquents sont comptés à l’affichage à partir de ces parties et de ces feuilles : ils ne sont pas enregistrés.',
       'La page « Prévoir un match », ouverte sans compte, compare deux joueurs du club, ou un joueur et un niveau de points. L’estimation est un simple calcul à partir de l’écart de points et des parties déjà jouées, fait à l’affichage et jamais enregistré : elle ne sert ni à classer ni à choisir un joueur.',
       'Les « Équipes proposées » aux capitaines et au bureau sont calculées à l’affichage : disponibilités, brûlage, points, équipe habituelle et temps de jeu. Rien n’est enregistré tant qu’un capitaine ne garde pas un brouillon, et c’est toujours lui qui compose l’équipe.',
-      'Les doubles conseillés sont calculés de la même façon, à partir des points et des doubles déjà joués ensemble. Ce n’est qu’un conseil : c’est le capitaine qui choisit.',
+      'Les doubles conseillés sont calculés de la même façon, à partir des points, des doubles déjà joués ensemble et, si tu les as donnés, de la main et du style de jeu de chacun. Ce n’est qu’un conseil : c’est le capitaine qui choisit.',
       'Quand la FFTT publie tes points du mois (ou ceux de ton enfant), une notification te les donne. Pour voir qu’ils ont changé, le serveur ne garde qu’une empreinte chiffrée, dont on ne peut pas retrouver les points. Il fait de même avec les n° de licence, pour prévenir le bureau quand une licence du club est validée.',
       'Le bureau peut couper l’accès à la FFTT à tout moment : les données reçues sont alors effacées sur-le-champ.',
     ],
@@ -126,7 +128,7 @@ const parts = (ofClub: string): Part[] => [
       'Les fiches de licenciés et les résultats sportifs restent gérés par le club.',
       'Pour ne rien perdre en cas de panne, un administrateur peut télécharger une sauvegarde des données du club, contre son mot de passe : ni mots de passe, ni messages privés ou de groupe, ni motifs d’absence, ni données de la FFTT gardées 24 heures, et un sondage anonyme n’y a que ses totaux. Il la garde en lieu sûr et supprime la précédente : ce que tu as effacé depuis disparaît avec elle.',
       'L’identifiant de notification d’un téléphone ou d’un navigateur est effacé à la déconnexion, quand tu retires l’autorisation, à la suppression du compte, quand ta session est coupée (mot de passe changé, compte désactivé) et après 6 mois sans ouverture de l’application.',
-      'Un joueur qui n’est plus licencié n’apparaît plus dans les listes ni dans le classement, et sa fiche est masquée aux membres : seul son nom reste dans les résultats des tournois passés. Sa fiche reste visible du bureau, de lui-même et de ses parents rattachés. Elle est conservée au plus 3 saisons (la saison où il a quitté le club compte), puis anonymisée : son nom devient « Ancien licencié », son n° de licence, son sexe et sa catégorie sont effacés, ainsi que ses rattachements, groupes, droit à l’image, dossiers et disponibilités ; ses présences et ses résultats restent, anonymes.',
+      'Un joueur qui n’est plus licencié n’apparaît plus dans les listes ni dans le classement, et sa fiche est masquée aux membres : seul son nom reste dans les résultats des tournois passés. Sa fiche reste visible du bureau, de lui-même et de ses parents rattachés. Elle est conservée au plus 3 saisons (la saison où il a quitté le club compte), puis anonymisée : son nom devient « Ancien licencié », son n° de licence, son sexe, sa catégorie, sa main et son style de jeu sont effacés, ainsi que ses rattachements, groupes, droit à l’image, dossiers et disponibilités ; ses présences et ses résultats restent, anonymes.',
     ],
   },
   {
@@ -181,7 +183,7 @@ function Lines({ items }: { items: string[] }) {
   return items.map(item => (
     <View key={item} style={[gs.row, s.item]}>
       <View style={s.dot} />
-      <Text style={[txt.sub, s.line]}>{item}</Text>
+      <Text style={[txt.sub, s.line]}>{colle(item)}</Text>
     </View>
   ));
 }

@@ -2,6 +2,27 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.20.0] — Lot 16 (suite) : main et style de jeu dans les doubles — 2026-12-24
+
+**Une migration automatique (18, deux colonnes) ; pas de nouvel APK.** Même ordre : push, puis mise à jour de l'application, que GitHub
+sait maintenant publier sans ordinateur (README, « Mettre en ligne »). Choix et règles à confirmer : `docs/plan/19-plan-lot16.md`, §2.
+
+- **Main et style de jeu** : chaque joueur les donne dans Mon compte, un parent pour son enfant ; un capitaine ou le bureau les complète
+  depuis « Doubles conseillés ». L'accueil le rappelle aux joueurs de compétition qui n'ont pas dit leur main.
+- **Doubles conseillés** : un gaucher avec un droitier, attaque et bloc, deux jeux de défense passent devant à niveau égal ; attaque et
+  défense, derrière. Chaque paire dit ce qui va bien, ou moins bien, ensemble ; ses résultats corrigent ce point de départ.
+- Vus du joueur, de ses parents rattachés, des capitaines et du bureau, jamais des pages publiques ; effacés avec la fiche anonymisée.
+- « Quoi de neuf » montre aussi la nouveauté d'avant à qui ne l'a pas lue.
+
+### Corrigé
+- Version web : les lecteurs d'écran annoncent ce qui est coché, choisi ou déplié (iPhone, ordinateur).
+- La raison d'un double conseillé ne dit plus que les chances sont les mêmes « partout » quand un seul autre choix se vaut.
+- Équipes proposées : le bouton « Composer » n'est plus coupé sur un petit écran.
+
+### API
+- Nouvelle route : `PUT /joueurs/{id}/jeu`. `main` et `style` dans `Lien` et `JoueurDouble`, `accords` de chaque paire conseillée,
+  raison `jeu` ; `GET /accueil` : `a_faire.jeu`.
+
 ## [1.19.0] — Lot 16 : doubles, notifications par rôle, messagerie complète — 2026-12-24
 
 **Deux migrations automatiques (16 et 17, ajouts seulement) ; pas de nouvel APK.** Ordre : push (API et site), puis `eas update`. Une

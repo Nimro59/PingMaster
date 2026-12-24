@@ -7,6 +7,7 @@ import canaux
 import criterium
 import push
 import suivi_fftt
+from comptes import sans_main
 from database import get_db_connection
 from routers import championnat, dossiers, salle, signalements, sondages, vestiaire
 from securite import a_le_role, utilisateur_courant
@@ -18,8 +19,8 @@ router = APIRouter()
 def lire_accueil(u: dict = Depends(utilisateur_courant)):
     """À faire : dispos, convocations à confirmer, réponses attendues à l'agenda, droit à l'image à donner, dossiers
     incomplets (une fois le suivi de la saison commencé par le bureau), sondages ouverts sans réponse, signalements
-    ouverts (encadrement). Points FFTT de mes joueurs, critérium fédéral (prochain tour, places du club au dernier tour) :
-    d'après le cache seul."""
+    ouverts (encadrement), main de mes joueurs à dire (doubles). Points FFTT de mes joueurs, critérium fédéral (prochain
+    tour, places du club au dernier tour) : d'après le cache seul."""
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -37,6 +38,7 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         conn.commit()
         annonces = vestiaire.nouveaux(cursor, u)
         a_voter = sondages.a_repondre(cursor, u)
+        jeu = sans_main(cursor, u)
         signales = signalements.ouverts(cursor, u["club_id"]) if a_le_role(u, "entraineur") else 0
         etat_salle = salle.etat_du_jour(cursor, u["club_id"])
         crit = criterium.accueil(cursor)
@@ -47,7 +49,7 @@ def lire_accueil(u: dict = Depends(utilisateur_courant)):
         "a_faire": {"dispos": champ["dispos"], "convocations": champ["convocations"], "agenda": agenda,
                     "image": sum(1 for x in licencies if x["repondre"] and x["image"] is None),
                     "dossier": sum(1 for x in licencies if x["dossier"] and not x["dossier"]["complet"]),
-                    "sondages": a_voter, "signalements": signales},
+                    "sondages": a_voter, "signalements": signales, "jeu": jeu},
         "convocation": champ["convocation"],
         "rencontre": champ["rencontre"],
         "equipes": champ["equipes"],

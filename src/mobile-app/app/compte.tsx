@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LienRow } from '@/components/club/LienRow';
 import { RoleBadge } from '@/components/club/RoleBadge';
+import { JeuChoix } from '@/components/equipes/JeuChoix';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Btn, IconBtn } from '@/components/ui/Btn';
@@ -18,6 +19,7 @@ import { Screen } from '@/components/ui/Screen';
 import { Toggle } from '@/components/ui/Toggle';
 import { C, gs, sp, txt } from '@/constants/theme';
 import { useCompte } from '@/hooks/useCompte';
+import { useMonJeu } from '@/hooks/useJeu';
 import { useSession } from '@/hooks/useSession';
 import { useSuivi } from '@/hooks/useSuivi';
 import type { SuiviLicencie } from '@/types';
@@ -30,6 +32,7 @@ export default function CompteScreen() {
   const { moi } = useSession();
   const { ident, saveName, contact, saveContact, busy, unlink, del, remove, isRefresh, reload } = useCompte();
   const { suivi, busy: imgBusy, setImage, reload: reloadSuivi } = useSuivi();
+  const jeu = useMonJeu();
   const [prenom, setPrenom] = useState(moi?.prenom ?? '');
   const [nom, setNom] = useState(moi?.nom ?? '');
   const [tel, setTel] = useState(moi?.telephone ?? '');
@@ -120,6 +123,15 @@ export default function CompteScreen() {
               )}
             </Card>
           </Section>
+
+          {jeu.liens.length > 0 && (
+            <Section title="Main et style de jeu">
+              <Text style={[txt.sub, txt.para]}>
+                Pour former les doubles du championnat. Seuls les capitaines et le bureau les voient, et peuvent les compléter.
+              </Text>
+              <JeuChoix joueurs={jeu.liens} onSet={jeu.set} />
+            </Section>
+          )}
 
           <Section title="Téléphone et annuaire">
             <Card style={s.form}>

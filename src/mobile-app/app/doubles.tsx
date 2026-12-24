@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { duo, Paires } from '@/components/equipes/Doubles';
+import { JeuChoix } from '@/components/equipes/JeuChoix';
 import { quand } from '@/components/equipes/MatchHero';
 import { ChoixJoueur } from '@/components/fftt/ChoixJoueur';
 import { Btn } from '@/components/ui/Btn';
@@ -15,13 +16,15 @@ import { LoadState } from '@/components/ui/LoadState';
 import { Notice } from '@/components/ui/Notice';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
+import { Sheet } from '@/components/ui/Sheet';
 import { C, sp, txt } from '@/constants/theme';
 import { phaseLabel, useConseil, useDoubles } from '@/hooks/useEquipes';
 import { useSession } from '@/hooks/useSession';
 import { useRefresh } from '@/hooks/useStats';
 import type { ConseilDoubles, DoublesClub, EquipeDoubles, JoueurDouble } from '@/types';
 import { gagnesLabel, raisonLabel } from '@/utils/doubles';
-import { courts, nomEquipe, plural, ptsLabel } from '@/utils/fmt';
+import { cap, courts, nomEquipe, plural, ptsLabel } from '@/utils/fmt';
+import { jeuLabel } from '@/utils/jeu';
 
 const idsOf = (s?: string) => (s ?? '').split(',').map(Number).filter(Boolean);
 
@@ -30,13 +33,14 @@ const doublesOf = (j: JoueurDouble) => {
   return n ? `${plural(j.victoires, 'double gagné', 'doubles gagnés')} sur ${n}` : 'Aucun double cette saison';
 };
 
-// Captains and bureau: how to pair the players of each team for its next match. Nothing is saved.
+// Captains and bureau: how to pair the players of each team for its next match. Nothing is saved but hands and styles.
 // Opened from a line-up, equipe and joueurs are its team and its players.
 export default function DoublesScreen() {
   const params = useLocalSearchParams<{ equipe?: string; joueurs?: string }>();
   const { moi } = useSession();
   const [sel, setSel] = useState<number | null>(Number(params.equipe) || null);
-  const { d, isLoad, isReady, err, isPart, reload } = useDoubles();
+  const club = useDoubles();
+  const { d, isLoad, isReady, err, isPart, reload } = club;
   const { isRefresh, refresh } = useRefresh(() => reload(true));
   const equipes = d?.equipes ?? [];
   const e = equipes.find(x => x.id === sel) ?? equipes.find(x => x.capitaine?.id === moi?.id) ?? equipes[0];
@@ -66,7 +70,7 @@ export default function DoublesScreen() {
                   text={`Lecture des feuilles de match : ${d.feuilles.lues} sur ${d.feuilles.jouees}. Les conseils se précisent.`}
                 />
               )}
-              <Equipe key={e.id} e={e} d={d} init={e.id === Number(params.equipe) ? idsOf(params.joueurs) : []} />
+              <Equipe key={e.id} e={e} d={d} club={club} init={e.id === Number(params.equipe) ? idsOf(params.joueurs) : []} />
               <Methode />
             </>
           )}
@@ -83,11 +87,14 @@ function origineLabel({ origine, rencontre: r }: EquipeDoubles, phase: number) {
   return `Journée ${r.journee}, ${quand(r).toLowerCase()}, contre ${r.adversaire}${origine ? ` : ${etat[origine]}` : ''}`;
 }
 
+type EquipeProps = { e: EquipeDoubles; d: DoublesClub; club: ReturnType<typeof useDoubles>; init: number[] };
+
 // js: players tried here instead of the line-up; empty as long as nobody was changed.
-function Equipe({ e, d, init }: { e: EquipeDoubles; d: DoublesClub; init: number[] }) {
+function Equipe({ e, d, club, init }: EquipeProps) {
   const [js, setJs] = useState(init);
   const [rang, setRang] = useState<number | null>(null);
-  const { conseil, isOld } = useConseil(e.id, js);
+  const [isJeu, setJeu] = useState(false);
+  const { conseil, isOld } = useConseil(e.id, js, club.rev);
   const alignes = js.length ? js : e.joueurs;
   const c = js.length ? conseil : e;
 
@@ -99,6 +106,7 @@ function Equipe({ e, d, init }: { e: EquipeDoubles; d: DoublesClub; init: number
     return j ? court(j) : 'Joueur';
   };
   const change = rang === null ? undefined : list[rang];
+  const sans = list.filter(j => !j.main || !j.style).length;
 
   const pick = (j: JoueurDouble) => setJs(rang !== null && rang < list.length ? alignes.map((x, i) => (i === rang ? j.joueur_id : x)) : [...alignes, j.joueur_id]);
 
@@ -113,19 +121,26 @@ function Equipe({ e, d, init }: { e: EquipeDoubles; d: DoublesClub; init: number
           <Row
             key={j.joueur_id}
             label={`${j.prenom} ${j.nom}`}
-            sub={`${ptsLabel(j.points, true)}, ${doublesOf(j).toLowerCase()}`}
+            sub={[`${ptsLabel(j.points, true)}, ${doublesOf(j).toLowerCase()}`, cap(jeuLabel(j))].filter(Boolean).join('\n')}
             right={<Ionicons name="swap-horizontal" size={20} color={C.primary} accessibilityLabel="Essayer un autre joueur" />}
             onPress={() => setRang(i)}
           />
         ))}
         {list.length < e.nb_joueurs && <Row label="Ajouter un joueur" right={<Ionicons name="add" size={22} color={C.primary} />} onPress={() => setRang(list.length)} />}
+        {list.length > 0 && (
+          <Row
+            label="Main et style de jeu"
+            sub={sans ? `À compléter pour ${plural(sans, 'joueur')}` : 'Connus pour toute l’équipe'}
+            onPress={() => setJeu(true)}
+          />
+        )}
       </Group>
       {js.length > 0 && <Btn label="Revenir à l’équipe prévue" variant="ghost" size="sm" onPress={() => setJs([])} />}
 
       {list.length < 2 ? (
         <Text style={[txt.sub, txt.para]}>Il faut au moins deux joueurs pour former un double.</Text>
       ) : c?.choix.length ? (
-        <View style={[s.conseil, isOld && s.old]}>
+        <View style={[s.conseil, (isOld || club.isLoad) && s.old]}>
           <Conseil c={c} nom={nom} />
         </View>
       ) : (
@@ -153,6 +168,20 @@ function Equipe({ e, d, init }: { e: EquipeDoubles; d: DoublesClub; init: number
           />
         )}
       </ChoixJoueur>
+
+      <Sheet
+        visible={isJeu}
+        onClose={() => {
+          setJeu(false);
+          club.redo();
+        }}
+        title="Main et style de jeu"
+        sub="Chacun peut aussi les donner dans Mon compte"
+      >
+        <ScrollView contentContainerStyle={s.jeu} showsVerticalScrollIndicator={false}>
+          <JeuChoix joueurs={list} onSet={club.setJeu} />
+        </ScrollView>
+      </Sheet>
     </>
   );
 }
@@ -205,9 +234,15 @@ function Methode() {
             jouer ensemble passent devant.
           </Text>
           <Text style={[txt.sub, txt.para]}>
-            Le reste, c’est toi qui le connais : le style de chacun, la forme du jour, l’entente. Un gaucher va bien avec un
-            droitier : s’il y a deux gauchers dans l’équipe, sépare-les.
+            Un gaucher et un droitier se gênent moins autour de la table : l’application leur donne d’avance l’équivalent d’un double
+            gagné ensemble. Attaque et bloc, ou deux jeux de défense, vont bien ensemble ; attaque et défense, moins bien : cela compte
+            deux fois moins. Ce sont des repères d’entraîneurs, pas une mesure : dès que la paire a joué, ses résultats prennent le
+            dessus.
           </Text>
+          <Text style={[txt.sub, txt.para]}>
+            S’il n’y a qu’un gaucher à quatre, il joue de toute façon avec un droitier : sa main ne change pas l’ordre des choix.
+          </Text>
+          <Text style={[txt.sub, txt.para]}>Le reste, c’est toi qui le connais : la forme du jour, l’envie, l’entente.</Text>
         </Fold>
       </List>
       <View style={s.liens}>
@@ -223,5 +258,6 @@ const s = StyleSheet.create({
   conseil: { gap: sp.xl },
   old: { opacity: 0.5 },
   sans: { marginBottom: sp.md },
+  jeu: { gap: sp.md },
   liens: { gap: sp.sm },
 });

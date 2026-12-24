@@ -13,7 +13,7 @@ export function Fold({ title, children }: Props) {
       <Pressable
         onPress={() => setOpen(v => !v)}
         accessibilityRole="button"
-        accessibilityState={{ expanded: isOpen }}
+        aria-expanded={isOpen}
         style={({ pressed }) => [gs.row, s.head, pressed && s.pressed]}
       >
         <Text style={[txt.h3, gs.fill]}>{title}</Text>

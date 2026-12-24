@@ -62,6 +62,12 @@ export function Todos({ acc }: { acc: Accueil }) {
       sub: 'Table, filet, balles… à prendre en charge',
       onPress: () => router.push('/signalements'),
     },
+    a.jeu > 0 && {
+      key: 'jeu',
+      label: a.jeu > 1 ? 'Droitiers ou gauchers ?' : 'Droitier ou gaucher ?',
+      sub: 'Pour bien former les doubles',
+      onPress: () => router.push('/compte'),
+    },
   ];
   const todos = items.filter((x): x is Todo => !!x);
   if (!todos.length) return null;

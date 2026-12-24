@@ -1032,6 +1032,12 @@ def _messagerie(cursor):
     )""")
 
 
+def _jeu(cursor):
+    """Lot 16 : main (droitier, gaucher) et style de jeu (attaque, bloc, defense, tout) d'un licencié, pour former les doubles."""
+    ajouter_colonne(cursor, "joueurs", "main TEXT")
+    ajouter_colonne(cursor, "joueurs", "style TEXT")
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -1063,6 +1069,7 @@ MIGRATIONS = [
     (15, "disponibilites", _disponibilites),
     (16, "lectures", _lectures),
     (17, "messagerie", _messagerie),
+    (18, "jeu", _jeu),
 ]
 
 

@@ -10,8 +10,9 @@ Lot fait le 24/12/2026, d'après les premiers retours des membres qui testent l'
 | Des notifications selon le rôle : le trésorier voudrait « seulement » celles du bureau (affiliations, organisation des équipes…) | Un interrupteur par rôle, et trois nouveaux sujets : organisation des équipes, licences et rattachements, matériel signalé (§3). |
 | Voir si un message a été envoyé, mais aussi reçu et lu | Une coche : envoyé ; deux : reçu ; deux en bleu : lu. À plusieurs, « Lu par 3 sur 8 » et les noms au toucher (§4). |
 | Répondre à un message précis, réagir avec un emoji : une messagerie complète, pour remplacer entièrement WhatsApp | Réponse citée, réactions, photos, groupes, modifier, copier, transférer, rechercher, envoi repris quand le réseau revient (§4). |
+| Tenir compte de la main et du style de jeu dans les doubles ; chaque joueur les annonce dans les réglages de son compte (demande du soir, après la mise en ligne) | « Main et style de jeu » dans Mon compte, et pour les capitaines dans « Doubles conseillés » ; le calcul en tient compte et dit pourquoi (§2, point 4). |
 
-## 2. Doubles : méthode, à confirmer par Gabriel
+## 2. Doubles : méthode (point 4 à confirmer par Gabriel)
 
 1. Un joueur ne dispute qu'un double par rencontre (règlements sportifs, I.203.3) : quatre joueurs ne donnent que **trois
    façons** de former les paires. L'application les classe par nombre de doubles qu'elles devraient gagner.
@@ -19,12 +20,28 @@ Lot fait le 24/12/2026, d'après les premiers retours des membres qui testent l'
    ce calcul désigne le vainqueur de trois doubles sur quatre.
 3. **Entente** : manches gagnées ensemble au-delà, ou en deçà, de ce qu'annonçaient les points. Elle pèse peu tant que la paire a peu
    joué. « Mieux que prévu » ne s'écrit qu'à partir de deux doubles, et quand l'écart dépasse le hasard.
-4. **Adversaires** : les paires déjà rencontrées cette saison dans la division ; sans elles, une équipe du même niveau.
-5. **À chances égales** (moins de 0,05 double d'écart) : les paires qui ont déjà joué ensemble au moins deux doubles de plus ; sinon,
-   l'application le dit et laisse le capitaine choisir selon le style et l'envie de chacun.
-6. Gaucher ou droitier, jeu d'attaque ou de défense ne sont pas demandés : la fiche d'un joueur ne les contient pas. À ajouter si les
-   capitaines le souhaitent.
-7. Un double contre un joueur seul ne compte pas. Rien n'est enregistré : tout se recalcule des feuilles de la FFTT.
+4. **Main et style de jeu** : des points ajoutés à la paire avant ses résultats, une fois les réponses données.
+
+   | Accord | Points | Pourquoi |
+   | :--- | :--- | :--- |
+   | Un gaucher et un droitier | +20 | Ils dégagent la table sans se croiser ; beaucoup des meilleures paires mondiales sont faites ainsi |
+   | Attaque et bloc | +10 | Le bloqueur renvoie la vitesse, l'attaquant conclut |
+   | Deux jeux de défense | +10 | Même rythme ; deux défenseuses, Hashimoto et Sato, ont gagné le double des finales WTT 2024 |
+   | Attaque et défense | −10 | Le défenseur laisse venir l'attaque adverse, que son partenaire doit subir |
+
+   20 points, c'est à peu près ce qu'apporte à une paire un double gagné ensemble (25 pour un 3-0, 16 pour un 3-1) ; deux doubles perdus
+   3-0 les effacent.
+   Ce sont des **repères d'entraîneurs, pas une mesure** : aucune étude trouvée ne chiffre l'écart, et une phase du club (59 doubles) est
+   bien trop courte pour le mesurer. Avec un seul gaucher à quatre, sa main ne change pas l'ordre des choix : il joue de toute façon avec
+   un droitier. Les valeurs sont dans `doubles.py` (`ACCORDS`).
+5. **Adversaires** : les paires déjà rencontrées cette saison dans la division ; sans elles, une équipe du même niveau.
+6. **À chances égales** (moins de 0,05 double d'écart) : les paires qui ont déjà joué ensemble au moins deux doubles de plus, puis celles
+   dont les mains et les styles vont le mieux ensemble ; sinon, l'application le dit et laisse le capitaine choisir.
+7. Un double contre un joueur seul ne compte pas. Rien n'est enregistré, que la main et le style de chacun : tout se recalcule des feuilles
+   de la FFTT.
+8. **Qui les donne, qui les voit** : le joueur, un parent rattaché pour son enfant ; un capitaine ou le bureau peut compléter. Vus d'eux
+   seuls, jamais des autres membres ni des pages publiques. L'accueil pose la question « Droitier ou gaucher ? » aux joueurs de
+   compétition tant qu'ils n'ont pas répondu.
 
 ## 3. Notifications : qui est prévenu de quoi, à confirmer par Gabriel
 
@@ -41,7 +58,8 @@ Lot fait le 24/12/2026, d'après les premiers retours des membres qui testent l'
 reçoit alors plus les annonces importantes (salle fermée, assemblée) : « Choisir sujet par sujet » permet de les garder.
 
 1. **Le bureau n'est plus notifié des canaux de toutes les équipes** : il les lit toujours, mais n'est prévenu que de ceux qui le
-   concernent.
+   concernent. Chacun peut rallumer ceux qu'il veut suivre (Notifications, « Choisir sujet par sujet », ou la cloche d'une conversation) :
+   confirmé par Gabriel le 24/12/2026.
 2. Un **refus** prévient le capitaine et le bureau.
 3. **Équipes à compléter**, l'avant-veille : le bureau reçoit une seule notification pour toutes les équipes, chaque capitaine la
    sienne. Une équipe qui n'a encore publié aucune composition s'organise autrement : elle n'est pas relancée.
@@ -54,12 +72,12 @@ reçoit alors plus les annonces importantes (salle fermée, assemblée) : « Cho
 1. **Reçu** : l'application du membre s'est ouverte depuis l'envoi. **Lu** : il a ouvert la conversation. Une notification affichée sans
    ouvrir l'application ne compte pas : Android ne le dit pas au serveur.
 2. On ne compte que ceux que la conversation concerne : dans le canal d'une équipe, pas le bureau, qui peut tout lire.
-3. **Confirmations de lecture** actives au départ ; chacun peut les couper dans Réglages, dans les deux sens.
+3. **Confirmations de lecture** actives au départ ; chacun peut les couper dans Réglages, dans les deux sens (confirmé, 24/12/2026).
 4. **Réactions** : 24 emojis, un par personne et par message, sans notification.
 5. **Modifier** : son auteur, dans le quart d'heure ; le message porte la mention « modifié ». Supprimer : à tout moment.
 6. **Transférer** : 5 conversations au plus, avec la mention « Transféré ».
 7. **Groupes** : créés par n'importe quel adulte du club, entre adultes qui acceptent les messages privés ; visibles de leurs seuls
-   membres, pas même du bureau. Qui le crée le gère et peut confier ce rôle. Un nouveau membre ne voit que la suite. Messages
+   membres, pas même du bureau (confirmé, 24/12/2026). Qui le crée le gère et peut confier ce rôle. Un nouveau membre ne voit que la suite. Messages
    effacés au bout d'un an.
 8. **Photos** : une phrase rappelle l'accord des personnes avant chaque envoi, sans donner les noms de ceux qui l'ont refusé.
 9. **Notifications** : une par conversation tant qu'elle n'est pas lue, aucune à qui l'a sous les yeux ; sur Android, en haut de
@@ -71,7 +89,9 @@ vocaux demandent un module natif, donc un nouvel APK : à décider avec le club.
 
 ## 5. Mise en service, dans l'ordre
 
-1. **Push sur `main`** : Render déploie l'API (migrations 16 et 17, ajouts seulement) et reconstruit le site. Vérifier :
+En ligne depuis le 24/12/2026 : API et site vers 21 h 30, application Android à 21 h 43. La main et le style de jeu suivent le même chemin.
+
+1. **Push sur `main`** : Render déploie l'API (migrations 16, 17 puis 18, ajouts seulement) et reconstruit le site. Vérifier :
    `/championnat/doubles` répond 401 sans compte (404 : ancienne version).
 2. **Mise à jour Android** : `npm run maj` depuis `src/mobile-app`, ou, sans ordinateur, le workflow GitHub « Application Android »
    ([README](../../README.md), « Mettre en ligne »). La nouvelle app a besoin de la nouvelle API : jamais l'inverse. Une app pas encore

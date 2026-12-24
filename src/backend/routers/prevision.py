@@ -207,7 +207,7 @@ def _fiche(joueurs: Dict[int, dict], j: int) -> dict:
 
 
 def _paires(joueurs: Dict[int, dict], js: List[int], d: doubles.Doubles, e: dict) -> List[List[int]]:
-    return doubles.paires({j: joueurs[j]["points"] for j in js}, d, e)
+    return doubles.paires(doubles.joueurs(joueurs, js), d, e)
 
 
 def _journees(pv: prevision.Prevision, joueurs: Dict[int, dict], vals: champ.Regles, dispos: Dict[Tuple[int, int], dict],

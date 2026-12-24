@@ -54,7 +54,8 @@ export function Btn({ label, onPress, variant = 'primary', size = 'md', icon, is
         disabled={disabled || isLoad}
         hitSlop={isSm ? hit : undefined}
         accessibilityRole="button"
-        accessibilityState={{ disabled: !!disabled, busy: !!isLoad }}
+        aria-disabled={!!disabled}
+        aria-busy={!!isLoad}
         style={[s.base, { height: height[size], backgroundColor: bg }, isSm && s.sm, disabled && s.off]}
       >
         {isLoad ? (
@@ -110,7 +111,8 @@ export function IconBtn({
         hitSlop={hit}
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityState={{ disabled: !!disabled, selected: !!selected }}
+        aria-disabled={!!disabled}
+        aria-selected={!!selected}
         style={[
           s.icon,
           { width: size, height: size, borderRadius: size / 2, backgroundColor: bg, borderColor: border },

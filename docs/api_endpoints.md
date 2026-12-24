@@ -3,7 +3,7 @@
 | | |
 | :--- | :--- |
 | **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux, messages privés et groupes : membres, droits, non-lus, lectures), `src/backend/messagerie.py` (messages : réponses, réactions, photos, recherche), `src/backend/salons.py` (groupes des membres), `src/backend/direct.py` (ce qui se passe dans une conversation ouverte), `src/backend/images.py` (photos rattachées), `src/backend/qualites.py` (notifications par rôle), `src/backend/doubles.py` (bilan des doubles et paires conseillées), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.19.0 |
+| **Version** | 1.20.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
 | **Dernière mise à jour** | 24 décembre 2026 (lot 16) |
@@ -103,7 +103,7 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 | Méthode | Route | Rôle | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.19.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
+| `GET` | `/` | public | État du serveur : `{"status": "online", "version": "1.20.0", "base": "PostgreSQL"}` (ou `"SQLite"` en local). Utilisée par l'application pour l'indicateur de connexion. |
 
 ---
 
@@ -113,7 +113,8 @@ Une erreur renvoie un code HTTP et un objet `{"detail": "message lisible"}`, que
 
 ```text
 Club    = { id, nom, numero_affiliation: str|null, ville: str|null, salle_nom: str|null, salle_adresse: str|null }
-Lien    = { id, joueur_id, nom, prenom, lien: "moi"|"enfant", statut: "en_attente"|"valide"|"refuse" }
+Lien    = { id, joueur_id, nom, prenom, lien: "moi"|"enfant", statut: "en_attente"|"valide"|"refuse",
+            main: "droitier"|"gaucher"|null, style: "attaque"|"bloc"|"defense"|"tout"|null }   // null tant que le lien n'est pas validé
 Equipe  = { id, nom, numero, capitaine: bool }
 Moi     = { id, email, prenom, nom, role, telephone: str|null, annuaire: bool, prive: bool, lecture: bool,
             doit_changer_mdp: bool,
@@ -552,19 +553,22 @@ déjà pris la même journée ou le même jour, au-delà des limites de la 2e jo
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/championnat/doubles` | capitaine, bureau | Pour chaque équipe, les joueurs de sa prochaine rencontre et ses doubles conseillés ; **rien n'est enregistré**. `{saison, phase, feuilles: {jouees, lues}, equipes: [EquipeDoubles], joueurs: [JoueurDouble]}`. `origine` des joueurs : `publiee`, `brouillon`, `proposee` (équipes proposées) ou `depart` (pas de calendrier : équipes de départ de la phase suivante, celle que donne la réponse). `joueurs` : licenciés de compétition à choisir à leur place, avec leurs doubles de la saison. | — |
 | `GET` | `/championnat/doubles/conseil?equipe=&joueurs=&joueurs=` | capitaine, bureau | Les mêmes conseils pour 2 à 6 joueurs au choix : `ConseilDoubles + {joueurs: [JoueurDouble]}`. Joueur en double : `400` ; inactif : `404`. | — |
+| `PUT` | `/joueurs/{id}/jeu` | le joueur, un parent rattaché, un capitaine de la phase en cours ou de la suivante, le bureau | Main et style de jeu d'un licencié. Seuls les champs envoyés changent ; `null` efface. Réponse : `{joueur_id, main, style}`. Autre membre : `403` ; joueur inactif : `404`. | `{"main"?: "droitier"\|"gaucher"\|null, "style"?: "attaque"\|"bloc"\|"defense"\|"tout"\|null}` |
 
 Une équipe de quatre joue deux doubles et un joueur n'en dispute qu'un (règlements sportifs, I.203.3) : quatre joueurs ne
 donnent que **trois façons** de former les paires, classées par le nombre de doubles qu'elles devraient gagner (`doubles.py`) :
 
 * la force d'une paire est la moyenne des points de ses deux joueurs. Réglé sur les 59 doubles et 464 simples du club en
   phase 1 de 2026-2027 : ce calcul désigne le vainqueur de trois doubles sur quatre ;
-* l'**entente** la corrige : manches gagnées ensemble au-delà, ou en deçà, de ce qu'annonçaient les points (l'effet reste
+* s'y ajoute l'**accord** des mains et des styles, une fois donnés (`accords` de la paire) : `mains` (un gaucher et un droitier),
+  +20 points ; `attaque_bloc` et `defense_defense`, +10 ; `attaque_defense`, −10. Des repères d'entraîneurs, pas une mesure ;
+* l'**entente** corrige le tout : manches gagnées ensemble au-delà, ou en deçà, de ce qu'annonçaient les points (l'effet reste
   mesuré tant que la paire a peu joué) ;
 * les adversaires sont les paires déjà rencontrées cette saison dans la division ; sans elles, une équipe du même niveau.
 
-`raison` dit ce qui distingue le premier choix du suivant : `equilibre` ou `forte` (niveaux), `entente` (résultats ensemble),
-`habitude` (chances égales : les paires qui ont le plus joué ensemble), `serre` (chances égales : au capitaine de choisir selon
-le style de chacun). `/championnat/prevision` donne aussi la meilleure façon (`doubles`) de chaque rencontre et de chaque équipe
+`raison` dit ce qui distingue le premier choix du suivant : `equilibre` ou `forte` (niveaux), `jeu` (mains et styles), `entente`
+(résultats ensemble), `habitude` (chances égales : les paires qui ont le plus joué ensemble), `serre` (chances égales : au
+capitaine de choisir). Main et style ne sortent que dans ces routes et dans `Moi`. `/championnat/prevision` donne aussi la meilleure façon (`doubles`) de chaque rencontre et de chaque équipe
 de départ. Le bilan public est au §15.
 
 ### Composition, convocations, contrôles
@@ -681,10 +685,11 @@ Prevision       = { saison, phase, mode, garder, seuil, equipes: [Equipe + gere]
                     joueurs: [{joueur_id, prenom, nom, points, championnat, equipe, joues, brule_en, brule_fin, plan: {journée: équipe}}],
                     types: [{equipe_id, titulaires, doubles, remplacants}], types_pour: {saison, phase}|null }
 EquipeDoubles   = Equipe + ConseilDoubles + { gere: bool, rencontre: Rencontre|null, origine: "publiee"|"brouillon"|"proposee"|"depart"|null, joueurs: [id] }
-ConseilDoubles  = { choix: [{ gagnes: float, paires: [{ joueurs: [id, id], chance: int (%), victoires, defaites, manches_g, manches_p,
-                      attendues: float }] }] (3 au plus, le meilleur d'abord), raison: "equilibre"|"forte"|"entente"|"habitude"|"serre"|null,
+ConseilDoubles  = { choix: [{ gagnes: float, paires: [{ joueurs: [id, id], chance: int (%), accords: ["mains"|"attaque_bloc"|"defense_defense"|"attaque_defense"],
+                      victoires, defaites, manches_g, manches_p, attendues: float }] }] (3 au plus, le meilleur d'abord),
+                    raison: "equilibre"|"forte"|"jeu"|"entente"|"habitude"|"serre"|null,
                     adversaires: { points: int, paires: int, division }|null }   // attendues : manches qu'annonçaient les points
-JoueurDouble    = { joueur_id, prenom, nom, sexe, points, victoires, defaites }   // doubles de la saison, tous partenaires
+JoueurDouble    = { joueur_id, prenom, nom, sexe, points, main, style, victoires, defaites }   // doubles de la saison, tous partenaires
 Convocation     = Rencontre + { equipe: nom, mes: [{joueur_id, prenom, statut: "convoque"|"confirme"|"decline"}] }
 RencontreDetail = Rencontre + { adresse, compte_rendu, equipe: Equipe, gere: bool, bureau: bool,
                     juge_arbitre: {joueur_id, nom}|null, compo: [{joueur_id, prenom, nom, points, position, statut?}],
@@ -713,7 +718,7 @@ J-3 (joueurs attendus sans réponse pour la journée), rappel la veille (convoqu
 `GET /accueil` (membre) : une seule requête pour l'accueil (le serveur gratuit met une cinquantaine de secondes à se réveiller).
 
 ```text
-{ a_faire: { dispos, convocations, agenda, image, dossier, sondages, signalements },   // nombres
+{ a_faire: { dispos, convocations, agenda, image, dossier, sondages, signalements, jeu },   // nombres ; jeu : mes joueurs sans main (§8)
   convocation: Convocation|null,                              // la prochaine convocation de mes joueurs (§8)
   rencontre: Rencontre & { equipe, saison, phase, mes: [{ joueur_id, prenom, dispo: "dispo"|"reserve"|"incertain"|"indispo"|null }] }|null,
   non_lus: { annonces, messages, matchs },
@@ -1050,7 +1055,7 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Écran / composant mobile | Hook | Routes appelées |
 | :--- | :--- | :--- |
 | Bienvenue, Me connecter, Créer mon compte, et session | `useAcces`, `useSession` | `POST /auth/connexion`, `POST /auth/inscription`, `GET /moi` |
-| « Qui es-tu ? » et Mon compte (identité, téléphone et annuaire, droit à l'image, dossier) | `useCompte`, `useSuivi` | `GET /joueurs`, `POST /moi/joueurs`, `DELETE /moi/joueurs/{id}`, `PATCH /moi`, `DELETE /moi`, `GET /moi/suivi`, `PUT /moi/droit-image/{id}` |
+| « Qui es-tu ? » et Mon compte (identité, main et style de jeu, téléphone et annuaire, droit à l'image, dossier) | `useCompte`, `useJeu`, `useSuivi` | `GET /joueurs`, `POST /moi/joueurs`, `DELETE /moi/joueurs/{id}`, `PATCH /moi`, `DELETE /moi`, `PUT /joueurs/{id}/jeu`, `GET /moi/suivi`, `PUT /moi/droit-image/{id}` |
 | Changement de mot de passe | `useMdp` | `POST /moi/mdp` |
 | Menu et Réglages (notifications par rôle, par sujet et par canal, confirmations de lecture, messages privés, compte et sécurité, vibrations, version et mise à jour) | `useNotifs`, `usePrives`, `useMaj` | `GET /moi/notifications/roles`, `PUT /moi/notifications/roles/{code}`, `PUT /moi/notifications/{categorie}`, `PUT /canaux/{id}/suivi`, `PATCH /moi`, `POST /moi/deconnexion` ; mise à jour : `expo-updates` sur Android, rechargement de la page sur le web |
 | Menu → Administration (Liens, Membres, Club) | `useAdmin` | `GET/PATCH /admin/utilisateurs…`, `POST …/mdp-temporaire`, `GET /admin/rattachements`, `POST …/valider`, `GET/PUT /admin/club`, `POST /admin/club/code`, `POST /admin/sauvegarde` |
@@ -1068,7 +1073,7 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Équipes du club, poule, feuille de match, prochain adversaire, bilan individuel et bilan des doubles (pages publiques `/public/equipes`, `/public/equipe/{cle}`, `/public/rencontre/{renc}?e={cle}`, `/public/adversaire/{cle}?j=`, `/public/bilan`, `/public/doubles`, sans compte) | `useFiche` | `GET /public/equipes`, `GET /public/equipes/{cle}`, `GET /public/equipes/{cle}/rencontres/{renc}`, `GET /public/equipes/{cle}/adversaire/{journee}`, `GET /public/equipes/bilan`, `GET /public/equipes/doubles` |
 | Menu → Administration → Club : « Données de la FFTT » (interrupteur, état, actualisation) | `useAdmin` | `GET`/`PUT /admin/fftt`, `POST /admin/fftt/actualiser` |
 | Équipes (onglet), équipe, rencontre, composition du capitaine, mes disponibilités, carte de l'accueil | `useEquipes` | `GET /championnat`, `GET /equipes/{id}`, `GET /rencontres/{id}`, `GET …/candidats`, `GET …/suggestion` (« Proposer une composition »), `POST …/controle`, `PUT …/composition`, `POST …/reponse`, `PUT`/`DELETE …/resultat`, `GET …/feuille` (« Télécharger la feuille à remplir »), `PUT /equipes/{id}/rang`, `PATCH /rencontres/{id}`, covoiturage, `GET`/`PUT /dispos`, `GET /championnat/brulage` |
-| Équipes → « Préparer les équipes » (capitaines, bureau) : Équipes proposées, Qui est disponible ?, Doubles conseillés, Brûlage | `useEquipes` | `GET /championnat/prevision`, `GET /championnat/doubles`, `GET /championnat/doubles/conseil`, `POST …/brouillons`, `GET /championnat/dispos`, `PUT /dispos`, `POST /championnat/dispos/relance`, `GET /championnat/brulage` |
+| Équipes → « Préparer les équipes » (capitaines, bureau) : Équipes proposées, Qui est disponible ?, Doubles conseillés, Brûlage | `useEquipes`, `useJeu` | `GET /championnat/prevision`, `GET /championnat/doubles`, `PUT /joueurs/{id}/jeu`, `GET /championnat/doubles/conseil`, `POST …/brouillons`, `GET /championnat/dispos`, `PUT /dispos`, `POST /championnat/dispos/relance`, `GET /championnat/brulage` |
 | Menu → Championnat (bureau) : équipes, calendrier, règles, officiels, statuts | `useEquipes`, `usePlayers` | `/equipes…`, `/rencontres`, `POST /championnat/import`, `POST /championnat/fftt` (« Mettre à jour depuis la FFTT »), `POST /championnat/copie`, `GET /championnat/comptes`, `/championnat/regles`, `/championnat/joueurs…`, `/officiels…`, `GET /joueurs` |
 | Équipes → Tournois internes (liste, palmarès, tournoi : inscrits, poules, tableaux, tables, classement) | `useTournoi`, `usePlayers` | toutes les routes `/tournois…` (dont `POST /tournois/invite`) sauf `GET /tournois/{id}/participants` et `/poules` (anciennes applications), `GET /joueurs` (ajout d'un inscrit) |
 | Discussion (matchs, canaux, messages privés, groupes), une conversation et ses infos | `useConversations`, `useConversation`, `useCanaux`, `usePrives`, `useSalons` | `GET /canaux?matchs=true`, `GET /rencontres/{id}/discussions`, `/canaux/{id}/…` (messages, écrit, membres, photos, suivi), `/messages/{id}…` (modifier, transférer, réagir, lectures, épingler, supprimer), `GET /messages/recherche`, `POST /photos`, `/prives…`, `/salons…` |

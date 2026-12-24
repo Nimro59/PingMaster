@@ -165,7 +165,7 @@ function Preset({ label, isOn, onPress }: { label: string; isOn: boolean; onPres
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
         accessibilityRole="button"
-        accessibilityState={{ selected: isOn }}
+        aria-selected={isOn}
         style={[s.preset, isOn && s.presetOn]}
       >
         <Text style={[txt.h3, txt.num, isOn && s.presetTxtOn]}>{label}</Text>

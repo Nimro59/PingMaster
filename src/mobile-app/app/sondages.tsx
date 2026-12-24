@@ -89,7 +89,8 @@ function SondageCard({ s: p, isBusy, onVote, onClose, onDelete }: CardProps) {
           onPress={() => tap(o)}
           disabled={!p.ouvert}
           accessibilityRole={p.multiple ? 'checkbox' : 'radio'}
-          accessibilityState={{ checked: o.moi, disabled: !p.ouvert }}
+          aria-checked={o.moi}
+          aria-disabled={!p.ouvert}
           style={({ pressed }) => [s.opt, o.moi && s.optOn, pressed && s.pressed]}
         >
           <View style={[s.bar, { width: `${(o.votes / max) * 100}%` }, o.moi && s.barOn]} />

@@ -64,7 +64,7 @@ export function JoueursSheet({ visible, nom, joueurs, selected, onSave, onClose 
             <Pressable
               onPress={() => flip(j.id)}
               accessibilityRole="checkbox"
-              accessibilityState={{ checked: isOn }}
+              aria-checked={isOn}
               style={({ pressed }) => [gs.row, s.row, pressed && s.pressed]}
             >
               <Ionicons name={isOn ? 'checkbox' : 'square-outline'} size={22} color={isOn ? C.primary : C.textMuted} />

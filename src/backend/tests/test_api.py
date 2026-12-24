@@ -322,7 +322,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 18)), f"schema_version = [1 … 17] (passage {passage})")
+        ok(versions() == list(range(1, 19)), f"schema_version = [1 … 18] (passage {passage})")
         ok({"messages_recus", "lecture"} <= cols("utilisateurs"), "migration 16 : messages reçus, confirmations de lecture")
         ok({"reponse_a", "modifie_le", "transfere", "systeme", "cle"} <= cols("messages") and cols("reactions") == {"message_id", "utilisateur_id", "emoji", "le"}
            and cols("salon_membres") == {"canal_id", "utilisateur_id", "gere", "depuis", "le"}, "migration 17 : réponses, réactions, groupes")
@@ -405,6 +405,8 @@ if vierge:
         ok({"canal_id", "epingle_le", "epingle_par"} <= cols("messages") and "epingle_le" in cols("posts")
            and {"annonces_lues", "telephone", "annuaire"} <= cols("utilisateurs") and "reponse" in cols("evenements")
            and {"inactif_depuis", "anonymise_le"} <= cols("joueurs"), "migration 8 : nouvelles colonnes")
+        ok({"main", "style"} <= cols("joueurs") and sql("SELECT DISTINCT main, style FROM joueurs") == [(None, None)],
+           "migration 18 : main et style de jeu, à dire")
         ok(sql("SELECT reponse FROM evenements") == [(0,)] and sql("SELECT DISTINCT inactif_depuis FROM joueurs") == [(None,)],
            "migration 8 : ancien événement sans réponse demandée ; joueurs actifs sans date d'inactivité")
         ok(cols("tenues") == {"id", "club_id", "nom", "periode", "actuelle", "modele", "maj_le"}
@@ -470,7 +472,7 @@ anon = None  # TestClient sans en-tête (défini plus bas)
 CHAMPS_MOI = {"id", "email", "prenom", "nom", "role", "telephone", "annuaire", "prive", "lecture", "doit_changer_mdp", "club",
               "joueurs", "equipes"}
 CHAMPS_CLUB = {"id", "nom", "numero_affiliation", "ville", "salle_nom", "salle_adresse"}
-CHAMPS_LIEN = {"id", "joueur_id", "nom", "prenom", "lien", "statut"}
+CHAMPS_LIEN = {"id", "joueur_id", "nom", "prenom", "lien", "statut", "main", "style"}
 CHAMPS_JOUEUR = {"id", "licence", "nom", "prenom", "points", "club", "sexe", "categorie", "type_licence", "actif"}
 CHAMPS_PUBLICS = CHAMPS_JOUEUR - {"licence", "type_licence"}  # ce qu'un membre voit d'un joueur qui n'est pas le sien
 CHAMPS_ADMIN_U = {"id", "email", "prenom", "nom", "role", "actif", "cree_le", "derniere_connexion", "joueurs"}
@@ -572,7 +574,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.19.0", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.20.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -5571,7 +5573,7 @@ with TestClient(api.app) as anon:
     # --- AE12. Accueil : à faire, prochaine rencontre et ma dispo, convocation
     acc = accueil7("a7")
     ok(set(acc) == {"a_faire", "convocation", "rencontre", "equipes", "non_lus", "salle", "criterium", "points"}
-       and set(acc["a_faire"]) == {"dispos", "convocations", "agenda", "image", "dossier", "sondages", "signalements"},
+       and set(acc["a_faire"]) == {"dispos", "convocations", "agenda", "image", "dossier", "sondages", "signalements", "jeu"},
        f"forme de l'accueil {acc}")
     ok(acc["a_faire"]["dispos"] == 1 and acc["convocation"] is None
        and (acc["rencontre"]["id"], acc["rencontre"]["equipe"], acc["rencontre"]["saison"], acc["rencontre"]["phase"],
@@ -5617,7 +5619,7 @@ with TestClient(api.app) as anon:
     sid = sql("SELECT MAX(id) FROM seances")[0][0]
     sql("INSERT INTO presences (seance_id, joueur_id, date, statut, motif, motif_texte) VALUES (?, ?, '2026-09-10', "
         "'absent_prevenu', 'autre', 'texte personnel')", (sid, JZ))
-    sql("UPDATE joueurs SET inactif_depuis = '2026-09-20' WHERE id IN (?, ?)", (JZ, JR))
+    sql("UPDATE joueurs SET inactif_depuis = '2026-09-20', main = 'gaucher', style = 'defense' WHERE id IN (?, ?)", (JZ, JR))
     sql("UPDATE joueurs SET inactif_depuis = 'illisible' WHERE id = ?", (JV,))
     sql("UPDATE joueurs SET actif = 1 WHERE id = ?", (JR,))
 
@@ -5631,6 +5633,7 @@ with TestClient(api.app) as anon:
     vie.anonymiser(date(2029, 7, 1))
     ok(fiche7(JZ) == ("Ancien", "Licencié", None, None, None, None, None, "2026-09-20", "2029-07-01"),
        f"01/07/2029 : 3 saisons sans licence, fiche anonymisée {fiche7(JZ)}")
+    ok(sql("SELECT main, style FROM joueurs WHERE id IN (?, ?) ORDER BY id", (JZ, JR)) == [(None, None), ("gaucher", "defense")], "main et style effacés avec elle")
     ok(all(nb(t, "joueur_id = ?", (JZ,)) == 0 for t in vie.EFFACES), "historique, rattachements, image, dossiers, dispos effacés")
     ok(sql("SELECT statut, motif, motif_texte FROM presences WHERE joueur_id = ?", (JZ,)) == [("absent_prevenu", "autre", None)],
        "présence gardée (statistiques), sans texte libre")
@@ -6227,7 +6230,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.19.0", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.20.0", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -10105,8 +10108,12 @@ def club16(paires=None):
     return d
 
 
-def conseil16(points, faces=(), paires=None):
-    choix_, raison = doubles.conseiller(dict(enumerate(points, 1)), club16(paires), faces)
+def conseil16(points, faces=(), paires=None, mains="", styles=""):
+    """mains : « ggdd » (« . » : inconnue) ; styles : initiales (attaque, bloc, defense, tout)."""
+    main_ = {"g": "gaucher", "d": "droitier"}
+    style_ = {"a": "attaque", "b": "bloc", "d": "defense", "t": "tout"}
+    qui = {i: doubles.Joueur(p_, main_.get(m_), style_.get(s_)) for i, (p_, m_, s_) in enumerate(itertools.zip_longest(points, mains, styles), 1)}
+    choix_, raison = doubles.conseiller(qui, club16(paires), faces)
     return [c_.paires for c_ in choix_], raison, choix_
 
 
@@ -10135,6 +10142,31 @@ for _ in range(60):
     if abs(choix_[0].gagnes - vrai_) > 1e-9:
         ok(False, f"meilleure combinaison {pts_} {faces_}")
 ok(True, "sans résultat ensemble : la combinaison qui gagne le plus de doubles")
+
+# --- Mains et styles de jeu : l'accord de deux partenaires, que leurs résultats corrigent
+J16 = doubles.Joueur
+ok([doubles.accords(J16(1, *x), J16(1, *y)) for x, y in ((("gaucher", None), ("droitier", None)), (("droitier", None), ("droitier", None)), (("gaucher", None), ("gaucher", "attaque")),
+                                                         (("gaucher", "bloc"), ("droitier", "attaque")), ((None, "defense"), ("gaucher", "defense")), ((None, "defense"), (None, "attaque")),
+                                                         ((None, "attaque"), (None, "attaque")), ((None, "tout"), (None, "bloc")), ((None, "bloc"), (None, "defense")), ((None, None), ("gaucher", "attaque")))]
+   == [["mains"], [], [], ["mains", "attaque_bloc"], ["defense_defense"], ["attaque_defense"], [], [], [], []], "accords : une main de chaque côté, styles qui se complètent ou se gênent ; rien s'il en manque un")
+ok(doubles.entente([], 20) == 20 and doubles.entente([partie16(0, 3, 0)], 20) > 20 > doubles.entente([partie16(0, 0, 3)], 20) and doubles.entente([partie16(0, 0, 3)] * 2, 20) < 0
+   and 15 < doubles.entente([partie16(0, 3, 1)]) < 20 < doubles.entente([partie16(0, 3, 0)]) < 25, "un gaucher et un droitier : autant qu'un double gagné ensemble ; deux doubles perdus l'effacent")
+c16_, raison_, choix_ = conseil16((1000,) * 4, mains="ggdd")
+ok({frozenset(p_) for p_ in c16_[0]} in ({frozenset((1, 3)), frozenset((2, 4))}, {frozenset((1, 4)), frozenset((2, 3))}) and c16_[-1] == ((1, 2), (3, 4)) and raison_ == "jeu"
+   and abs(choix_[0].gagnes - 1.09) < 0.001 and choix_[-1].gagnes == 1, f"deux gauchers : chacun avec un droitier {c16_} {raison_}")
+ok(conseil16((1000,) * 4, mains="gddd")[1] == "serre" and conseil16((1000,) * 4, mains="gg..")[1] == "serre", "un seul gaucher joue toujours avec un droitier ; mains inconnues : rien à en dire")
+c16_, raison_, _ = conseil16((1000,) * 4, styles="aabb")
+ok(c16_[-1] == ((1, 2), (3, 4)) and raison_ == "jeu", f"chaque attaquant avec un bloqueur {c16_} {raison_}")
+c16_, raison_, _ = conseil16((1000,) * 4, styles="aadd")
+ok({frozenset(p_) for p_ in c16_[0]} == {frozenset((1, 2)), frozenset((3, 4))} and raison_ == "jeu", f"deux attaquants ensemble, deux défenseurs ensemble {c16_} {raison_}")
+ok(conseil16((1000,) * 4, styles="tttt")[1] == conseil16((1000,) * 4, styles="a")[1] == "serre", "styles qui vont avec tout, ou inconnus")
+c16_, raison_, _ = conseil16((1300, 1100, 900, 700), (1150,), mains="ggdd")
+ok(c16_[0] == ((1, 2), (3, 4)) and raison_ == "forte", f"le niveau compte plus que la main {c16_} {raison_}")
+c16_, raison_, _ = conseil16((1000,) * 4, (), {(1, 2): [partie16(0, 3, 0)] * 6}, mains="ggdd")
+ok(c16_[0] == ((1, 2), (3, 4)) and raison_ in ("entente", "habitude"), f"deux gauchers qui gagnent ensemble le restent {c16_} {raison_}")
+c16_, raison_, _ = conseil16((1000,) * 4, (), {(1, 3): [partie16(0, 0, 3)] * 3, (2, 3): [partie16(0, 0, 3)] * 3}, mains="ggdd")
+ok(c16_[0] == ((1, 2), (3, 4)), f"un gaucher et un droitier qui perdent : les autres paires passent devant {c16_} {raison_}")
+ok(conseil16((1000, 1000, 980), mains="ddg")[:2] == ([((1, 3),), ((2, 3),), ((1, 2),)], "jeu"), "à trois, un seul double : la main peut décider")
 print(f"[{ENGINE}] Lot 16 : force des paires OK")
 
 
@@ -10202,12 +10234,12 @@ with TestClient(api.app) as anon:
     ok(e_["adversaires"] == {"points": 1400, "paires": 10, "division": "R3"} and len(e_["choix"]) == 3 and [sorted(p_["joueurs"]) for p_ in e_["choix"][0]["paires"]] == [[Q[1], Q[2]], [Q[3], Q[4]]],
        f"adversaires de la division, paires qui gagnent ensemble {e_['choix'][0]}")
     p_ = e_["choix"][0]["paires"][0]
-    ok(set(p_) == {"joueurs", "chance", "victoires", "defaites", "manches_g", "manches_p", "attendues"} and (p_["victoires"], p_["defaites"], p_["manches_g"]) == (4, 1, 13) and 80 <= p_["chance"] <= 88
+    ok(set(p_) == {"joueurs", "chance", "accords", "victoires", "defaites", "manches_g", "manches_p", "attendues"} and p_["accords"] == [] and (p_["victoires"], p_["defaites"], p_["manches_g"]) == (4, 1, 13) and 80 <= p_["chance"] <= 88
        and round(sum(x["chance"] for x in e_["choix"][0]["paires"]) / 100, 1) == round(e_["choix"][0]["gagnes"], 1) and e_["raison"] in ("entente", "habitude", "equilibre", "forte", "serre"),
        f"chance de chaque paire et doubles gagnés en moyenne {e_['choix'][0]}")
     j_ = {x["joueur_id"]: x for x in d_["joueurs"]}
     ok(set(j_) == set(Q.values()) and [x["joueur_id"] for x in d_["joueurs"]][:3] == [Q[1], Q[2], Q[3]] and (j_[Q[9]]["victoires"], j_[Q[9]]["defaites"]) == (3, 1)
-       and set(j_[Q[1]]) == {"joueur_id", "prenom", "nom", "sexe", "points", "victoires", "defaites"}, f"joueurs à choisir, avec leurs doubles {j_[Q[9]]}")
+       and set(j_[Q[1]]) == {"joueur_id", "prenom", "nom", "sexe", "points", "main", "style", "victoires", "defaites"}, f"joueurs à choisir, avec leurs doubles {j_[Q[9]]}")
     conseil = lambda qui, n, *js, phase=1: get("/championnat/doubles/conseil", tok(qui), params={"equipe": eq15(n, phase), "joueurs": js})
     c_ = conseil("cap15", 3, Q[9], Q[10], Q[11], Q[12]).json()
     ok([(x["joueur_id"], x["victoires"], x["defaites"]) for x in c_["joueurs"]] == [(Q[9], 3, 1), (Q[10], 3, 1), (Q[11], 0, 4), (Q[12], 0, 4)] and c_["adversaires"]["division"] == "D2"
@@ -10217,6 +10249,44 @@ with TestClient(api.app) as anon:
        == [403, 422, 400, 404, 422] and get("/championnat/doubles/conseil", tok("bur"), params={"equipe": 999999, "joueurs": [Q[1], Q[2]]}).status_code == 404, "droits, nombre de joueurs, joueur ou équipe inconnus")
     r = get("/championnat/prevision", tok("cap15"))
     ok([sorted(p_) for p_ in r.json()["journees"][0]["rencontres"][0]["doubles"]] == [[Q[1], Q[2]], [Q[3], Q[4]]], f"équipes proposées : leurs doubles {r.text[:200]}")
+
+    # Main et style de jeu : dits par le joueur ou un parent, complétés par un capitaine ou le bureau
+    def jeu16(qui, i, **x):
+        return req("PUT", f"/joueurs/{Q.get(i, i)}/jeu", tok(qui), json=x)
+
+    moi16 = lambda qui: [(l_["joueur_id"], l_["main"], l_["style"]) for l_ in get("/moi", tok(qui)).json()["joueurs"]]
+    a_dire16 = lambda qui: get("/accueil", tok(qui)).json()["a_faire"]["jeu"]
+    nouveau_compte("seul16", "Seul", "Seize")
+    dire_ = {x: (moi16(x), a_dire16(x)) for x in ("jou15", "par15", "seul16")}
+    ok(dire_ == {"jou15": ([(Q[9], None, None)], 1), "par15": ([(Q[16], None, None)], 1), "seul16": ([], 0)}, f"main à dire : le joueur, le parent ; personne d'autre {dire_}")
+    r = jeu16("jou15", 9, main="gaucher")
+    ok(r.status_code == 200 and r.json() == {"joueur_id": Q[9], "main": "gaucher", "style": None} and moi16("jou15") == [(Q[9], "gaucher", None)] and a_dire16("jou15") == 0, f"le joueur dit sa main {r.text}")
+    ok(jeu16("jou15", 9, style="attaque").json() == {"joueur_id": Q[9], "main": "gaucher", "style": "attaque"} and jeu16("jou15", 9, style=None).json()["style"] is None
+       and jeu16("jou15", 9).json()["main"] == "gaucher" == moi16("jou15")[0][1], "puis son style, qu'il efface ; ce qui n'est pas envoyé reste")
+    ok(jeu16("par15", 16, main="droitier", style="tout").status_code == 200 and moi16("par15") == [(Q[16], "droitier", "tout")] and a_dire16("par15") == 0, "un parent, pour son enfant")
+    ok([jeu16(*x, main="gaucher").status_code for x in (("jou15", 10), ("par15", 9), ("seul16", 1), ("seul16", 999999))] == [403] * 4 and jeu16("cap15", 999999, main="gaucher").status_code == 404
+       and req("PUT", f"/joueurs/{Q[9]}/jeu", None, json={"main": "gaucher"}).status_code == 401, "ni les autres joueurs, ni les autres parents, ni sans compte")
+    ok([jeu16("jou15", 9, **x).status_code for x in ({"main": "deux"}, {"style": "picots"}, {"main": 1})] == [422] * 3 and moi16("jou15")[0][1] == "gaucher", "réponses inconnues refusées")
+    ok([jeu16(qui, i, main=m, style=s_).status_code for qui, i, m, s_ in (("cap15", 10, "gaucher", "defense"), ("cap15", 11, "droitier", "defense"), ("bur", 12, "droitier", "attaque"), ("bur", 9, "gaucher", "attaque"))] == [200] * 4,
+       "capitaine et bureau : tous les joueurs du club")
+    sql("UPDATE joueurs SET actif = 0 WHERE id = ?", (Q[16],))
+    ok(jeu16("par15", 16, main="gaucher").status_code == 404 and a_dire16("par15") == 0, "joueur parti : plus rien à dire")
+    sql("UPDATE joueurs SET actif = 1 WHERE id = ?", (Q[16],))
+    sql("INSERT INTO utilisateur_joueurs (utilisateur_id, joueur_id, lien, statut) VALUES (?, ?, 'enfant', 'en_attente')", (U["seul16"]["id"], Q[9]))
+    r = jeu16("seul16", 9, main="droitier")
+    ok(moi16("seul16") == [(Q[9], None, None)] and a_dire16("seul16") == 0 and r.status_code == 403, f"rattachement pas encore validé : ni lu ni changé {moi16('seul16')} {r.text}")
+    ok(req("DELETE", "/moi", tok("seul16"), json={"mdp": MDP}).status_code == 200, "compte retiré")
+    c_ = conseil("cap15", 3, Q[9], Q[10], Q[11], Q[12]).json()
+    a16 = {tuple(sorted(p_["joueurs"])): p_["accords"] for x in c_["choix"] for p_ in x["paires"]}
+    ok(a16 == {(Q[9], Q[10]): ["attaque_defense"], (Q[11], Q[12]): ["attaque_defense"], (Q[9], Q[11]): ["mains", "attaque_defense"], (Q[10], Q[12]): ["mains", "attaque_defense"],
+               (Q[9], Q[12]): ["mains"], (Q[10], Q[11]): ["mains", "defense_defense"]} and [(x["main"], x["style"]) for x in c_["joueurs"]][:2] == [("gaucher", "attaque"), ("gaucher", "defense")], f"accords de chaque paire {a16}")
+    ok({tuple(sorted(p_["joueurs"])) for p_ in c_["choix"][0]["paires"]} == {(Q[9], Q[12]), (Q[10], Q[11])}, f"une main de chaque côté, les deux défenseurs ensemble {c_['choix']}")
+    for chemin, qui in (("/joueurs", "bur"), ("/classement", "jou15"), (f"/joueurs/{Q[9]}", "cap15"), (f"/equipes/{eq15(3)}", "cap15"), (f"/rencontres/{renc15(3, 4)}/candidats", "cap15"), ("/championnat/joueurs", "bur"),
+                        ("/championnat/brulage", "cap15"), ("/championnat/prevision", "cap15"), ("/public/joueurs", None), ("/public/equipes/doubles", None), (f"/public/joueurs/{ID16(9)}", None)):
+        r = get(chemin, qui and tok(qui))
+        ok(r.status_code == 200 and "gaucher" not in r.text and '"style"' not in r.text, f"main et style : seulement dans Mon compte et les doubles conseillés ({chemin} {r.status_code})")
+    sql("UPDATE joueurs SET main = NULL, style = NULL")
+
     E16 = eq15(1, 2)
     for t_, c_ in (("rencontres", "equipe_id"), ("equipe_joueurs", "equipe_id"), ("equipes", "id")):
         sql(f"DELETE FROM {t_} WHERE {c_} = ?", (E16,))

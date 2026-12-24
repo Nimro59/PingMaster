@@ -25,7 +25,8 @@ export function DispoTiles({ value, onPick, isBusy, label = 'Disponibilité' }: 
             }}
             accessibilityRole="radio"
             accessibilityLabel={nom}
-            accessibilityState={{ checked: isOn, busy: !!isBusy }}
+            aria-checked={isOn}
+            aria-busy={!!isBusy}
             style={({ pressed }) => [gs.center, gs.fill, s.tile, pressed && s.pressed, isOn && { backgroundColor: bg, borderColor: fg }]}
           >
             <Ionicons name={isOn ? icon : (`${icon}-outline` as IconName)} size={20} color={isOn ? fg : C.textMuted} />

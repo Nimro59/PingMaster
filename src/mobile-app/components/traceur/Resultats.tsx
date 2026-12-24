@@ -48,7 +48,7 @@ function CoupRow({ c, a, isSel, onPress }: { c: Coup; a: Analyse; isSel: boolean
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityState={{ selected: isSel }}
+      aria-selected={isSel}
       style={({ pressed }) => [gs.row, s.row, isSel && s.sel, pressed && s.pressed]}
     >
       <View style={[gs.center, s.num, { backgroundColor: COUL[c.cote] }]}>

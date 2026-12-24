@@ -388,7 +388,7 @@ Réalisé le 23/12/2026 ; causes, règles à confirmer, mise en service et essai
 
 Demandé par Gabriel le 24/12/2026, d'après les premiers retours des membres qui testent l'application.
 
-- **Doubles du championnat** : bilan de la phase 1 (paires, joueurs, équipes), puis doubles conseillés pour chaque composition.
+- **Doubles du championnat** : bilan de la phase 1 (paires, joueurs, équipes), puis doubles conseillés pour chaque composition, d'après le niveau, les résultats ensemble, la main et le style de jeu que chacun donne dans son compte.
 - **Notifications selon le rôle** : le trésorier peut ne garder que celles du bureau ; refus, équipes à compléter, calendrier, rattachements, licences et matériel signalé préviennent ceux qui s'en occupent.
 - **Messagerie complète**, pour se passer de WhatsApp : envoyé, reçu, lu ; réponse à un message ; réactions ; photos ; groupes ; modifier, transférer, rechercher ; envoi repris quand le réseau revient.
 
@@ -437,7 +437,8 @@ Réalisé le 24/12/2026 ; choix, règles à confirmer, mise en service et essais
 - [x] Messages privés (lot 14) : entre adultes seulement, illisibles par le bureau et l'admin, effacés après un an. → Confirmé par Gabriel, 22/12/2026.
 - [ ] Règles de lecture du lot 13 (`16-plan-lot13.md`, §4) et règles du lot 14 (`17-plan-lot14.md`, §3 : ex æquo, forme, bête noire, chances de gagner) : à confirmer.
 - [ ] Règles du lot 15 (`18-plan-lot15.md`, §3 et §4 : équipes proposées, discussions des matchs) : à confirmer.
-- [ ] Règles du lot 16 (`19-plan-lot16.md`, §2 à §4 : doubles, qui est prévenu de quoi, groupes et messages) : à confirmer.
+- [x] Lot 16 : le bureau n'est plus notifié d'office des canaux de toutes les équipes, mais peut rallumer ceux qu'il veut ; confirmations de lecture actives au départ ; groupes entre adultes, invisibles du bureau. → Confirmé par Gabriel, 24/12/2026.
+- [ ] Lot 16 : ce que valent la main et le style dans les doubles (`19-plan-lot16.md`, §2), et le détail de qui est prévenu de quoi (§3) : à confirmer.
 - [ ] Joueurs déjà alignés par le prochain adversaire (`FFTT_ADVERSAIRES=1`) : à annoncer un mois avant à la FFTT.
 
 ---

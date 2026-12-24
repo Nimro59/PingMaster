@@ -35,7 +35,7 @@ type Ctx = {
   logoutWith: (notice: string) => Promise<void>;
   refresh: () => Promise<void>;
   setJeton: (jeton: string) => Promise<void>;
-  setMoi: (moi: Moi) => void;
+  setMoi: (next: Moi | ((moi: Moi) => Moi)) => void;
   clearNew: () => void;
 };
 
@@ -97,7 +97,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Account edits answer with the profile; a reply that lands after logout or a switch of account is ignored.
-  const put = useCallback((next: Moi) => setMoi(m => (m?.id === next.id ? next : m)), []);
+  const put = useCallback(
+    (next: Moi | ((moi: Moi) => Moi)) => setMoi(m => (typeof next === 'function' ? m && next(m) : m?.id === next.id ? next : m)),
+    [],
+  );
 
   useEffect(() => {
     setOnExpire(() => {

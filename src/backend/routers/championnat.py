@@ -45,7 +45,7 @@ SAISON = r"^\d{4}-\d{4}$"
 RESERVE = "Action réservée : capitaine de l'équipe ou bureau."
 INTROUVABLE = "Licencié introuvable."
 J_CHAMPS = ("id, licence, nom, prenom, categorie, sexe, type_licence, actif, etranger, mute_saison, "
-            "mutation_exceptionnelle, club_quitte")
+            "mutation_exceptionnelle, club_quitte, main, style")
 R_CHAMPS = ("id", "equipe_id", "journee", "date", "heure", "adversaire", "lieu", "statut", "issue", "score_pour",
             "score_contre")
 E_CHAMPS = ("id", "saison", "phase", "championnat", "numero", "nom", "division", "poule", "nb_joueurs", "rang")

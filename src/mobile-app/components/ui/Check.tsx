@@ -22,7 +22,8 @@ export function Check({ label, isOn, onPress, isLoad, style }: Props) {
       disabled={isLoad}
       accessibilityRole="checkbox"
       accessibilityLabel={label}
-      accessibilityState={{ checked: isOn, busy: !!isLoad }}
+      aria-checked={isOn}
+      aria-busy={!!isLoad}
       style={({ pressed }) => [gs.row, s.box, isOn && s.on, pressed && s.pressed, style]}
     >
       <View style={[gs.center, s.icon]}>

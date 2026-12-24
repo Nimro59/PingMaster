@@ -39,7 +39,7 @@ export function Palette({ label, value, onChange }: Props) {
               hitSlop={sp.xs}
               accessibilityRole="button"
               accessibilityLabel={`${label} ${c}`}
-              accessibilityState={{ selected: isOn }}
+              aria-selected={isOn}
               style={[gs.center, s.ring, isOn && s.ringOn]}
             >
               <View style={[s.swatch, { backgroundColor: c }]} />
