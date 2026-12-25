@@ -42,7 +42,7 @@ export default function DossiersScreen() {
     const base = isAll ? joueurs : joueurs.filter(j => j.dossier && (!j.dossier.complet || faits.includes(j.joueur_id)));
     return search(base, q, j => `${j.nom} ${j.prenom}`);
   }, [joueurs, vue, q, isSearch, faits]);
-  const relancables = incomplets.filter(j => j.comptes > 0).map(j => j.joueur_id);
+  const relancables = incomplets.filter(j => j.comptes > 0 && j.reprise !== 'non').map(j => j.joueur_id);
 
   const onRelance = async () => {
     const r = await relancer(relancables);
@@ -149,6 +149,7 @@ function Ligne({ j, vue, busy, onPiece, onImage }: LigneProps) {
           <Text style={txt.sub}>
             {catLabel(j.categorie) ?? 'Catégorie inconnue'}
             {j.comptes ? '' : ', aucun compte rattaché'}
+            {vue === 'image' || !j.reprise || j.reprise === 'oui' ? '' : j.reprise === 'non' ? ', a dit qu’il arrêtait' : ', hésitait à reprendre'}
           </Text>
         </View>
         {vue !== 'image' && d && <Badge label={n ? `Reste ${n}` : 'Complet'} tone={n ? 'live' : 'success'} />}

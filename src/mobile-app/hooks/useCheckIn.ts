@@ -5,7 +5,7 @@ import { isToday, phaseOf, useNow, usePointage, useSeances } from '@/hooks/useSe
 export function useCheckIn() {
   const { seances, inscrit, isReady, reload } = useSeances(0, 13);
   const now = useNow();
-  const { busy, mark } = usePointage(() => reload(true));
+  const { busy, mark, come } = usePointage(() => reload(true));
   const [isPick, setPick] = useState(false);
 
   const cible =
@@ -34,6 +34,7 @@ export function useCheckIn() {
     isPick,
     checkIn,
     send,
+    come: () => (cible ? come(cible.id, cible.mes[0].joueur_id, true) : Promise.resolve(false)),
     reload,
     closePick: () => setPick(false),
   };

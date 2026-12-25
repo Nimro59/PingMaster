@@ -84,10 +84,11 @@ export default function Home() {
         isDone={chk.isDone}
         isBusy={chk.busy !== null}
         onCheck={chk.checkIn}
+        onCome={chk.come}
         onOpen={id => router.push({ pathname: '/seance/[id]', params: { id: String(id) } })}
         onLink={() => router.push('/qui')}
       />
-      {!!acc && <SalleCard etat={acc.salle.etat} annoncer={acc.salle.annoncer} onChanged={() => reloadAcc(true)} />}
+      {!!acc && <SalleCard etat={acc.salle.etat} annoncer={acc.salle.annoncer} viennent={acc.salle.viennent ?? 0} onChanged={() => reloadAcc(true)} />}
     </Section>
   );
   // While the session is open, « Je suis là » comes first.

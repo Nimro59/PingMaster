@@ -13,7 +13,7 @@ type Part = { title: string; items: string[] };
 
 const ESSENTIEL = [
   'Tes données servent à la vie du club. Ni publicité, ni revente, ni profilage.',
-  'Sans compte, on ne voit que ce que la FFTT publie déjà sur les joueurs et les équipes du club, sans aucun n° de licence.',
+  'Sans compte, on ne voit que ce que la FFTT publie déjà sur les joueurs et les équipes du club, sans aucun n° de licence, et les horaires du club quand il ouvre la page « Viens essayer ».',
   'Le motif d’une absence n’est vu que de l’intéressé, de ses parents rattachés et de l’encadrement.',
   'Tu peux supprimer ton compte à tout moment, depuis Mon compte.',
 ];
@@ -33,7 +33,10 @@ const parts = (ofClub: string): Part[] => [
       'Les messages des canaux de discussion et les annonces publiées. Pour un message : celui auquel il répond, les personnes mentionnées (@), sa photo, s’il a été épinglé, modifié ou transféré, et les emojis choisis en réaction, avec leur auteur.',
       'Le dernier message que ton application a reçu et, pour chaque conversation, le dernier que tu as lu et ton choix d’en être notifié ; la dernière annonce lue. Le signal « en train d’écrire » n’est jamais enregistré.',
       'Si tu le donnes : ton numéro de téléphone, et ton choix de figurer dans l’annuaire du club.',
-      'Tes réponses aux événements de l’agenda (je viens, je ne viens pas, nombre d’accompagnants).',
+      'Tes réponses aux événements de l’agenda (je viens, je ne viens pas, nombre d’accompagnants) et, avant une séance, que tu viens ou que tes enfants viennent.',
+      'Les coups de main dont tu te charges pour une rencontre ou un événement, avec le mot que tu y ajoutes.',
+      'Quand le bureau le demande : si tu reprends la saison prochaine, avec quelle licence, si tu veux jouer en équipe, et ton mot. De même pour tes enfants.',
+      'D’un visiteur qui annonce sa venue sur la page « Viens essayer » : son prénom, s’il est enfant, ado ou adulte, la séance choisie et, s’il le veut, de quoi le joindre et un mot.',
       'Le droit à l’image de chaque licencié rattaché : autorisé ou refusé, par qui et quand (y compris un formulaire papier enregistré par le bureau).',
       'Pour le suivi administratif, le bureau note des statuts : licence, cotisation, attestation de santé, autorisation parentale. Aucun document ni détail médical n’est enregistré.',
       'Les scores des matchs diffusés en direct, effacés à l’arrêt du direct (ou après 6 h sans mise à jour).',
@@ -60,6 +63,7 @@ const parts = (ofClub: string): Part[] => [
     items: [
       'Ton adhésion au club et l’intérêt légitime du club à organiser ses activités.',
       'Ton consentement, donné à l’inscription. Tu peux le retirer à tout moment en supprimant ton compte.',
+      'Pour un visiteur, sa demande : c’est lui qui annonce sa venue, et il peut demander au club de l’effacer.',
     ],
   },
   {
@@ -80,8 +84,12 @@ const parts = (ofClub: string): Part[] => [
       'Annuaire : seulement si tu l’as choisi, ton prénom, ton nom, ton numéro et tes équipes sont visibles des membres connectés.',
       'Droit à l’image et dossier d’inscription : visibles du bureau, de l’intéressé et de ses parents rattachés.',
       'Sondages : un vote anonyme n’est visible de personne, pas même de l’auteur du sondage (seulement les totaux) ; sinon, les prénoms de ceux qui ont choisi chaque réponse sont visibles des membres.',
-      'À une séance, les membres de ton groupe voient seulement les prénoms des présents. Les absences et leur motif ne sont visibles que par l’encadrement, l’intéressé et ses parents rattachés ; le motif n’apparaît jamais dans une notification ni dans l’export du bureau.',
-      'Sans compte, seules les pages « Joueurs du club », « Équipes du club », « Critérium fédéral », « Le club en chiffres » et « Prévoir un match » sont ouvertes (données publiques de la FFTT, voir plus bas) ; pour tout le reste, il faut un compte et le code du club.',
+      'À une séance, les membres de ton groupe voient seulement les prénoms de ceux qui viennent et des présents ; un porteur de clé voit combien de joueurs viennent. Les absences et leur motif ne sont visibles que par l’encadrement, l’intéressé et ses parents rattachés ; le motif n’apparaît jamais dans une notification ni dans l’export du bureau.',
+      'Qui fait quoi : les membres voient qui se charge de chaque tâche (prénom, initiale du nom, mot).',
+      'Saison prochaine : ta réponse n’est visible que de toi, de tes parents rattachés si tu es mineur, et du bureau.',
+      'Visiteurs : seuls les entraîneurs et le bureau voient qui vient essayer.',
+      'Bilan de saison : le bureau n’y voit que des totaux, aucun nom.',
+      'Sans compte, seules les pages « Joueurs du club », « Équipes du club », « Critérium fédéral », « Le club en chiffres » et « Prévoir un match » sont ouvertes (données publiques de la FFTT, voir plus bas), ainsi que « Viens essayer » quand le bureau l’ouvre : horaires, salle et contact choisi par le club, sans aucun nom de membre. Pour tout le reste, il faut un compte et le code du club.',
     ],
   },
   {
@@ -112,6 +120,7 @@ const parts = (ofClub: string): Part[] => [
       'Dans la version web, les notifications passent par le service de ton navigateur : Apple (Safari, iPhone), Google (Chrome), Mozilla (Firefox) ou Microsoft (Edge), en général hors de l’Union européenne. Elles y sont chiffrées pour ton seul navigateur : ces services ne peuvent pas les lire.',
       'Les photos sont stockées chez Cloudinary (États-Unis : transfert hors de l’Union européenne), réduites à l’envoi. Elles ne sont servies que par des liens signés fournis par l’application aux membres connectés : impossibles à deviner ou à lister. Une photo retirée, ou dont l’annonce, la rencontre ou le message est supprimé, est effacée chez Cloudinary ; transférée, elle l’est avec le dernier message qui la montre.',
       'Sur ton téléphone, l’application garde ton jeton de connexion (stockage sécurisé), et, si tu les as activées, l’identifiant de notification et tes choix « Plus tard ». Tes réglages (vibrations) et tes maquettes de tenue y restent aussi, sans être envoyés, comme le message que tu es en train d’écrire et ceux qui attendent le réseau, effacés à la déconnexion. Dans la version web, elles restent dans le stockage de ton navigateur ; la déconnexion efface le jeton et l’abonnement aux notifications.',
+      'Ton carnet (tes notes sur ton jeu et sur tes adversaires) ne quitte pas ton appareil : ni le club, ni le serveur n’y ont accès. Il est effacé si tu supprimes ton compte sur cet appareil ou si tu désinstalles l’application. Une copie n’existe que si tu l’enregistres toi-même dans un fichier.',
       'Pour le bureau, pendant un import : l’application travaille sur une copie temporaire du fichier choisi, effacée du téléphone dès que l’import est appliqué ou abandonné.',
       'Sur Android, « Ajouter à mon agenda » ouvre Google Agenda avec le titre, la date et le lieu de l’événement ou du match : ils ne sont transmis à Google que si tu le demandes.',
       'Les liens vers World Table Tennis, YouTube ou l’itinéraire d’une salle ouvrent un autre site, qui applique ses propres règles.',
@@ -125,16 +134,19 @@ const parts = (ofClub: string): Part[] => [
       'Pour protéger les comptes, un journal de sécurité garde 90 jours les événements sensibles (connexion refusée, mot de passe ou rôle changé, requêtes trop nombreuses) avec l’adresse IP de l’appareil. Seuls les administrateurs le consultent ; il ne contient jamais de mot de passe ni de message.',
       'Tu peux supprimer ton compte immédiatement depuis Mon compte : ton compte, ton numéro, tes rattachements, tes réponses aux événements, tes votes, tes lectures, tes réactions, tes directs et tes messages privés sont effacés, et tu quittes tes groupes ; tes messages dans les canaux et les groupes et tes annonces restent visibles, signés « Ancien membre ».',
       'Un message privé, d’un groupe, d’un match ou d’une journée est effacé au bout d’un an. Une conversation privée l’est dès que l’un des deux membres supprime son compte ; un groupe, quand son dernier membre le quitte ou quand un membre qui le gère le supprime.',
+      '« Je viens » est effacé une fois la séance passée ; ta réponse sur la saison prochaine, à la fin de cette saison-là ; les coups de main, au bout de deux saisons.',
+      'Le prénom, le contact et le mot d’un visiteur sont effacés 30 jours après la séance, ou plus tôt s’il le demande. Seul le nombre de visiteurs est gardé, pour le bilan du club.',
       'Les fiches de licenciés et les résultats sportifs restent gérés par le club.',
-      'Pour ne rien perdre en cas de panne, un administrateur peut télécharger une sauvegarde des données du club, contre son mot de passe : ni mots de passe, ni messages privés ou de groupe, ni motifs d’absence, ni données de la FFTT gardées 24 heures, et un sondage anonyme n’y a que ses totaux. Il la garde en lieu sûr et supprime la précédente : ce que tu as effacé depuis disparaît avec elle.',
+      'Pour ne rien perdre en cas de panne, un administrateur peut télécharger une sauvegarde des données du club, contre son mot de passe : ni mots de passe, ni messages privés ou de groupe, ni motifs d’absence, ni visiteurs, ni données de la FFTT gardées 24 heures, et un sondage anonyme n’y a que ses totaux. Il la garde en lieu sûr et supprime la précédente : ce que tu as effacé depuis disparaît avec elle.',
       'L’identifiant de notification d’un téléphone ou d’un navigateur est effacé à la déconnexion, quand tu retires l’autorisation, à la suppression du compte, quand ta session est coupée (mot de passe changé, compte désactivé) et après 6 mois sans ouverture de l’application.',
-      'Un joueur qui n’est plus licencié n’apparaît plus dans les listes ni dans le classement, et sa fiche est masquée aux membres : seul son nom reste dans les résultats des tournois passés. Sa fiche reste visible du bureau, de lui-même et de ses parents rattachés. Elle est conservée au plus 3 saisons (la saison où il a quitté le club compte), puis anonymisée : son nom devient « Ancien licencié », son n° de licence, son sexe, sa catégorie, sa main et son style de jeu sont effacés, ainsi que ses rattachements, groupes, droit à l’image, dossiers et disponibilités ; ses présences et ses résultats restent, anonymes.',
+      'Un joueur qui n’est plus licencié n’apparaît plus dans les listes ni dans le classement, et sa fiche est masquée aux membres : seul son nom reste dans les résultats des tournois passés. Sa fiche reste visible du bureau, de lui-même et de ses parents rattachés. Elle est conservée au plus 3 saisons (la saison où il a quitté le club compte), puis anonymisée : son nom devient « Ancien licencié », son n° de licence, son sexe, sa catégorie, sa main et son style de jeu sont effacés, ainsi que ses rattachements, groupes, droit à l’image, dossiers, disponibilités et coups de main ; ses présences et ses résultats restent, anonymes.',
     ],
   },
   {
     title: 'Mineurs',
     items: [
       'Les comptes des jeunes licenciés sont gérés par un parent, rattaché à l’enfant après validation du bureau.',
+      'Un parent rattaché répond pour son enfant : droit à l’image, saison prochaine. Sur la page « Viens essayer », c’est à un parent d’annoncer un enfant.',
       'Les messages privés et les groupes sont réservés aux adultes : un mineur, ou un compte dont l’âge n’est pas établi, ne peut ni en écrire ni en recevoir.',
       'L’assiduité d’un mineur (ou d’un joueur dont la catégorie n’est pas connue) n’est visible que par l’encadrement, l’intéressé et ses parents rattachés.',
       'Le droit à l’image d’un mineur est donné par un parent rattaché (ou sur papier, enregistré par le bureau). Sans réponse, aucune photo n’est publiée : avant une photo dans une annonce ou sur une rencontre, l’application rappelle qui n’a pas donné son accord ; dans une conversation, elle rappelle la règle. Une photo peut être retirée à tout moment par son auteur ou, hors messages privés et groupes, par le bureau.',

@@ -1,5 +1,6 @@
-import { useLocalSearchParams } from 'expo-router';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { campOf } from '@/components/equipes/MatchHero';
 import { Source } from '@/components/fftt/Source';
 import { Card } from '@/components/ui/Card';
@@ -11,6 +12,7 @@ import { MatchTable, type Side } from '@/components/ui/MatchTable';
 import { pull } from '@/components/ui/Pull';
 import { Screen } from '@/components/ui/Screen';
 import { C, gs, sp, txt } from '@/constants/theme';
+import { useCarnet } from '@/hooks/useCarnet';
 import { useFeuilleFFTT } from '@/hooks/useFiche';
 import type { FeuilleFFTT } from '@/types';
 import { dayLong, fold, parseDay, ptsLabel } from '@/utils/fmt';
@@ -48,6 +50,14 @@ function Body({ f }: { f: FeuilleFFTT }) {
     return { ...p, cumul: `${a}-${b}` };
   });
   const isClub = (nom: string) => fold(nom) === fold(f.equipe.libelle);
+  const router = useRouter();
+  const { isOn, find } = useCarnet();
+  // Our players and theirs share the lines of the sheet: only theirs open the notebook.
+  const eux: Side = isClub(f.a) ? 'b' : 'a';
+  const noter = (k: Side, nom: string) =>
+    isOn && k === eux && nom
+      ? { isNoted: !!find(nom)?.notes.length, onPress: () => router.push({ pathname: '/carnet/[id]', params: { id: 'nouveau', nom, club: f[k] } }) }
+      : {};
   const camp = (k: Side) => ({ ...campOf(f[k], null, isClub(f[k])), big: String((k === 'a' ? f.score_a : f.score_b) ?? '–') });
 
   return (
@@ -57,11 +67,11 @@ function Body({ f }: { f: FeuilleFFTT }) {
       </Card>
 
       {!!f.joueurs.length && (
-        <Group title="Joueurs" isFull>
+        <Group title="Joueurs" sub={isOn ? 'Touche un adversaire pour noter son jeu, dans ton carnet' : undefined} isFull>
           {f.joueurs.map((j, i) => (
             <View key={`${j.a}-${j.b}-${i}`} style={[gs.row, s.line]}>
-              <Joueur nom={j.a} pts={j.a_points} />
-              <Joueur nom={j.b} pts={j.b_points} right />
+              <Joueur nom={j.a} pts={j.a_points} {...noter('a', j.a)} />
+              <Joueur nom={j.b} pts={j.b_points} right {...noter('b', j.b)} />
             </View>
           ))}
         </Group>
@@ -93,14 +103,24 @@ function Body({ f }: { f: FeuilleFFTT }) {
   );
 }
 
-function Joueur({ nom, pts, right }: { nom: string; pts: number | null; right?: boolean }) {
+type JoueurProps = { nom: string; pts: number | null; right?: boolean; isNoted?: boolean; onPress?: () => void };
+
+function Joueur({ nom, pts, right, isNoted, onPress }: JoueurProps) {
   return (
-    <View style={[gs.fill, right && s.end]}>
-      <Text style={[txt.body, right && s.right]} numberOfLines={1}>
-        {nom || '–'}
-      </Text>
+    <Pressable
+      disabled={!onPress}
+      onPress={onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      style={({ pressed }) => [gs.fill, right && s.end, pressed && s.pressed]}
+    >
+      <View style={[gs.row, s.nom]}>
+        <Text style={[txt.body, s.shrink, !!onPress && s.link, right && s.right]} numberOfLines={1}>
+          {nom || '–'}
+        </Text>
+        {isNoted && <Ionicons name="book" size={14} color={C.primary} accessibilityLabel="Dans ton carnet" />}
+      </View>
       <Text style={[txt.sub, txt.num]}>{ptsLabel(pts, true)}</Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -115,6 +135,10 @@ const s = StyleSheet.create({
   perdu: { color: C.textSub, fontWeight: '400' },
   line: { gap: sp.md, paddingHorizontal: sp.lg, paddingVertical: 10 },
   end: { alignItems: 'flex-end' },
+  nom: { gap: sp.xs },
+  shrink: { flexShrink: 1 },
+  link: { color: C.primary },
+  pressed: { opacity: 0.6 },
   right: { textAlign: 'right' },
   partie: { gap: sp.xs, paddingHorizontal: sp.lg, paddingVertical: 10 },
   duel: { gap: sp.sm },

@@ -527,7 +527,8 @@ def _a_donner(ctx: champ.Contexte, proches: set, joueurs: Dict[int, dict], dispo
 def accueil(cursor, u: dict) -> dict:
     """Championnat pour l'accueil, d'après le cache seul de la FFTT. Équipes du club dans la phase en cours (place, dernier
     résultat, prochaine rencontre) ; et, dans la phase des prochaines rencontres : dispos à donner, convocations à confirmer,
-    prochaine convocation, prochaine rencontre des équipes du compte (ses joueurs et leur dispo pour la journée)."""
+    prochaine convocation, prochaine rencontre des équipes du compte (ses joueurs et leur dispo pour la journée). siennes : ces
+    équipes, pour « Qui fait quoi »."""
     jour = ent.aujourdhui()
     s, p = champ.phase_courante(jour)
     ctx, off = ef.contexte(cursor, u["club_id"], s, p)
@@ -543,7 +544,7 @@ def accueil(cursor, u: dict) -> dict:
         suites = {(e["championnat"], e["numero"]): vue["prochaine"] for e, _, vue in _apercu(ctx, off, {})}
         for e in equipes:
             e["prochaine"] = e["prochaine"] or suites.get((e["championnat"], e["numero"]))
-    vide = {"dispos": 0, "convocations": 0, "convocation": None, "rencontre": None, "equipes": equipes}
+    vide = {"dispos": 0, "convocations": 0, "convocation": None, "rencontre": None, "equipes": equipes, "siennes": set()}
     capitaine = {e["id"] for e in ctx.equipes.values() if e["capitaine_id"] == u["id"]}
     if not ctx.equipes or not (proches or capitaine):
         return vide
@@ -563,7 +564,7 @@ def accueil(cursor, u: dict) -> dict:
                               "dispo": (dispos.get((j, r["journee"])) or {}).get("statut")} for j in mes]}
     return {**vide, "dispos": _a_donner(ctx, proches, joueurs, dispos, avant),
             "convocations": sum(1 for c in convocations for m in c["mes"] if m["statut"] == "convoque"),
-            "convocation": convocations[0] if convocations else None, "rencontre": rencontre}
+            "convocation": convocations[0] if convocations else None, "rencontre": rencontre, "siennes": capitaine | set(siens)}
 
 
 @router.get("/equipes/{equipe_id}")

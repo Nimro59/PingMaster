@@ -6,13 +6,15 @@ import { Card } from '@/components/ui/Card';
 import { Chip, Chips } from '@/components/ui/Chip';
 import { Input } from '@/components/ui/Input';
 import { Sheet } from '@/components/ui/Sheet';
-import { gs, sp, tone, txt } from '@/constants/theme';
+import { C, gs, sp, tone, txt } from '@/constants/theme';
 import { salleApi } from '@/hooks/usePhotos';
+import { viennentText } from '@/hooks/useSeances';
 import type { SalleEtat } from '@/types';
 import { hhmm, parseTs } from '@/utils/fmt';
 
 type Statut = SalleEtat['statut'];
-type Props = { etat: SalleEtat | null; annoncer: boolean; onChanged: () => void };
+// viennent: how many players said they come today (key holders only).
+type Props = { etat: SalleEtat | null; annoncer: boolean; viennent: number; onChanged: () => void };
 
 const ETAT: Record<Statut, { titre: string; icon: 'lock-open-outline' | 'lock-closed-outline'; t: 'success' | 'danger' }> = {
   ouverte: { titre: 'Salle ouverte', icon: 'lock-open-outline', t: 'success' },
@@ -20,7 +22,7 @@ const ETAT: Record<Statut, { titre: string; icon: 'lock-open-outline' | 'lock-cl
 };
 
 // Home: the hall of the day as told by a key holder. Without news, nothing for members (open as usual on club days).
-export function SalleCard({ etat, annoncer, onChanged }: Props) {
+export function SalleCard({ etat, annoncer, viennent, onChanged }: Props) {
   const [isOpen, setOpen] = useState(false);
   const [statut, setStatut] = useState<Statut>('ouverte');
   const [mot, setMot] = useState('');
@@ -60,6 +62,7 @@ export function SalleCard({ etat, annoncer, onChanged }: Props) {
                 ? `Dit par ${etat.par}${at ? ` à ${hhmm(at)}` : ''}${etat.message ? `. ${etat.message}` : ''}`
                 : 'Tu as une clé : ta réponse s’affiche sur l’accueil de tout le club.'}
             </Text>
+            {viennent > 0 && <Text style={[txt.sub, txt.num, s.viennent]}>{viennentText(viennent)} aujourd’hui.</Text>}
           </View>
         </View>
         {annoncer && !etat && (
@@ -91,4 +94,5 @@ const s = StyleSheet.create({
   icon: { width: 44 },
   acts: { gap: sp.sm },
   form: { gap: sp.md },
+  viennent: { color: C.textMain },
 });

@@ -1,6 +1,7 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { CarnetExtrait } from '@/components/carnet/CarnetExtrait';
 import { ChoixJoueur } from '@/components/fftt/ChoixJoueur';
 import { NIVEAU } from '@/components/fftt/Forme';
 import { Source } from '@/components/fftt/Source';
@@ -157,6 +158,8 @@ function Resultat({ d }: { d: Duel }) {
           </Text>
         </View>
       </Card>
+
+      {!!d.b && <CarnetExtrait nom={nomOf(d.b)} />}
 
       {d.incomplet && (
         <Notice tone="live" icon="cloud-offline-outline" text="Une partie des données FFTT est momentanément indisponible : l’estimation peut changer." />

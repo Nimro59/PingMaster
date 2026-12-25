@@ -7,6 +7,7 @@ from typing import Annotated, Dict, List, Literal, Optional, Tuple
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import AfterValidator, BaseModel, Field
 
+import entraide
 import push
 from database import get_db_connection, insert, one, rows
 from securite import a_le_role, exiger, utilisateur_courant
@@ -91,7 +92,8 @@ def _notifier(taches: BackgroundTasks, u: dict, evt_id: int, titre: str, corps: 
 
 def reponses(cursor, u: dict, evts: List[dict]):
     """Réponses des événements « réponse demandée » : la sienne, le nombre de personnes attendues (accompagnants
-    compris), les prénoms de ceux qui viennent ; la liste complète pour son auteur, le bureau et l'admin."""
+    compris), les prénoms de ceux qui viennent ; la liste complète pour son auteur, le bureau et l'admin. entraide : ce
+    qui manque à la liste « Qui fait quoi » d'un événement à venir."""
     ids = [e["id"] for e in evts if e.get("reponse")]
     par: Dict[int, List[dict]] = defaultdict(list)
     if ids:
@@ -101,7 +103,9 @@ def reponses(cursor, u: dict, evts: List[dict]):
                        tuple(ids))
         for r in rows(cursor):
             par[r["evenement_id"]].append(r)
+    listes = entraide.resumes(cursor, u["club_id"], [e["id"] for e in evts if push.a_venir(push.jour(e["date"]))])
     for e in evts:
+        e["entraide"] = listes.get(e["id"])
         e["reponse"] = bool(e.get("reponse"))
         if not e["reponse"]:
             continue
@@ -262,6 +266,7 @@ def supprimer_evenement(evt_id: int, u: dict = Depends(exiger("entraineur"))):
     try:
         _modifiable(cursor, evt_id, u)
         cursor.execute("DELETE FROM reponses_evenement WHERE evenement_id = ?", (evt_id,))
+        entraide.effacer_evenement(cursor, evt_id)
         cursor.execute("DELETE FROM evenements WHERE id = ?", (evt_id,))
         conn.commit()
     finally:

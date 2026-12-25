@@ -178,6 +178,7 @@ def supprimer_groupe(groupe_id: int, u: dict = Depends(exiger("bureau"))):
                        (groupe_id,))
         if cursor.fetchone()[0]:
             raise HTTPException(status_code=409, detail="Ce groupe a déjà des présences : il ne peut plus être supprimé.")
+        cursor.execute("DELETE FROM venues WHERE seance_id IN (SELECT id FROM seances WHERE groupe_id = ?)", (groupe_id,))
         cursor.execute("DELETE FROM seances WHERE groupe_id = ?", (groupe_id,))
         for table in ("fermetures", "creneaux", "joueur_groupes"):
             cursor.execute(f"DELETE FROM {table} WHERE groupe_id = ?", (groupe_id,))

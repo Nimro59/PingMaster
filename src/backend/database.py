@@ -1038,6 +1038,92 @@ def _jeu(cursor):
     ajouter_colonne(cursor, "joueurs", "style TEXT")
 
 
+# Rencontre à domicile : ce qu'il y a à faire, proposé d'office ; le bureau change la liste dans « Qui fait quoi »
+ENTRAIDE = (("Ouvrir la salle", 1), ("Monter les tables", 2), ("Boissons et de quoi grignoter", 2), ("Ranger la salle", 2))
+
+
+def _vie_pratique(cursor):
+    """Lot 17. venues : « je viens » avant une séance ; seances.programme : exercices choisis par l'entraîneur (JSON).
+    Qui fait quoi : une tâche vaut pour un jour de rencontres à domicile (jour), pour un événement (evenement_id), ou, sans l'un ni
+    l'autre, pour tous les jours à domicile (modèle du club) ; modele_id : tâche du modèle reprise un jour donné, parce que quelqu'un
+    s'y est inscrit ou qu'on l'a changée ; retiree : inutile ce jour-là. Un inscrit est un licencié ou, à défaut, un compte.
+    Saison suivante : reprise_campagnes (ouverte par le bureau), reprises (une réponse par licencié). essais : visiteurs qui ont
+    annoncé leur venue sur la page publique « Venir essayer », éteinte tant que le bureau ne l'ouvre pas (club.essai_ouvert)."""
+    pk = "SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    cursor.execute("""CREATE TABLE IF NOT EXISTS venues (
+        seance_id INTEGER NOT NULL,
+        joueur_id INTEGER NOT NULL,
+        le TEXT NOT NULL,
+        PRIMARY KEY (seance_id, joueur_id)
+    )""")
+    ajouter_colonne(cursor, "seances", "programme TEXT")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS entraide_taches (
+        id {pk},
+        club_id INTEGER NOT NULL DEFAULT 1,
+        jour TEXT,
+        evenement_id INTEGER,
+        modele_id INTEGER,
+        libelle TEXT NOT NULL,
+        places INTEGER NOT NULL DEFAULT 1,
+        ordre INTEGER NOT NULL DEFAULT 0,
+        retiree INTEGER NOT NULL DEFAULT 0,
+        cree_le TEXT NOT NULL,
+        UNIQUE (club_id, jour, modele_id)
+    )""")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_entraide_evenement ON entraide_taches(evenement_id)")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS entraide_inscrits (
+        id {pk},
+        tache_id INTEGER NOT NULL,
+        joueur_id INTEGER,
+        utilisateur_id INTEGER,
+        mot TEXT,
+        par INTEGER,
+        le TEXT NOT NULL,
+        UNIQUE (tache_id, joueur_id),
+        UNIQUE (tache_id, utilisateur_id)
+    )""")
+    le = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cursor.execute("SELECT id FROM club")
+    for club_id in [r[0] for r in cursor.fetchall()]:
+        cursor.executemany("INSERT INTO entraide_taches (club_id, libelle, places, ordre, cree_le) VALUES (?, ?, ?, ?, ?)",
+                           [(club_id, libelle, places, i, le) for i, (libelle, places) in enumerate(ENTRAIDE)])
+    cursor.execute("""CREATE TABLE IF NOT EXISTS reprise_campagnes (
+        club_id INTEGER NOT NULL,
+        saison TEXT NOT NULL,
+        mot TEXT,
+        fin TEXT,
+        ouverte_le TEXT NOT NULL,
+        close_le TEXT,
+        PRIMARY KEY (club_id, saison)
+    )""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS reprises (
+        joueur_id INTEGER NOT NULL,
+        saison TEXT NOT NULL,
+        choix TEXT NOT NULL,
+        licence TEXT,
+        equipe TEXT,
+        mot TEXT,
+        par INTEGER,
+        le TEXT NOT NULL,
+        PRIMARY KEY (joueur_id, saison)
+    )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS essais (
+        id {pk},
+        club_id INTEGER NOT NULL DEFAULT 1,
+        seance_id INTEGER,
+        date TEXT NOT NULL,
+        heure TEXT,
+        prenom TEXT NOT NULL,
+        age TEXT NOT NULL,
+        contact TEXT,
+        mot TEXT,
+        statut TEXT NOT NULL DEFAULT 'annonce',
+        cree_le TEXT NOT NULL
+    )""")
+    for colonne in ("essai_ouvert INTEGER DEFAULT 0", "essai_texte TEXT", "essai_contact TEXT"):
+        ajouter_colonne(cursor, "club", colonne)
+
+
 def _jour_ancien(valeur) -> Optional[str]:
     """Date d'un ancien pointage en « AAAA-MM-JJ » (l'ancienne app a pu envoyer « JJ-MM-AAAA ») ; None si illisible."""
     texte = str(valeur or "").strip()[:10]
@@ -1070,6 +1156,7 @@ MIGRATIONS = [
     (16, "lectures", _lectures),
     (17, "messagerie", _messagerie),
     (18, "jeu", _jeu),
+    (19, "vie_pratique", _vie_pratique),
 ]
 
 

@@ -24,12 +24,13 @@ TABLES = ("club", "utilisateurs", "joueurs", "utilisateur_joueurs", "preferences
           "groupes", "joueur_groupes", "creneaux", "fermetures", "seances", "presences",
           "equipes", "equipe_joueurs", "rencontres", "disponibilites", "compositions", "covoiturages", "passagers",
           "officiels", "regles", "matchs", "tournois", "participants_tournoi", "matchs_tournoi",
-          "posts", "evenements", "reponses_evenement", "canaux", "canal_etats", "messages", "reactions", "documents", "photos",
-          "droit_image", "dossiers", "tenues", "sondages", "sondage_options", "sondage_votes", "signalements")
-# Jetons d'envoi, journal, données de la FFTT (24 h au plus), états d'un jour ou d'un envoi : rien à remettre en place ;
-# blocages et groupes des membres : ils ne regardent que ceux qui s'y écrivent
+          "posts", "evenements", "reponses_evenement", "entraide_taches", "entraide_inscrits", "canaux", "canal_etats", "messages",
+          "reactions", "documents", "photos", "droit_image", "dossiers", "reprise_campagnes", "reprises", "tenues",
+          "sondages", "sondage_options", "sondage_votes", "signalements")
+# Jetons d'envoi, journal, données de la FFTT (24 h au plus), états d'un jour ou d'un envoi, visiteurs à l'essai (30 jours) : rien
+# à remettre en place ; blocages et groupes des membres : ils ne regardent que ceux qui s'y écrivent
 ABSENTES = ("appareils", "tickets_push", "journal_securite", "fftt_cache", "points_historique", "reglages", "rappels",
-            "lives", "salle_etats", "schema_version", "blocages", "salon_membres")
+            "lives", "salle_etats", "schema_version", "blocages", "salon_membres", "venues", "essais")
 # Secrets des comptes et du club ; motif d'une absence (« malade », « blessure »), qui ne sort jamais de l'application
 OMISES = {"club": {"code_invitation_hash"},
           "utilisateurs": {"mdp_hash", "mdp_temp_expire", "doit_changer_mdp"},
@@ -127,9 +128,10 @@ def restaurer(contenu: dict) -> Restauration:
             cursor.execute(f"SELECT COUNT(*) FROM {table}")
             if cursor.fetchone()[0]:
                 raise ValueError(NEUVE)
-        # Posés par les migrations dans toute base neuve : ceux du fichier les remplacent
-        for table in ("canaux", "regles", "club"):
-            cursor.execute(f"DELETE FROM {table}")
+        # Posés par les migrations dans toute base neuve : ceux du fichier, s'il en a, les remplacent
+        for table in ("canaux", "regles", "entraide_taches", "club"):
+            if table in contenu["tables"]:
+                cursor.execute(f"DELETE FROM {table}")
         lignes: Dict[str, int] = {}
         for table in TABLES:
             t = contenu["tables"].get(table)

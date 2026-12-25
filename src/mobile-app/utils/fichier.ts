@@ -24,6 +24,8 @@ export async function pickFile(): Promise<Fichier | null> {
   return a;
 }
 
+export const readText = (a: Fichier) => (a.file ? a.file.text() : new FsFile(a.uri).text());
+
 // The cache copy is the whole club file (RGPD): removed as soon as it is no longer needed.
 export function dropFile(a: Fichier | null) {
   if (!a || Platform.OS === 'web') return;

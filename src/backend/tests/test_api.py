@@ -322,7 +322,7 @@ if vierge:
     avant = {t: sql(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ANCIENNES}
     for passage in (1, 2):
         database.initialiser_db()
-        ok(versions() == list(range(1, 19)), f"schema_version = [1 … 18] (passage {passage})")
+        ok(versions() == list(range(1, 20)), f"schema_version = [1 … 19] (passage {passage})")
         ok({"messages_recus", "lecture"} <= cols("utilisateurs"), "migration 16 : messages reçus, confirmations de lecture")
         ok({"reponse_a", "modifie_le", "transfere", "systeme", "cle"} <= cols("messages") and cols("reactions") == {"message_id", "utilisateur_id", "emoji", "le"}
            and cols("salon_membres") == {"canal_id", "utilisateur_id", "gere", "depuis", "le"}, "migration 17 : réponses, réactions, groupes")
@@ -366,7 +366,7 @@ if vierge:
         ok({"seance_id", "motif", "motif_texte", "pointe_par", "par_encadrement", "pointe_le", "date"} <= cols("presences"),
            "migration 5 : presences complétée sur place (date gardée pour l'ancienne API)")
         ok(cols("seances") == {"id", "club_id", "creneau_id", "groupe_id", "fermeture_id", "titre", "date", "heure_debut",
-                               "heure_fin", "lieu", "statut", "motif_annulation", "notes", "maj_le"}, "table seances")
+                               "heure_fin", "lieu", "statut", "motif_annulation", "notes", "maj_le", "programme"}, "table seances")
         ok(sql("SELECT date, titre, groupe_id, creneau_id, heure_debut, statut FROM seances")
            == [("2026-01-05", "Entraînement", None, None, "", "prevue")], "anciens pointages : une séance ponctuelle par jour")
         ok(sorted(sql("SELECT j.licence, p.statut, p.date, p.par_encadrement FROM presences p "
@@ -407,6 +407,15 @@ if vierge:
            and {"inactif_depuis", "anonymise_le"} <= cols("joueurs"), "migration 8 : nouvelles colonnes")
         ok({"main", "style"} <= cols("joueurs") and sql("SELECT DISTINCT main, style FROM joueurs") == [(None, None)],
            "migration 18 : main et style de jeu, à dire")
+        ok(cols("venues") == {"seance_id", "joueur_id", "le"}
+           and cols("entraide_taches") == {"id", "club_id", "jour", "evenement_id", "modele_id", "libelle", "places", "ordre", "retiree", "cree_le"}
+           and cols("entraide_inscrits") == {"id", "tache_id", "joueur_id", "utilisateur_id", "mot", "par", "le"}
+           and cols("reprise_campagnes") == {"club_id", "saison", "mot", "fin", "ouverte_le", "close_le"}
+           and cols("reprises") == {"joueur_id", "saison", "choix", "licence", "equipe", "mot", "par", "le"}
+           and cols("essais") == {"id", "club_id", "seance_id", "date", "heure", "prenom", "age", "contact", "mot", "statut", "cree_le"},
+           "migration 19 : tables (colonnes exactes)")
+        ok(sql("SELECT libelle, places, jour, evenement_id FROM entraide_taches ORDER BY ordre") == [(x, n, None, None) for x, n in database.ENTRAIDE]
+           and sql("SELECT essai_ouvert, essai_texte, essai_contact FROM club") == [(0, None, None)], "migration 19 : liste de départ du club ; page « Venir essayer » éteinte")
         ok(sql("SELECT reponse FROM evenements") == [(0,)] and sql("SELECT DISTINCT inactif_depuis FROM joueurs") == [(None,)],
            "migration 8 : ancien événement sans réponse demandée ; joueurs actifs sans date d'inactivité")
         ok(cols("tenues") == {"id", "club_id", "nom", "periode", "actuelle", "modele", "maj_le"}
@@ -555,7 +564,7 @@ PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connex
              ("GET", "/public/equipes/doubles"),
              ("GET", "/public/equipes/1"), ("GET", "/public/equipes/1/rencontres/1"), ("GET", "/public/equipes/1/adversaire/1"),
              ("GET", "/public/criterium"), ("GET", "/public/criterium/1"), ("GET", "/public/criterium/divisions/1"),
-             ("GET", "/public/duel")}
+             ("GET", "/public/duel"), ("GET", "/public/essai"), ("POST", "/public/essai")}
 PROTEGEES = sorted(
     {(m, re.sub(r"\{[^}]+\}", "1", r.path)) for r in iter_route_contexts(api.app.routes)
      if isinstance(r.route, APIRoute) for m in r.methods}
@@ -574,7 +583,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.20.2", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.21.0", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -3564,8 +3573,8 @@ nouvelle_section()
 securite.reinitialiser_limite()
 for table in ("tickets_push", "appareils", "preferences_notif"):
     sql(f"DELETE FROM {table}")
-VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_equipes": 0, "rappels_veille": 0, "rappels_agenda": 0, "anonymises": 0,
-        "messages_effaces": 0, "recus": {}, "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0,
+VIDE = {"seances_creees": 0, "rappels_dispos": 0, "rappels_equipes": 0, "rappels_veille": 0, "rappels_agenda": 0, "rappels_entraide": 0, "anonymises": 0,
+        "messages_effaces": 0, "perimes_effaces": 0, "recus": {}, "tickets_effaces": 0, "appareils_effaces": 0, "fftt_purges": 0,
         "fftt_championnat": {"equipes": 0, "rencontres": 0, "prevenus": 0, "feuilles": 0},
         "fftt_criterium": {"divisions": 0, "evenements": 0, "notifications": 0}, "fftt_points": 0, "fftt_licences": 0}
 
@@ -3841,7 +3850,8 @@ with TestClient(api.app) as anon:
        f"parent : mardis des Jeunes sur 4 semaines {[s['date'] for s in r['seances']]}")
     s = r["seances"][0]
     ok(set(s) == {"id", "date", "heure_debut", "heure_fin", "lieu", "titre", "groupe_id", "groupe", "creneau_id", "statut",
-                  "motif_annulation", "ouvre", "ferme", "mes", "nb_presents"}, f"forme d'une séance (membre) {sorted(s)}")
+                  "motif_annulation", "ouvre", "ferme", "mes", "nb_presents", "viennent", "programme"},
+       f"forme d'une séance (membre) {sorted(s)}")
     ok((s["ouvre"], s["ferme"], s["groupe"]) == ("2026-11-17T17:30:00+01:00", "2026-11-17T20:00:00+01:00", "Jeunes"),
        "fenêtre de pointage : 30 min avant, 2 h après, heure de Paris")
     ok([(m["prenom"], m["statut"]) for m in s["mes"]] == [("Jade", None), ("Jules", None)], "ses deux enfants, sans réponse")
@@ -3927,7 +3937,7 @@ with TestClient(api.app) as anon:
     ok(set(eff) == {J1, J2, A2} and eff[A2]["attendu"] is False and eff[J1]["attendu"] is True and r["notes"] is None,
        "encadrement : joueurs du groupe et joueur venu en plus")
     ok(set(eff[J2]) == {"joueur_id", "prenom", "nom", "categorie", "attendu", "statut", "motif", "motif_texte",
-                        "par_encadrement"}, f"forme de l'effectif {sorted(eff[J2])}")
+                        "par_encadrement", "vient"}, f"forme de l'effectif {sorted(eff[J2])}")
     r = get(f"/seances/{S2}", tok("ent")).json()
     ok({x["joueur_id"]: (x["statut"], x["motif"], x["motif_texte"]) for x in r["effectif"]}
        == {J1: ("absent_prevenu", "autre", "Sortie scolaire"), J2: ("absent_prevenu", "malade", None)},
@@ -5572,8 +5582,9 @@ with TestClient(api.app) as anon:
 
     # --- AE12. Accueil : à faire, prochaine rencontre et ma dispo, convocation
     acc = accueil7("a7")
-    ok(set(acc) == {"a_faire", "convocation", "rencontre", "equipes", "non_lus", "salle", "criterium", "points"}
-       and set(acc["a_faire"]) == {"dispos", "convocations", "agenda", "image", "dossier", "sondages", "signalements", "jeu"},
+    ok(set(acc) == {"a_faire", "convocation", "rencontre", "equipes", "non_lus", "salle", "entraide", "criterium", "points"}
+       and set(acc["a_faire"]) == {"dispos", "convocations", "agenda", "image", "dossier", "sondages", "signalements", "jeu", "reprise",
+                                   "essais"},
        f"forme de l'accueil {acc}")
     ok(acc["a_faire"]["dispos"] == 1 and acc["convocation"] is None
        and (acc["rencontre"]["id"], acc["rencontre"]["equipe"], acc["rencontre"]["saison"], acc["rencontre"]["phase"],
@@ -5985,7 +5996,7 @@ with TestClient(api.app) as anon:
     ok(expo.appels == [], "aucune notification")
     acc = get("/accueil", tok("s1")).json()["salle"]
     ok(acc == {"etat": {"statut": "ouverte", "message": "Jusqu'à 22 h", "le": push.horodatage(), "par": "Nina S."},
-               "annoncer": False}, "accueil : état du jour")
+               "annoncer": False, "viennent": 0}, "accueil : état du jour")
     ok(post("/salle", tok("n7"), json={"statut": "fermee"}).json()["etat"]["statut"] == "fermee"
        and post("/salle", tok("n7"), json={"statut": "peut-etre"}).status_code == 422, "« pas d'entraînement » remplace l'état")
     H9[0] += timedelta(days=1)
@@ -6230,7 +6241,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.20.2", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.21.0", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -9213,6 +9224,10 @@ with TestClient(api.app) as anon:
         n_.rollback()
         n_.close()
         ok(refus_de(SAU) == sauvegarde.NEUVE, "remise en place une seule fois")
+    with base_neuve("avant17"):
+        database.initialiser_db()
+        sauvegarde.restaurer({**SAU, "schema": 18, "tables": {t: x for t, x in SAU["tables"].items() if not t.startswith(("entraide", "reprise"))}})
+        ok(sql("SELECT COUNT(*) FROM entraide_taches") == [(len(database.ENTRAIDE),)], "sauvegarde d'avant le lot 17 : la liste habituelle de départ reste")
     ok(refus_de(SAU) == sauvegarde.NEUVE and get("/moi", tok("chef")).status_code == 200, "base des tests intacte")
     for arguments in ([], ["a", "b"]):
         try:
@@ -11017,5 +11032,370 @@ with TestClient(api.app) as anon:
     ok(vie.rappels_agenda(date(2031, 1, 17)) == 1 and envois17() == {"jou17": [("Aujourd'hui : Galette", "Sam. 18/01 à 18:00, Salle")]} and championnat.rappels(date(2031, 1, 17))["rappels_veille"] == 0,
        "agenda : de même ; une seule fois")
 print(f"[{ENGINE}] Lot 17 : horloge du serveur OK")
+
+# --- « Je viens » avant une séance : prénoms vus du groupe, compte pour l'entraîneur et le porteur de clé
+with TestClient(api.app) as anon:
+    heure17("2031-01-13", 10)
+    r = post("/groupes", tok("bur"), json={"nom": "Adultes 17"})
+    GR17 = r.json()["id"]
+    ok(r.status_code == 200 and req("PUT", f"/groupes/{GR17}/joueurs", tok("bur"), json={"joueur_ids": [C17["Axel"], C17["Brice"], C17["Chloé"], C17M]}).status_code == 200, f"groupe {r.text}")
+    sql("UPDATE joueur_groupes SET depuis = '2030-09-01' WHERE groupe_id = ?", (GR17,))
+    r = post("/seances", tok("coa17"), json={"date": "2031-01-14", "heure_debut": "18:30", "heure_fin": "20:30", "groupe_id": GR17})
+    ok(r.status_code == 200, f"séance {r.text}")
+    SE17 = r.json()["id"]
+    venue17 = lambda qui, jid, vient=True, sid=None: req("PUT", f"/seances/{sid or SE17}/venue", tok(qui), json={"joueur_id": jid, "vient": vient})
+    ok(venue17("jou17", C17["Brice"]).json() == {"seance_id": SE17, "joueur_id": C17["Brice"], "vient": True} and venue17("par17", C17M).status_code == venue17("cap17", C17["Axel"]).status_code == 200, "je viens : pour soi, pour son enfant")
+    ok([venue17("jou17", C17["Axel"]).status_code, venue17("lib17", C17["Brice"]).status_code, venue17("jou17", C17["Brice"], sid=999999).status_code,
+        req("PUT", f"/seances/{SE17}/venue", tok("jou17"), json={"joueur_id": C17["Brice"], "vient": "oui"}).status_code] == [403, 403, 404, 422], "ni pour un autre, ni sans rattachement, ni une séance inconnue")
+    vue17 = lambda qui: next(x for x in get("/seances", tok(qui), params={"du": "2031-01-13", "au": "2031-01-20"}).json()["seances"] if x["id"] == SE17)
+    ok(vue17("jou17")["viennent"] == ["Axel", "Brice", "Fanny"] and [(m["statut"], m["vient"]) for m in vue17("jou17")["mes"]] == [(None, True)] and vue17("coa17")["viennent"] == ["Axel", "Brice", "Fanny"],
+       f"prénoms de ceux qui viennent, vus du groupe et de l'entraîneur {vue17('jou17')}")
+    det17 = lambda qui: get(f"/seances/{SE17}", tok(qui)).json()
+    ok(det17("par17")["viennent"] == ["Axel", "Brice", "Fanny"] and "effectif" not in det17("par17") and {x["prenom"]: x["vient"] for x in det17("coa17")["effectif"]} == {"Axel": True, "Brice": True, "Chloé": False, "Fanny": True}
+       and get(f"/seances/{SE17}", tok("lib17")).status_code == 404, "détail : de même ; qui n'est pas du groupe ne voit rien")
+
+    # Changer d'avis, dans les deux sens ; une correction de l'entraîneur reste
+    r = post(f"/seances/{SE17}/presences", tok("jou17"), json={"joueur_id": C17["Brice"], "statut": "absent_prevenu", "motif": "malade"})
+    ok(r.status_code == 200 and vue17("jou17")["viennent"] == ["Axel", "Fanny"] and vue17("jou17")["mes"][0]["statut"] == "absent_prevenu", "absence prévenue : il ne vient plus")
+    ok(venue17("jou17", C17["Brice"]).status_code == 200 and [(m["statut"], m["motif"], m["vient"]) for m in vue17("jou17")["mes"]] == [(None, None, True)], "finalement, il vient : l'absence s'efface")
+    ok(venue17("jou17", C17["Brice"], False).json()["vient"] is False and vue17("jou17")["viennent"] == ["Axel", "Fanny"] and nb("presences", "seance_id = ?", (SE17,)) == 0, "réponse annulée")
+    post(f"/seances/{SE17}/presences", tok("coa17"), json={"joueur_id": C17M, "statut": "absent"})
+    r = venue17("par17", C17M)
+    ok(r.status_code == 409 and vue17("par17")["viennent"] == ["Axel"], f"corrigé par l'entraîneur : 409 {r.text}")
+    req("DELETE", f"/seances/{SE17}/presences/{C17M}", tok("coa17"))
+    venue17("jou17", C17["Brice"])
+    venue17("par17", C17M)
+
+    # Le porteur de clé sait combien de joueurs viennent
+    heure17("2031-01-14", 17)
+    ok(accueil7("bur")["salle"] == {"etat": None, "annoncer": True, "viennent": 3} and accueil7("jou17")["salle"] == {"etat": None, "annoncer": False, "viennent": 0}, f"porteur de clé et bureau : le compte du jour {accueil7('bur')['salle']}")
+
+    # Sur place, « Je suis là » ; le reste s'efface une fois la séance passée
+    heure17("2031-01-14", 18, 20)
+    ok(post(f"/seances/{SE17}/presences", tok("jou17"), json={"joueur_id": C17["Brice"], "statut": "present"}).status_code == 200 and det17("jou17")["presents"] == ["Brice"] and det17("jou17")["viennent"] == ["Axel", "Fanny"]
+       and accueil7("bur")["salle"]["viennent"] == 2, "pointé présent : il passe d'une liste à l'autre")
+    heure17("2031-01-14", 18, 30)
+    ok(venue17("cap17", C17["Axel"], False).status_code == 403, "la séance a commencé : plus de « je viens »")
+    heure17("2031-01-15", 9)
+    entrainements.generer_clubs()
+    ok(nb("venues") == 0 and nb("presences", "seance_id = ?", (SE17,)) == 1, "séance passée : les « je viens » s'effacent, le pointage reste")
+
+    # Séance annulée, supprimée, groupe supprimé
+    S2_17 = post("/seances", tok("coa17"), json={"date": "2031-01-16", "heure_debut": "17:00", "groupe_id": GR17}).json()["id"]
+    venue17("jou17", C17["Brice"], sid=S2_17)
+    post(f"/seances/{S2_17}/annulation", tok("coa17"), json={"prevenir": False})
+    ok(venue17("cap17", C17["Axel"], sid=S2_17).status_code == 409 and get(f"/seances/{S2_17}", tok("jou17")).json()["viennent"] == [] and accueil7("bur")["salle"]["viennent"] == 0, "séance annulée : personne n'est attendu")
+    ok(req("DELETE", f"/seances/{S2_17}", tok("coa17")).status_code == 200 and nb("venues") == 0, "séance supprimée : ses réponses aussi")
+    expo.appels.clear()
+print(f"[{ENGINE}] Lot 17 : qui vient ce soir OK")
+
+# --- Qui fait quoi : une liste par jour à domicile, reprise du modèle du club, et par événement
+import entraide  # noqa: E402
+
+with TestClient(api.app) as anon:
+    heure17("2031-01-15", 10)
+    J17, J17B = "2031-01-18", "2031-02-08"
+    RC17, RD17 = renc17(1, 2, J17B, "16:00", adversaire="Tournus 1"), renc17(1, 3, "2031-02-01", "16:00", domicile=False, adversaire="Mâcon 3")
+    ok(req("PUT", f"/equipes/{EQ17[1]}/joueurs", tok("bur"), json={"joueurs": [{"joueur_id": C17[x]} for x in ("Axel", "Brice")]}).status_code == 200, "effectif de l'équipe 1")
+
+    def listes17(qui, **params):
+        r_ = get("/entraide", tok(qui), params=params)
+        ok(r_.status_code == 200, f"listes de {qui} {r_.text[:200]}")
+        return r_.json()
+
+    court17 = lambda liste: [(t["libelle"], t["places"], [(i["nom"], i["mot"], i["moi"]) for i in t["inscrits"]]) for t in liste["taches"]]
+    cle17 = lambda liste, libelle: next(t["cle"] for t in liste["taches"] if t["libelle"] == libelle)
+    DEPART17 = [(x, n_, []) for x, n_ in database.ENTRAIDE]
+    r = listes17("lib17")
+    ok([x["jour"] for x in r["jours"]] == [J17, J17B] and r["modele"] is None and r["evenements"] == [] and court17(r["jours"][0]) == DEPART17 and not r["jours"][0]["gerer"]
+       and [(x["id"], x["equipe"], x["heure"]) for x in r["jours"][0]["rencontres"]] == [(RB17, "Ouroux 2", "09:00"), (RA17, "Ouroux 1", "16:00")] and nb("entraide_taches", "jour IS NOT NULL") == 0,
+       f"une liste par jour à domicile, toutes équipes ensemble, sans que personne la crée {r}")
+    ok([x["gerer"] for x in listes17("cap17")["jours"]] == [True, True] and [m["libelle"] for m in listes17("bur")["modele"]] == [x for x, _ in database.ENTRAIDE], "capitaine qui reçoit, bureau : ils gèrent")
+
+    prendre17 = lambda qui, cle, jour=J17, **kw: post(f"/entraide/taches/{cle}/inscrits", tok(qui), json={"jour": jour, **kw})
+    L17 = listes17("jou17", jour=J17)
+    ok(L17["jour"] == J17 and [t["cle"][0] for t in L17["taches"]] == ["m"] * 4, "une seule liste, pour la page du match")
+    r = prendre17("jou17", cle17(L17, "Ouvrir la salle"))
+    ok(r.status_code == 200 and court17(r.json())[0] == ("Ouvrir la salle", 1, [("Brice D.", None, True)]) and r.json()["taches"][0]["cle"][0] == "t" and court17(r.json())[1:] == DEPART17[1:], f"je m'en charge {r.text}")
+    r = prendre17("lib17", cle17(L17, "Boissons et de quoi grignoter"), mot="  jus de fruits ")
+    ok(r.status_code == 200 and court17(r.json())[2] == ("Boissons et de quoi grignoter", 2, [("Lucie D.", "jus de fruits", True)]) and court17(r.json())[0][2] == [("Brice D.", None, False)], f"un membre sans licence aussi, avec un mot {r.text}")
+    L17 = listes17("cap17", jour=J17)
+    ok([prendre17("cap17", cle17(L17, "Ouvrir la salle")).status_code, prendre17("lib17", cle17(L17, "Boissons et de quoi grignoter")).status_code] == [409, 409]
+       and prendre17("jou17", "m999999").status_code == 404 and prendre17("jou17", "x1").status_code == 422, "complet, déjà inscrit, tâche inconnue")
+    ok([prendre17("jou17", "m1", jour=j_).status_code for j_ in ("2031-01-11", "2031-01-19", "2031-02-01")] == [409, 404, 404]
+       and [post("/entraide/taches/m1/inscrits", tok("jou17"), json=x).status_code for x in ({}, {"jour": J17, "evenement_id": 1})] == [422, 422], "jour passé, sans rencontre, à l'extérieur ; ni jour ni événement, ou les deux")
+
+    I17 = listes17("lib17", jour=J17)["taches"][2]["inscrits"][0]["id"]
+    ok(req("PATCH", f"/entraide/inscrits/{I17}", tok("jou17"), json={"mot": "x"}).status_code == 403 and court17(req("PATCH", f"/entraide/inscrits/{I17}", tok("lib17"), json={"mot": "deux packs d'eau"}).json())[2][2] == [("Lucie D.", "deux packs d'eau", True)]
+       and court17(req("PATCH", f"/entraide/inscrits/{I17}", tok("cap17"), json={"mot": " "}).json())[2][2] == [("Lucie D.", None, False)], "préciser : soi, ou qui gère")
+
+    # Le capitaine inscrit quelqu'un, qui est prévenu
+    expo.appels.clear()
+    r = prendre17("cap17", cle17(L17, "Monter les tables"), joueur_id=C17["Chloé"])
+    ok(r.status_code == 200 and court17(r.json())[1][2] == [("Chloé D.", None, False)] and envois17() == {"coa17": [("Axel D. compte sur toi", "Monter les tables : rencontres à domicile, sam. 18/01 à 09:00.")]}, f"inscrit par le capitaine {r.text}")
+    ok(prendre17("jou17", cle17(L17, "Ranger la salle"), joueur_id=C17["Denis"]).status_code == 403 and prendre17("cap17", cle17(L17, "Ranger la salle"), joueur_id=999999).status_code == 404, "réservé à qui gère la liste")
+    inscrit17 = lambda libelle, n=0: next(t for t in listes17("cap17", jour=J17)["taches"] if t["libelle"] == libelle)["inscrits"][n]["id"]
+    oter17 = lambda qui, i: req("DELETE", f"/entraide/inscrits/{i}", tok(qui))
+    B17 = inscrit17("Boissons et de quoi grignoter")
+    ok(oter17("jou17", B17).status_code == 403 and oter17("lib17", B17).status_code == 200 and oter17("lib17", B17).status_code == 404, "chacun retire son nom, pas celui des autres")
+    prendre17("lib17", cle17(L17, "Boissons et de quoi grignoter"))
+    ok(oter17("cap17", inscrit17("Monter les tables")).status_code == 200, "le capitaine peut retirer quelqu'un")
+
+    # Changer la liste d'un jour : le modèle et les autres jours ne bougent pas
+    agir17 = lambda qui, methode, cle, chemin="", **corps: req(methode, f"/entraide/taches{'/' + cle if cle else ''}{chemin}", tok(qui), json={"jour": J17, **corps})
+    prendre17("cap17", cle17(L17, "Boissons et de quoi grignoter"))
+    ok(agir17("jou17", "PATCH", cle17(L17, "Ranger la salle"), places=3).status_code == 403 and agir17("cap17", "PATCH", cle17(listes17("cap17", jour=J17), "Boissons et de quoi grignoter"), places=1).status_code == 409
+       and court17(agir17("cap17", "PATCH", cle17(L17, "Ranger la salle"), places=3, libelle="Ranger et balayer").json())[3] == ("Ranger et balayer", 3, []), "modifier, jamais sous le nombre d'inscrits")
+    r = agir17("cap17", "POST", cle17(L17, "Monter les tables"), "/retrait")
+    ok([x[0] for x in court17(r.json())] == ["Ouvrir la salle", "Boissons et de quoi grignoter", "Ranger et balayer"] == [x[0] for x in court17(listes17("lib17", jour=J17))], "inutile ce jour-là : elle ne revient pas")
+    ok(agir17("lib17", "POST", None, libelle="Arbitrer").status_code == 403 and [x[:2] for x in court17(agir17("cap17", "POST", None, libelle=" Arbitrer ", places=2).json())][-1] == ("Arbitrer", 2)
+       and agir17("cap17", "POST", None, libelle="x").status_code == 422, "tâche en plus, à la fin")
+    ok(agir17("cap17", "POST", cle17(listes17("cap17", jour=J17), "Arbitrer"), "/retrait").status_code == 200 and nb("entraide_taches", "libelle = 'Arbitrer'") == 0, "tâche en plus : effacée pour de bon")
+    ok(court17(listes17("lib17", jour=J17B)) == DEPART17, "les autres jours gardent la liste habituelle")
+    for i_ in range(17):
+        agir17("cap17", "POST", None, libelle=f"Tâche {i_}")
+    ok(agir17("cap17", "POST", None, libelle="Une de trop").status_code == 409, "vingt tâches au plus")
+    sql("DELETE FROM entraide_taches WHERE libelle LIKE 'Tâche %'")
+
+    # Le modèle, au bureau
+    M17 = listes17("bur")["modele"]
+    modele17 = lambda qui, *lignes: req("PUT", "/entraide/modele", tok(qui), json={"taches": [{"libelle": x, "places": n_, **({"id": i_} if i_ else {})} for i_, x, n_ in lignes]})
+    ok(modele17("cap17").status_code == 403 and modele17("bur", (M17[0]["id"], "Ouvrir et chauffer la salle", 1), (None, "Tenir la buvette", 2), (M17[3]["id"], "Ranger la salle", 2)).json()[1]["libelle"] == "Tenir la buvette", "liste habituelle : bureau")
+    ok([x[0] for x in court17(listes17("lib17", jour=J17B))] == ["Ouvrir et chauffer la salle", "Tenir la buvette", "Ranger la salle"]
+       and [x[0] for x in court17(listes17("lib17", jour=J17))] == ["Ouvrir la salle", "Tenir la buvette", "Boissons et de quoi grignoter", "Ranger et balayer"], f"un jour déjà commencé garde ce qui y est pris {court17(listes17('lib17', jour=J17))}")
+    ok(modele17("bur").json() == [] and [x["jour"] for x in listes17("lib17")["jours"]] == [J17] and [x["jour"] for x in listes17("cap17")["jours"]] == [J17, J17B], "liste vide : plus rien n'est proposé ; qui gère peut encore en faire une")
+    modele17("bur", (None, "Ouvrir la salle", 1), (None, "Boissons", 2))
+
+    # Accueil : la prochaine liste de mes équipes où il manque du monde, tant que je n'ai rien pris
+    ok(accueil7("cap17")["entraide"] is None and accueil7("jou17")["entraide"] is None, "déjà inscrits : rien")
+    oter17("jou17", inscrit17("Ouvrir la salle"))
+    ok(accueil7("jou17")["entraide"] == {"jour": J17, "rencontre_id": RA17, "manque": 6} and accueil7("lib17")["entraide"] is None, f"une de mes équipes reçoit : il manque du monde {accueil7('jou17')['entraide']}")
+    prendre17("jou17", cle17(listes17("jou17", jour=J17), "Ouvrir la salle"))
+
+    # Événement : qui apporte quelque chose vient
+    heure17("2031-01-15", 11)
+    r = post("/evenements", tok("coa17"), json={"titre": "Repas", "type": "fete", "date": "2031-01-19", "heure": "12:00", "lieu": "Salle", "reponse": True, "prevenir": False})
+    EV17 = r.json()["id"]
+    evt17 = lambda qui, methode, cle, chemin="", **corps: req(methode, f"/entraide/taches{'/' + cle if cle else ''}{chemin}", tok(qui), json={"evenement_id": EV17, **corps})
+    ok(evt17("lib17", "POST", None, libelle="Salades").status_code == 403 and court17(evt17("coa17", "POST", None, libelle="Salades", places=3).json()) == [("Salades", 3, [])] and evt17("bur", "POST", None, libelle="Desserts", places=2).status_code == 200,
+       "son auteur ou le bureau fait la liste")
+    ok(evt17("lib17", "POST", cle17(listes17("lib17", evenement_id=EV17), "Desserts"), "/inscrits", mot="tarte").status_code == 200
+       and sql("SELECT statut, accompagnants FROM reponses_evenement WHERE evenement_id = ? AND utilisateur_id = ?", (EV17, ids17["lib17"])) == [("oui", 0)], "« je viens » suit")
+    req("PUT", f"/evenements/{EV17}/reponse", tok("jou17"), json={"statut": "non"})
+    evt17("jou17", "POST", cle17(listes17("jou17", evenement_id=EV17), "Desserts"), "/inscrits")
+    ok(sql("SELECT statut FROM reponses_evenement WHERE evenement_id = ? AND utilisateur_id = ?", (EV17, ids17["jou17"])) == [("non",)] and [e_["titre"] for e_ in listes17("par17")["evenements"]] == ["Repas"], "une réponse déjà donnée ne change pas")
+    agenda17 = {e_["id"]: e_["entraide"] for e_ in get("/evenements", tok("par17")).json()}
+    ok(agenda17[EV17] == {"taches": 2, "manque": 3} and agenda17[G17.json()["id"]] is None, f"agenda : ce qui manque {agenda17}")
+    ok(evt17("coa17", "POST", "m1", "/inscrits").status_code == 404, "un événement n'a pas de liste habituelle")
+
+    # Rappels du soir : l'avant-veille ce qui manque, la veille à chacun ce qu'il a pris
+    expo.appels.clear()
+    r = entraide.rappels(date(2031, 1, 16))
+    ok(r == 1 and envois17() == {"cap17": [("Sam. 18/01 à domicile : il manque du monde", "Personne pour : Boissons (2), Boissons et de quoi grignoter (0), Ranger et balayer (3).".replace("Boissons et de quoi grignoter (0), ", ""))]}, f"l'avant-veille, au capitaine qui reçoit {r}")
+    heure17("2031-01-17", 18, 10)
+    r = entraide.rappels()
+    partis17 = envois17()
+    ok(r == 3 and partis17 == {"jou17": [("Demain : rencontres à domicile", "Tu t'en occupes : Ouvrir la salle. Début à 09:00.")], "cap17": [("Demain : rencontres à domicile", "Tu t'en occupes : Boissons et de quoi grignoter. Début à 09:00.")],
+                               "lib17": [("Demain : rencontres à domicile", "Tu t'en occupes : Boissons et de quoi grignoter. Début à 09:00.")]}, f"la veille, à chacun {r} {partis17}")
+    ok(entraide.rappels() == 0, "une seule fois")
+    heure17("2031-01-19", 8, 30)
+    ok(entraide.rappels(date(2031, 1, 18)) == 2 and {k: v[0][0] for k, v in envois17().items()} == {"jou17": "Aujourd'hui : Repas", "lib17": "Aujourd'hui : Repas"}, "en retard : le matin même")
+
+    # Annulé, supprimé, compte supprimé, sauvegarde
+    heure17("2031-01-18", 8)
+    tables_ = sauvegarde.exporter(1)["tables"]
+    ok({"entraide_taches", "entraide_inscrits", "reprise_campagnes", "reprises"} <= set(tables_) and not {"venues", "essais"} & set(tables_), "sauvegarde : les listes, sans les réponses d'un soir ni les visiteurs")
+    post(f"/evenements/{EV17}/annulation", tok("coa17"), json={"prevenir": False})
+    ok(evt17("lib17", "POST", cle17({"taches": [{"libelle": "x", "cle": "t1"}]}, "x"), "/inscrits").status_code == 409 and [e_["titre"] for e_ in listes17("par17")["evenements"]] == [], "événement annulé : liste close")
+    ok(req("DELETE", f"/evenements/{EV17}", tok("coa17")).status_code == 200 and nb("entraide_taches", "evenement_id = ?", (EV17,)) == 0 and nb("entraide_inscrits", "tache_id NOT IN (SELECT id FROM entraide_taches)") == 0, "événement supprimé : sa liste aussi")
+    nouveau_compte("par17b", "Rémi", "Dixsept")
+    prendre17("par17b", cle17(listes17("par17b", jour=J17), "Boissons"))
+    ok(nb("entraide_inscrits", "utilisateur_id = ?", (U["par17b"]["id"],)) == 1 and req("DELETE", "/moi", tok("par17b"), json={"mdp": MDP}).status_code == 200 and nb("entraide_inscrits", "utilisateur_id = ?", (U["par17b"]["id"],)) == 0, "compte supprimé : ses inscriptions aussi")
+    expo.appels.clear()
+print(f"[{ENGINE}] Lot 17 : qui fait quoi OK")
+
+# --- Saison prochaine : je reprends, j'hésite, j'arrête ; le bureau connaît ses effectifs
+import routers.reprise as rreprise  # noqa: E402
+
+with TestClient(api.app) as anon:
+    ok([rreprise.visee(date(2031, *x)) for x in ((1, 1), (6, 30), (7, 1), (12, 31))] == ["2031-2032"] * 4, "saison visée : celle qui suit, puis celle qui commence")
+    heure17("2031-05-05", 10)
+    ok(get("/reprise", tok("jou17")).json() == {"campagne": None, "joueurs": []} and accueil7("jou17")["a_faire"]["reprise"] == 0, "rien tant que le bureau n'a rien ouvert")
+    rep17 = lambda qui, jid, **c_: req("PUT", f"/reprise/{jid}", tok(qui), json=c_)
+    OUI17 = {"choix": "oui", "licence": "competition", "equipe": "toujours", "mot": " un vendredi sur deux "}
+    ok(rep17("jou17", C17["Brice"], **OUI17).status_code == 409 and get("/admin/reprise", tok("cap17")).status_code == 403, "réponse avant l'ouverture, bilan réservé au bureau")
+    b17 = get("/admin/reprise", tok("bur")).json()
+    ok((b17["campagne"], b17["saison"], b17["resume"], b17["joueurs"]) == (None, "2031-2032", None, []), f"rien d'ouvert {b17}")
+    ouvrir17 = lambda qui="bur", **c_: post("/admin/reprise", tok(qui), json={"fin": "2031-06-20", **c_})
+    ok([ouvrir17("cap17").status_code, ouvrir17(fin="2031-05-04").status_code, ouvrir17(fin="2032-05-04").status_code] == [403, 400, 400], "ouverture : bureau, date à venir")
+    expo.appels.clear()
+    r = ouvrir17(mot="Dis-nous vite !", prevenir=True)
+    partis17 = envois17()
+    ok(r.status_code == 200 and r.json()["campagne"]["ouverte"] and r.json()["resume"] == {"oui": 0, "hesite": 0, "non": 0, "sans": 6, "competition": 0, "loisir": 0, "toujours": 0, "parfois": 0}, f"ouverte {r.text[:300]}")
+    ok(set(partis17) == {"cap17", "jou17", "par17", "coa17"} and partis17["par17"] == [("Saison 2031-2032 : tu reprends ?", "Réponds en un geste avant le 20/06, pour toi ou ton enfant.")], f"ceux qui peuvent répondre sont prévenus {partis17}")
+    ok([accueil7(k)["a_faire"]["reprise"] for k in ("jou17", "par17", "lib17")] == [1, 1, 0], "accueil : une réponse à donner")
+
+    # Adulte pour lui, parent pour son enfant mineur
+    r = rep17("jou17", C17["Brice"], **OUI17)
+    ok(r.status_code == 200 and {k: r.json()["reponse"][k] for k in ("choix", "licence", "equipe", "mot")} == {**OUI17, "mot": "un vendredi sur deux"} and accueil7("jou17")["a_faire"]["reprise"] == 0, f"je reprends {r.text}")
+    ok(rep17("par17", C17M, choix="oui", licence="loisir", equipe="toujours").json()["reponse"]["equipe"] is None and rep17("jou17", C17["Axel"], **OUI17).status_code == 404 and rep17("jou17", C17["Brice"], choix="peut-être").status_code == 422,
+       "loisir : pas d'équipe ; ni pour un autre")
+    nouveau_compte("min17", "Fanny", "Dixsept")
+    lier("min17", C17M, "moi")
+    ok(rep17("min17", C17M, choix="non").status_code == 403 and get("/reprise", tok("min17")).json()["joueurs"][0]["repondre"] is False and accueil7("min17")["a_faire"]["reprise"] == 0, "un mineur ne répond pas lui-même")
+    r = rep17("jou17", C17["Brice"], choix="non", licence="competition", equipe="toujours", mot="je déménage")
+    ok([r.json()["reponse"][k] for k in ("choix", "licence", "equipe", "mot")] == ["non", None, None, "je déménage"], "il change d'avis : ni licence, ni équipe")
+    rep17("cap17", C17["Axel"], **OUI17)
+
+    # Bureau : de vive voix, relance, prolongation, clôture
+    r = req("PUT", f"/admin/reprise/{C17['Denis']}", tok("bur"), json={"choix": "hesite", "licence": "competition"})
+    ok(r.status_code == 200 and r.json()["resume"] == {"oui": 2, "hesite": 1, "non": 1, "sans": 2, "competition": 1, "loisir": 1, "toujours": 1, "parfois": 0} and req("PUT", "/admin/reprise/999999", tok("bur"), json={"choix": "oui"}).status_code == 404, f"effectifs prévus {r.json()['resume']}")
+    ok([(j["prenom"], j["mineur"], (j["reponse"] or {}).get("choix")) for j in r.json()["joueurs"]] == [("Axel", False, "oui"), ("Brice", False, "non"), ("Chloé", False, None), ("Denis", False, "hesite"), ("Emma", False, None), ("Fanny", True, "oui")], "une ligne par licencié")
+    expo.appels.clear()
+    r = post("/admin/reprise/relance", tok("bur"))
+    ok(r.json() == {"relances": 1, "sans_compte": 1} and set(envois17()) == {"coa17"} and post("/admin/reprise/relance", tok("bur")).json()["relances"] == 0, f"relance : une fois par jour {r.text}")
+    heure17("2031-06-21", 10)
+    ok(rep17("coa17", C17["Chloé"], choix="oui").status_code == 409 and get("/reprise", tok("coa17")).json()["campagne"]["ouverte"] is False and accueil7("coa17")["a_faire"]["reprise"] == 0 and post("/admin/reprise/relance", tok("bur")).status_code == 409
+       and req("PUT", f"/admin/reprise/{C17['Chloé']}", tok("bur"), json={"choix": "oui"}).status_code == 200, "date passée : seul le bureau peut encore noter")
+    ok(ouvrir17(fin="2031-07-15").json()["campagne"]["fin"] == "2031-07-15" and rep17("coa17", C17["Chloé"], choix="non").status_code == 200, "prolongée : les réponses restent")
+    heure17("2031-07-02", 10)
+    ok(get("/reprise", tok("jou17")).json()["campagne"]["saison"] == "2031-2032" and nb("reprises") == 5, "la nouvelle saison commence : même question, mêmes réponses")
+    sql("UPDATE joueurs SET actif = 0 WHERE id = ?", (C17["Brice"],))
+    dos17 = {j["prenom"]: j["reprise"] for j in get("/admin/dossiers", tok("bur")).json()["joueurs"]}
+    ok({j["prenom"] for j in get("/admin/reprise", tok("bur")).json()["joueurs"]} >= {"Brice"} and dos17 == {"Axel": "oui", "Chloé": "non", "Denis": "hesite", "Emma": None, "Fanny": "oui"}, f"qui a répondu reste dans la liste ; le suivi administratif rappelle sa réponse {dos17}")
+    sql("UPDATE joueurs SET actif = 1 WHERE id = ?", (C17["Brice"],))
+    ok(post("/admin/reprise/cloture", tok("bur")).json()["campagne"] is None and post("/admin/reprise/cloture", tok("bur")).status_code == 409 and get("/reprise", tok("cap17")).json() == {"campagne": None, "joueurs": []}, "close : plus rien chez les membres")
+    ok(ouvrir17(fin="2031-07-20").json()["resume"]["oui"] == 2, "rouverte : les réponses reviennent")
+
+    # Effacées avec la saison ; compte supprimé
+    ok(vie.menage(date(2032, 6, 30)) == 0 and nb("reprises") == 5 and nb("entraide_taches", "jour IS NOT NULL") > 0 and vie.menage(date(2032, 7, 1)) > 6
+       and nb("reprises") == nb("reprise_campagnes") == nb("entraide_taches", "jour IS NOT NULL") == nb("entraide_inscrits") == 0, "effacées une fois la saison finie ; coups de main gardés deux saisons")
+    expo.appels.clear()
+print(f"[{ENGINE}] Lot 17 : saison prochaine OK")
+
+# --- Viens essayer : page sans compte, fermée tant que le bureau ne l'ouvre pas
+import routers.essais as ressais  # noqa: E402
+
+with TestClient(api.app) as anon:
+    heure17("2031-01-14", 9)
+    r = post("/creneaux", tok("bur"), json={"groupe_id": GR17, "jour_semaine": 1, "heure_debut": "18:00", "heure_fin": "20:00", "entraineur_id": ids17["coa17"]})
+    ok(r.status_code == 200, f"créneau {r.text}")
+    vit17 = lambda: anon.get("/public/essai").json()
+    ok(vit17() == {"ouvert": False, "club": {"nom": vit17()["club"]["nom"]}} and anon.post("/public/essai", json={"seance_id": 1, "prenom": "Zoé", "age": "ado"}).status_code == 409, "fermée : ni horaires, ni formulaire")
+    ok(req("PUT", "/admin/essai", tok("coa17"), json={"ouvert": True}).status_code == 403 and get("/essais", tok("jou17")).status_code == 403, "réglage au bureau, visiteurs à l'encadrement")
+    r = req("PUT", "/admin/essai", tok("bur"), json={"ouvert": True, "texte": " Raquettes prêtées. ", "contact": "essai@club.test"})
+    p17 = vit17()
+    ok(r.status_code == 200 and p17["ouvert"] and (p17["texte"], p17["contact"]) == ("Raquettes prêtées.", "essai@club.test") and set(p17["club"]) == {"nom", "ville", "salle_nom", "salle_adresse"}, f"ouverte {p17}")
+    ok({(c["jour"], c["heure_debut"], c["nom"]) for c in p17["creneaux"]} >= {(1, "18:00", "Adultes 17")} and all("entraineur" not in k for c in p17["creneaux"] for k in c), f"horaires de la semaine, sans nom d'entraîneur {p17['creneaux']}")
+    s17e = [s for s in p17["seances"] if s["nom"] == "Adultes 17" and s["heure_debut"] == "18:00"]
+    ok(s17e and s17e[0]["date"] == "2031-01-14" and max(s["date"] for s in p17["seances"]) <= "2031-02-04", f"séances des trois semaines {s17e[:2]}")
+    S17E = s17e[0]["id"]
+    venir17 = lambda **c_: anon.post("/public/essai", json={"seance_id": S17E, "prenom": "Zoé", "age": "ado", **c_})
+    protections.vider_debit()
+    expo.appels.clear()
+    r = venir17(contact="06 00 00 00 17", mot="première fois")
+    ok(r.json() == {"status": "ok", "date": "2031-01-14", "heure": "18:00"}, f"visite annoncée {r.text}")
+    partis17 = envois17()
+    ok("coa17" in partis17 and partis17["coa17"] == [("Zoé vient essayer mar. 14/01 à 18:00", "Ado, séance Adultes 17. Pense à l'accueillir.")] and not {"jou17", "par17", "cap17"} & set(partis17), f"entraîneur du créneau prévenu, sans coordonnées {partis17}")
+    ok(all(len(v) == 1 for v in partis17.values()) and "06 00" not in json.dumps(expo.appels), "une seule notification par compte")
+    venir17(contact="06 00 00 00 17", mot="avec ma raquette")
+    ok(nb("essais") == 1 and nb("essais", "mot = ?", ("avec ma raquette",)) == 1, "touché deux fois : un seul visiteur")
+    ok([venir17(prenom=x).status_code for x in ("http://x.fr", "Zoé 06", "Z", "Anne-Lise d'Or")] == [422, 422, 422, 200] and venir17(age="bébé").status_code == 422, "un prénom, rien d'autre")
+    protections.DEBIT_ACTIF = True
+    protections.vider_debit()
+    ok([venir17(prenom="Max").status_code for _ in range(6)] == [200] * 5 + [429], "débit limité par adresse")
+    protections.DEBIT_ACTIF = False
+    protections.vider_debit()
+    ok(anon.post("/public/essai", json={"seance_id": 999999, "prenom": "Max", "age": "adulte"}).status_code == 409, "séance inconnue")
+    sql("UPDATE seances SET statut = 'annulee' WHERE id = ?", (s17e[1]["id"],))
+    ok(venir17(seance_id=s17e[1]["id"]).status_code == 409 and s17e[1]["id"] not in {s["id"] for s in vit17()["seances"]}, "séance annulée : plus proposée")
+    sql("UPDATE seances SET statut = 'prevue' WHERE id = ?", (s17e[1]["id"],))
+    garde17, ressais.PAR_SEANCE = ressais.PAR_SEANCE, nb("essais")
+    ok(venir17(prenom="Trop").status_code == 429, "nombre borné par séance")
+    ressais.PAR_SEANCE = garde17
+
+    # Encadrement
+    protections.vider_debit()
+    v17 = get("/essais", tok("coa17")).json()["visites"]
+    zoe17 = next(v for v in v17 if v["prenom"] == "Zoé")
+    ok((zoe17["contact"], zoe17["statut"], zoe17["annulee"], zoe17["passee"], zoe17["seance"]) == ("06 00 00 00 17", "annonce", False, False, "Adultes 17"), f"visiteurs annoncés {zoe17}")
+    ok(accueil7("coa17")["a_faire"]["essais"] == len(v17) and accueil7("jou17")["a_faire"]["essais"] == 0, "accueil de l'encadrement")
+    ok("Zoé" in {v["prenom"] for v in get(f"/seances/{S17E}", tok("coa17")).json()["visiteurs"]} and "visiteurs" not in get(f"/seances/{S17E}", tok("jou17")).json() and "Zoé" not in get(f"/seances/{S17E}", tok("jou17")).text, "dans la séance, pour l'encadrement seulement")
+    r = req("PATCH", f"/essais/{zoe17['id']}", tok("coa17"), json={"statut": "venu"})
+    ok(next(v for v in r.json()["visites"] if v["id"] == zoe17["id"])["statut"] == "venu" and accueil7("coa17")["a_faire"]["essais"] == len(v17) - 1, "venu : plus à accueillir")
+    autre17 = next(v["id"] for v in v17 if v["prenom"] != "Zoé")
+    ok(autre17 not in {v["id"] for v in req("DELETE", f"/essais/{autre17}", tok("coa17")).json()["visites"]} and req("DELETE", f"/essais/{autre17}", tok("coa17")).status_code == 404, "effacé à la demande")
+    sql("UPDATE seances SET statut = 'annulee' WHERE id = ?", (S17E,))
+    ok(all(v["annulee"] for v in get("/essais", tok("bur")).json()["visites"]), "séance annulée : à prévenir")
+    sql("UPDATE seances SET statut = 'prevue' WHERE id = ?", (S17E,))
+
+    # Anonymes après 30 jours, comptés jusqu'à la fin de la saison suivante
+    reste17 = nb("essais")
+    ok(vie.menage(date(2031, 2, 13)) == 0 and vie.menage(date(2031, 2, 14)) == reste17 and nb("essais", "prenom = '' AND contact IS NULL AND mot IS NULL") == reste17 and nb("essais", "statut = 'venu'") == 1, "prénom et contact effacés après 30 jours, le nombre reste")
+    ok(get("/essais", tok("bur")).json()["visites"] == [] and req("PATCH", f"/essais/{zoe17['id']}", tok("bur"), json={"statut": "absent"}).status_code == 404, "plus dans la liste")
+    ok(req("PUT", "/admin/essai", tok("bur"), json={"ouvert": False, "texte": "Raquettes prêtées."}).json()["texte"] == "Raquettes prêtées." and vit17()["ouvert"] is False, "refermée : le texte reste pour la prochaine fois")
+    expo.appels.clear()
+print(f"[{ENGINE}] Lot 17 : viens essayer OK")
+
+# --- Bilan de saison : des totaux pour l'assemblée, jamais un nom
+import routers.bilan as rbilan  # noqa: E402
+
+with TestClient(api.app) as anon:
+    heure17("2031-06-15", 20)
+    ok(get("/admin/bilan", tok("coa17")).status_code == 403 and get("/admin/bilan?saison=2028-2029", tok("bur")).status_code == 404, "bilan : bureau, deux saisons")
+    avant17 = get("/admin/bilan", tok("bur")).json()
+    connue17 = any(nb(t_, "club_id = 1 AND date BETWEEN '2029-07-01' AND '2030-06-30'") for t_ in ("seances", "rencontres", "evenements"))
+    ok((avant17["saison"], avant17["saisons"], avant17["au"]) == ("2030-2031", ["2030-2031", *["2029-2030"] * connue17], "2031-06-15"),
+       f"saison en cours, la précédente si l'app la connaît {avant17['saisons']}")
+    # Une séance pointée, un tournoi terminé, un rendez-vous, un covoiturage, un coup de main, un visiteur venu
+    heure17("2031-02-04", 18, 40)
+    r = post("/seances", tok("coa17"), json={"date": "2031-02-04", "heure_debut": "18:30", "groupe_id": GR17})
+    SB17 = r.json()["id"]
+    ok([post(f"/seances/{SB17}/presences", tok("coa17"), json={"joueur_id": C17[x], "statut": "present"}).status_code for x in ("Axel", "Brice")] == [200, 200], "pointage")
+    sql("INSERT INTO tournois (club_id, nom, status, jour) VALUES (1, 'Doubles 17', 'termine', '2031-02-01')")
+    sql_many("INSERT INTO participants_tournoi (tournoi_id, joueur_id) SELECT id, ? FROM tournois WHERE nom = 'Doubles 17'", [(C17[x],) for x in ("Axel", "Brice", "Chloé")])
+    r = post("/evenements", tok("bur"), json={"titre": "Repas", "type": "fete", "date": "2031-02-10", "heure": "19:00", "lieu": "Salle", "reponse": True, "notifier": False})
+    req("PUT", f"/evenements/{r.json()['id']}/reponse", tok("jou17"), json={"statut": "oui", "accompagnants": 2})
+    heure17("2031-06-15", 20)
+    b17 = get("/admin/bilan", tok("bur")).json()
+    e17, v17a, v17b = b17["entrainements"], avant17["vie"], b17["vie"]
+    ok(e17["seances"] == avant17["entrainements"]["seances"] + 1 and e17["presences"] == avant17["entrainements"]["presences"] + 2 and e17["joueurs"] >= 2
+       and next(g for g in e17["groupes"] if g["nom"] == "Adultes 17")["presences"] >= 2, f"entraînements {e17['groupes']}")
+    ok({k: v17b[k] - v17a[k] for k in v17b} == {"tournois": 1, "participants": 3, "evenements": 1, "venus": 3, "coups_de_main": 0, "trajets": 0, "passagers": 0, "visiteurs": 0}, f"vie du club {v17a} {v17b}")
+    ok(v17b["visiteurs"] == 1 and v17b["evenements"] >= 2, f"visiteurs venus, même anonymes {v17b}")
+    ok(b17["licencies"]["total"] == b17["licencies"]["competition"] + b17["licencies"]["loisir"] and b17["licencies"]["jeunes"] >= 1
+       and b17["licencies"]["hommes"] + b17["licencies"]["femmes"] == nb("joueurs", "club_id = 1 AND actif = 1 AND COALESCE(type_licence, '') <> 'non_licencie' AND sexe IN ('M', 'F')"),
+       f"licenciés {b17['licencies']}")
+    texte17 = json.dumps(b17, ensure_ascii=False)
+    ok("DIXSEPT" not in texte17.upper().replace("DIX-SEPT", "") and "Axel" not in texte17, "aucun nom de joueur")
+    p17 = {(p["phase"], e["nom"]): e for p in b17["championnat"] for e in p["equipes"]}
+    ok(all(e["joues"] == e["victoires"] + e["nuls"] + e["defaites"] for e in p17.values()), f"équipes {list(p17)}")
+    r = req("PUT", f"/rencontres/{RA17}/resultat", tok("cap17"), json={"score_pour": 8, "score_contre": 6})
+    b17 = get("/admin/bilan", tok("bur")).json()
+    e17 = next(e for p in b17["championnat"] if p["phase"] == 2 for e in p["equipes"] if e["nom"] == "Ouroux 1")
+    ok((e17["joues"], e17["victoires"], e17["fftt"]) == (1, 1, None), f"championnat : résultats de l'app sans la FFTT {r.status_code} {e17}")
+    heure17("2031-09-10", 20)
+    b17 = get("/admin/bilan?saison=2030-2031", tok("bur")).json()
+    ok(b17["saisons"] == ["2031-2032", "2030-2031"] and b17["au"] == "2031-06-30" and b17["licencies"] is None and b17["entrainements"]["presences"] >= 2 and b17["vie"] == v17b, f"en septembre, la saison passée {b17['vie']}")
+print(f"[{ENGINE}] Lot 17 : bilan de saison OK")
+
+# --- Programme d'une séance : exercices choisis par l'entraîneur, vus du groupe
+with TestClient(api.app) as anon:
+    heure17("2031-02-10", 10)
+    r = post("/seances", tok("coa17"), json={"date": "2031-02-11", "heure_debut": "18:30", "heure_fin": "20:30", "groupe_id": GR17})
+    SP17 = r.json()["id"]
+    prog17 = lambda qui, l_, sid=None: req("PUT", f"/seances/{sid or SP17}/programme", tok(qui), json={"exercices": l_})
+    EX17 = [{"cle": "le-huit", "nom": "Le huit", "minutes": 8}, {"cle": None, "nom": "Matchs libres", "minutes": 30}]
+    ok(prog17("jou17", EX17).status_code == 403 and prog17("coa17", EX17, 999999).status_code == 404, "programme : entraîneur, séance du club")
+    ok([prog17("coa17", l_).status_code for l_ in ([{"nom": "", "minutes": 5}], [{"nom": "X", "minutes": 0}], [{"cle": "Le Huit", "nom": "X", "minutes": 5}], [EX17[1]] * 16)] == [422] * 4, "nom, durée, quinze lignes au plus")
+    expo.appels.clear()
+    ok(prog17("coa17", EX17).json()["programme"] == EX17 and not envois17(), "enregistré, sans notification")
+    ok(get(f"/seances/{SP17}", tok("jou17")).json()["programme"] == EX17 and "precedent" not in get(f"/seances/{SP17}", tok("jou17")).json(), "vu du groupe")
+    ok(next(s for s in get("/seances", tok("jou17")).json()["seances"] if s["id"] == SP17)["programme"] == ["Le huit", "Matchs libres"], "annoncé dans la liste")
+    r = post("/seances", tok("coa17"), json={"date": "2031-02-13", "heure_debut": "18:30", "groupe_id": GR17})
+    d17 = get(f"/seances/{r.json()['id']}", tok("coa17")).json()
+    ok(d17["programme"] == [] and d17["precedent"] == {"date": "2031-02-11", "exercices": EX17} and get(f"/seances/{SP17}", tok("coa17")).json()["precedent"] is None, f"le programme précédent du groupe peut être repris {d17['precedent']}")
+    ok(prog17("coa17", []).json()["programme"] == [] and get(f"/seances/{SP17}", tok("jou17")).json()["programme"] == [] and nb("seances", "id = ? AND programme IS NULL", (SP17,)) == 1, "effacé")
+print(f"[{ENGINE}] Lot 17 : programme d'une séance OK")
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

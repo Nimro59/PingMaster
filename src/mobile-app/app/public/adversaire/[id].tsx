@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { campOf, quand } from '@/components/equipes/MatchHero';
+import { CarnetExtrait } from '@/components/carnet/CarnetExtrait';
 import { MatchLigne } from '@/components/fftt/MatchLigne';
 import { Source } from '@/components/fftt/Source';
 import { PersonRow } from '@/components/ui/PersonRow';
@@ -66,6 +67,7 @@ function Body({ a, onFeuille, onPoule }: { a: AdversaireFFTT; onFeuille: (m: Mat
         </View>
         {!!a.rang?.joue && <Text style={[txt.sub, txt.num, txt.para]}>{bilanOf(a.rang)}</Text>}
       </Card>
+      <CarnetExtrait club={a.adversaire} />
       <Section title="Ses résultats dans la poule">
         {a.resultats.length ? (
           <List isFull>

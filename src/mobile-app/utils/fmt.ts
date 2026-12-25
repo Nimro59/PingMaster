@@ -109,6 +109,12 @@ export function dayLong(d: Date, isNear = true) {
   return `${cap(JOURS_LONGS[d.getDay()])} ${d.getDate() === 1 ? '1er' : d.getDate()} ${MOIS_LONGS[d.getMonth()]}`;
 }
 
+// Within the week: « Aujourd’hui », « Demain », « Samedi ».
+export function dayNear(date: string) {
+  const d = parseDay(date);
+  return d ? dayLong(d).split(' ')[0] : date;
+}
+
 // « Aujourd’hui », « Hier », « Lundi 21 décembre »: the day that separates the messages of a conversation.
 export function jourLabel(s: string) {
   const d = parseTs(s);

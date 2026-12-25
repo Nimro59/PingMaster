@@ -137,8 +137,9 @@ def replanifier(cursor, creneau: dict, avant: dict, jour: date):
                        (creneau["groupe_id"], creneau["heure_debut"], creneau["heure_fin"], creneau["lieu"],
                         creneau["id"], apres))
     else:
-        cursor.execute(f"DELETE FROM presences WHERE seance_id IN (SELECT id FROM seances WHERE {filtre})",
-                       (creneau["id"], apres))
+        for table in ("presences", "venues"):
+            cursor.execute(f"DELETE FROM {table} WHERE seance_id IN (SELECT id FROM seances WHERE {filtre})",
+                           (creneau["id"], apres))
         cursor.execute(f"DELETE FROM seances WHERE {filtre}", (creneau["id"], apres))
     generer(cursor, creneau["club_id"], jour)
 
@@ -171,6 +172,24 @@ def membres(cursor, club_id: int) -> Dict[int, Dict[int, str]]:
 def attendus(s: dict, groupes: Dict[int, Dict[int, str]]) -> set:
     """Joueurs du groupe de la séance à sa date (vide pour une séance sans groupe)."""
     return {j for j, depuis in groupes.get(s["groupe_id"], {}).items() if depuis <= s["date"]} if s["groupe_id"] else set()
+
+
+def viennent(cursor, club_id: int, du: str, au: str) -> Dict[int, Dict[int, dict]]:
+    """{séance : {joueur : son nom}} de ceux qui ont dit « je viens », tant qu'ils ne sont pas pointés."""
+    cursor.execute("""SELECT v.seance_id, v.joueur_id, j.prenom, j.nom FROM venues v JOIN seances s ON s.id = v.seance_id
+        JOIN joueurs j ON j.id = v.joueur_id
+        WHERE s.club_id = ? AND s.date >= ? AND s.date <= ? AND s.statut = 'prevue' AND j.actif = 1 AND NOT EXISTS (
+            SELECT 1 FROM presences p WHERE p.seance_id = v.seance_id AND p.joueur_id = v.joueur_id)""", (club_id, du, au))
+    res: Dict[int, Dict[int, dict]] = defaultdict(dict)
+    for r in rows(cursor):
+        res[r["seance_id"]][r["joueur_id"]] = r
+    return res
+
+
+def nb_viennent(cursor, club_id: int) -> int:
+    """Joueurs qui ont dit venir aujourd'hui, toutes séances confondues : pour le porteur de clé."""
+    jour = aujourdhui().isoformat()
+    return len({j for joueurs in viennent(cursor, club_id, jour, jour).values() for j in joueurs})
 
 
 def comptes_a_prevenir(cursor, club_id: int, groupe_ids: Optional[Iterable[int]]) -> Optional[List[int]]:
@@ -280,10 +299,12 @@ def assiduite_de(cursor, club_id: int, joueur_id: int) -> Tuple[Optional[dict], 
 
 
 def generer_clubs() -> int:
-    """Tâche quotidienne : tous les clubs qui ont des créneaux."""
+    """Tâche quotidienne : tous les clubs qui ont des créneaux. Un « je viens » ne se garde pas une fois la séance passée."""
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
+        cursor.execute("DELETE FROM venues WHERE seance_id IN (SELECT id FROM seances WHERE date < ?)",
+                       (aujourdhui().isoformat(),))
         cursor.execute("SELECT DISTINCT club_id FROM creneaux WHERE actif = 1")
         n = sum(generer(cursor, club_id) for club_id in [r[0] for r in cursor.fetchall()])
         conn.commit()

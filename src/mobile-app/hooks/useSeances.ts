@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Tone } from '@/constants/theme';
 import { api, useApi } from '@/hooks/useApi';
 import { act } from '@/hooks/useSubmit';
-import type { IconName, Motif, Seance, SeanceBase, SeanceDetail, Seances, StatutP } from '@/types';
+import type { IconName, LigneProgramme, Motif, Seance, SeanceBase, SeanceDetail, Seances, StatutP } from '@/types';
 import { addDays, isoDay, monthLong, monthShort, parseDay } from '@/utils/fmt';
 
 export const STATUT: Record<StatutP, { label: string; tone: Tone; icon: IconName }> = {
@@ -32,6 +32,14 @@ export const seanceNom = (s: Pick<SeanceBase, 'titre' | 'groupe'>) => s.titre ??
 
 export const horaire = (s: { heure_debut: string; heure_fin: string | null }) =>
   s.heure_fin ? `${s.heure_debut} – ${s.heure_fin}` : s.heure_debut;
+
+// « Axel, Brice et Chloé » ; beyond `max` names, « Axel, Brice et 4 autres ».
+export const nomsText = (noms: string[], max = 6) => {
+  const vus = noms.length > max ? [...noms.slice(0, max - 1), `${noms.length - max + 1} autres`] : noms;
+  return vus.length > 1 ? `${vus.slice(0, -1).join(', ')} et ${vus[vus.length - 1]}` : (vus[0] ?? '');
+};
+
+export const viennentText = (n: number) => `${n} ${n > 1 ? 'joueurs viennent' : 'joueur vient'}`;
 
 export const motifText = (m: { motif: Motif | null; motif_texte: string | null }) =>
   m.motif === 'autre' && m.motif_texte ? m.motif_texte : m.motif ? MOTIF_LABEL[m.motif] : null;
@@ -151,7 +159,10 @@ export function usePointage(onDone: () => unknown) {
   const clear = (seanceId: number, joueurId: number) =>
     run(joueurId, () => api.del(`/seances/${seanceId}/presences/${joueurId}`));
 
-  return { busy, mark, clear };
+  const come = (seanceId: number, joueurId: number, vient: boolean) =>
+    run(joueurId, () => api.put(`/seances/${seanceId}/venue`, { joueur_id: joueurId, vient }));
+
+  return { busy, mark, clear, come };
 }
 
 export type NewSeance = {
@@ -171,4 +182,11 @@ export const seanceApi = {
   restore: (id: number, prevenir: boolean) =>
     done(() => api.post(`/seances/${id}/retablissement`, { prevenir }), 'Rétablissement impossible'),
   remove: (id: number) => done(() => api.del(`/seances/${id}`), 'Suppression impossible'),
+  programme: (id: number, exercices: LigneProgramme[]) =>
+    done(() => api.put(`/seances/${id}/programme`, { exercices }), 'Enregistrement impossible'),
+  addExercice: (id: number, x: LigneProgramme) =>
+    done(async () => {
+      const s = await api.get<SeanceDetail>(`/seances/${id}`);
+      return api.put(`/seances/${id}/programme`, { exercices: [...(s.programme ?? []), x] });
+    }, 'Enregistrement impossible'),
 };

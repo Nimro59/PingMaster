@@ -161,25 +161,28 @@ def _joueur(cursor, joueur_id: int, club_id: int) -> dict:
 def _lignes(cursor, club_id: int, saison: str, ids: Optional[List[int]] = None) -> List[dict]:
     filtre = f" AND j.id IN ({', '.join('?' * len(ids))})" if ids else ""
     cursor.execute(f"""SELECT j.id AS joueur_id, j.prenom, j.nom, j.categorie, j.type_licence, j.licence AS numero,
-            di.autorise, di.source, di.maj_le AS image_le, d.licence, d.cotisation, d.sante, d.autorisation,
+            di.autorise, di.source, di.maj_le AS image_le, d.licence, d.cotisation, d.sante, d.autorisation, re.choix AS reprise,
             (SELECT COUNT(*) FROM utilisateur_joueurs uj WHERE uj.joueur_id = j.id AND uj.statut = 'valide') AS comptes
         FROM joueurs j LEFT JOIN droit_image di ON di.joueur_id = j.id
         LEFT JOIN dossiers d ON d.joueur_id = j.id AND d.saison = ?
+        LEFT JOIN reprises re ON re.joueur_id = j.id AND re.saison = ?
         WHERE j.club_id = ? AND j.actif = 1{filtre} ORDER BY LOWER(j.nom), LOWER(j.prenom), j.id""",
-                   (saison, club_id, *(ids or ())))
+                   (saison, saison, club_id, *(ids or ())))
     lignes, valides = rows(cursor), _valides(cursor, club_id, saison)
     res = []
     for r in lignes:
         mineur = est_mineur(r["categorie"])
         res.append({"joueur_id": r["joueur_id"], "prenom": r["prenom"], "nom": r["nom"], "categorie": r["categorie"],
-                    "mineur": mineur, "type_licence": r["type_licence"], "comptes": r["comptes"], **_image(r),
+                    "mineur": mineur, "type_licence": r["type_licence"], "comptes": r["comptes"], "reprise": r["reprise"],
+                    **_image(r),
                     "dossier": _dossier(r, mineur, valides) if r["type_licence"] != "non_licencie" else None})
     return res
 
 
 @router.get("/admin/dossiers")
 def lister_dossiers(saison: Optional[str] = Query(None, pattern=SAISON), u: dict = Depends(exiger("bureau"))):
-    """Licenciés actifs : pièces du dossier de la saison (pas pour les non-licenciés) et droit à l'image."""
+    """Licenciés actifs : pièces du dossier de la saison (pas pour les non-licenciés) et droit à l'image. reprise : ce qu'il avait
+    répondu pour cette saison (reprise.py)."""
     s = saison or ent.saison(ent.aujourdhui())
     conn = get_db_connection()
     try:

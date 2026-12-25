@@ -21,8 +21,8 @@ QUALITES = (
     Qualite("joueur", "Joueur ou parent", "Convocations, disponibilités, séances annulées, tournois, canal de ton équipe"),
     Qualite("membre", "Membre du club", "Annonces importantes, sondages, rappels de l'agenda"),
     Qualite("capitaine", "Capitaine", "Refus, équipe à compléter, calendrier modifié, canal de ton équipe"),
-    Qualite("entraineur", "Entraîneur", "Tes séances, matériel signalé, canaux Entraîneurs et Parents"),
-    Qualite("bureau", "Bureau", "Licences et rattachements, organisation des équipes, matériel signalé, canal Bureau"),
+    Qualite("entraineur", "Entraîneur", "Tes séances, visiteurs annoncés, matériel signalé, canaux Entraîneurs et Parents"),
+    Qualite("bureau", "Bureau", "Licences et rattachements, équipes, visiteurs annoncés, matériel signalé, canal Bureau"),
     Qualite("admin", "Administrateur", "Alertes de sécurité"),
 )
 PAR_CODE = {q.code: q for q in QUALITES}

@@ -6,6 +6,7 @@ import { PlayerPicker } from '@/components/club/PlayerPicker';
 import { AnnulSheet } from '@/components/seance/AnnulSheet';
 import { PersonRow } from '@/components/ui/PersonRow';
 import { PointageSheet } from '@/components/seance/PointageSheet';
+import { Programme } from '@/components/seance/Programme';
 import { Btn, IconBtn } from '@/components/ui/Btn';
 import { Empty, Loader } from '@/components/ui/Empty';
 import { List, Group, Row, Section } from '@/components/ui/Group';
@@ -14,11 +15,13 @@ import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
 import { Screen } from '@/components/ui/Screen';
 import { C, gs, sp, txt } from '@/constants/theme';
+import { ageLabel } from '@/hooks/useEssais';
 import { usePlayers } from '@/hooks/usePlayers';
 import {
   horaire,
   isBeforeStart,
   motifText,
+  nomsText,
   phaseOf,
   seanceApi,
   seanceDay,
@@ -28,15 +31,19 @@ import {
   useNow,
   usePointage,
   useSeance,
+  viennentText,
 } from '@/hooks/useSeances';
 import { useSession } from '@/hooks/useSession';
 import type { Effectif, MonPointage, StatutP } from '@/types';
 import { ask } from '@/utils/ask';
-import { dayLong, hhmm, plural } from '@/utils/fmt';
+import { colle, dayLong, hhmm, plural } from '@/utils/fmt';
 
 type Target = { who: MonPointage; isCoach: boolean } | null;
 
-const ORDRE: (StatutP | null)[] = [...STATUTS, null];
+// Those who said they come stay apart until they check in; then the ones who said nothing.
+type Etat = StatutP | 'vient' | null;
+const ORDRE: Etat[] = ['present', 'vient', ...STATUTS.filter(k => k !== 'present'), null];
+const etatOf = (e: Effectif): Etat => e.statut ?? (e.vient ? 'vient' : null);
 
 export default function SeanceScreen() {
   const router = useRouter();
@@ -46,14 +53,14 @@ export default function SeanceScreen() {
   const isCoach = can('entraineur');
   const { s, isReady, err, reload } = useSeance(sid);
   const now = useNow();
-  const { busy, mark, clear } = usePointage(() => reload(true));
+  const { busy, mark, clear, come } = usePointage(() => reload(true));
   const [pick, setPick] = useState<Target>(null);
   const [isAnnul, setAnnul] = useState(false);
   const [notes, setNotes] = useState<string | null>(null);
 
   const groups = useMemo(() => {
     const eff = s?.effectif ?? [];
-    return ORDRE.map(k => ({ k, list: eff.filter(e => e.statut === k) })).filter(g => g.list.length);
+    return ORDRE.map(k => ({ k, list: eff.filter(e => etatOf(e) === k) })).filter(g => g.list.length);
   }, [s]);
 
   if (!s) {
@@ -120,18 +127,33 @@ export default function SeanceScreen() {
               const canPresent = phase === 'ouvert' && m.statut !== 'present' && !m.par_encadrement;
               const canAbsent =
                 isBeforeStart(s, now) && !m.par_encadrement && m.statut !== 'absent_prevenu' && m.statut !== 'blesse';
-              const canClear = !m.par_encadrement && !!m.statut && (phase === 'avant' || phase === 'ouvert');
+              const canCome = phase === 'avant' && !m.par_encadrement && !m.vient;
+              const canClear = !m.par_encadrement && (!!m.statut || !!m.vient) && (phase === 'avant' || phase === 'ouvert');
               const sub = m.statut
                 ? [STATUT[m.statut].label, motifText(m)?.toLowerCase(), m.par_encadrement ? 'noté par l’encadrement' : null]
                     .filter(Boolean)
                     .join(', ')
-                : 'Pas encore de réponse';
+                : m.vient
+                  ? 'Vient à cette séance'
+                  : 'Pas encore de réponse';
+              const isTodo = canPresent || canCome || (canAbsent && !m.vient);
               return (
-                <PersonRow
-                  key={m.joueur_id}
-                  name={`${m.prenom} ${m.nom}`}
-                  sub={sub}
-                  right={
+                <View key={m.joueur_id}>
+                  <PersonRow
+                    name={`${m.prenom} ${m.nom}`}
+                    sub={sub}
+                    right={
+                      canClear ? (
+                        <IconBtn
+                          icon="close"
+                          size={36}
+                          label="Annuler ma réponse"
+                          onPress={() => (m.statut ? clear(sid, m.joueur_id) : come(sid, m.joueur_id, false))}
+                        />
+                      ) : undefined
+                    }
+                  />
+                  {isTodo && (
                     <View style={[gs.row, st.acts]}>
                       {canPresent && (
                         <Btn
@@ -139,30 +161,62 @@ export default function SeanceScreen() {
                           size="sm"
                           isLoad={busy === m.joueur_id}
                           onPress={() => mark(sid, m.joueur_id, { statut: 'present' })}
+                          style={gs.fill}
                         />
                       )}
-                      {canAbsent && !canPresent && (
-                        <Btn label="Absent" size="sm" variant="secondary" onPress={() => setPick({ who: m, isCoach: false })} />
+                      {canCome && (
+                        <Btn
+                          label={m.statut ? 'Finalement, je viens' : 'Je viens'}
+                          size="sm"
+                          isLoad={busy === m.joueur_id}
+                          onPress={() => come(sid, m.joueur_id, true)}
+                          style={gs.fill}
+                        />
                       )}
-                      {canClear && (
-                        <IconBtn icon="close" size={36} label="Annuler ma réponse" onPress={() => clear(sid, m.joueur_id)} />
+                      {canAbsent && !canPresent && !m.vient && (
+                        <Btn
+                          label="Je ne viens pas"
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => setPick({ who: m, isCoach: false })}
+                          style={gs.fill}
+                        />
                       )}
                     </View>
-                  }
-                />
+                  )}
+                </View>
               );
             })}
           </Group>
         )}
 
-        {!!s.presents && (
+        {!!s.viennent?.length && !isCoach && (
+          <Section title={viennentText(s.viennent.length)}>
+            <Text style={[txt.body, txt.para]}>{nomsText(s.viennent, 40)}</Text>
+          </Section>
+        )}
+
+        {!!s.presents && phase !== 'avant' && (
           <Section title={s.presents.length ? plural(s.presents.length, 'présent') : 'Présents'}>
             <Text style={[txt.body, txt.para]}>{s.presents.length ? s.presents.join(', ') : 'Personne n’a encore pointé.'}</Text>
           </Section>
         )}
 
+        {!isOff && <Programme id={sid} lignes={s.programme ?? []} isCoach={isCoach} />}
+
         {isCoach && !!s.effectif && (
           <>
+            {!!s.visiteurs?.length && (
+              <Group title={plural(s.visiteurs.length, 'visiteur')} more={{ label: 'Voir', onPress: () => router.push('/essais') }}>
+                {s.visiteurs.map(v => (
+                  <PersonRow
+                    key={v.id}
+                    name={v.prenom}
+                    sub={[`${ageLabel(v.age)}, vient essayer`, v.mot && colle(`« ${v.mot} »`)].filter(Boolean).join(' : ')}
+                  />
+                ))}
+              </Group>
+            )}
             {groups.map(g => (
               <Group key={g.k ?? 'none'} title={groupLabel(g.k, g.list.length)}>
                 {g.list.map(e => (
@@ -246,7 +300,8 @@ const PLURIEL: Record<StatutP, [string, string]> = {
   absent: ['absent', 'absents'],
 };
 
-const groupLabel = (k: StatutP | null, n: number) => (k ? plural(n, ...PLURIEL[k]) : `${n} sans réponse`);
+const groupLabel = (k: Etat, n: number) =>
+  k === 'vient' ? viennentText(n) : k ? plural(n, ...PLURIEL[k]) : `${n} sans réponse`;
 
 type AddProps = { exclude: number[]; onPick: (id: number, prenom: string, nom: string) => void };
 
@@ -274,6 +329,6 @@ function AddPlayer({ exclude, onPick }: AddProps) {
 const st = StyleSheet.create({
   body: { paddingHorizontal: sp.lg, gap: sp.xl, paddingBottom: sp.xxl * 2 },
   head: { gap: sp.md },
-  acts: { gap: sp.xs },
+  acts: { gap: sp.sm, paddingHorizontal: sp.lg, paddingBottom: sp.md },
   danger: { gap: sp.sm },
 });

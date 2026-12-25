@@ -5,6 +5,8 @@ import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AccordBox } from '@/components/club/AccordBox';
 import { CanalRow } from '@/components/club/CanalRow';
 import { AddPhotosBtn, PhotoGrid } from '@/components/club/PhotoGrid';
+import { CarnetExtrait } from '@/components/carnet/CarnetExtrait';
+import { Taches } from '@/components/entraide/Taches';
 import { CovoitSheet } from '@/components/equipes/CovoitSheet';
 import { campOf, quand } from '@/components/equipes/MatchHero';
 import { RencontreSheet } from '@/components/equipes/RencontreSheet';
@@ -34,13 +36,14 @@ import {
 } from '@/hooks/useEquipes';
 import { errMsg } from '@/hooks/useApi';
 import { useDiscussions } from '@/hooks/useCanaux';
+import { titreOf, useListe } from '@/hooks/useEntraide';
 import { pickPhotos, sendPhotos } from '@/hooks/usePhotos';
 import { useSession } from '@/hooks/useSession';
 import type { Covoit, RencontreDetail } from '@/types';
 import { addToCalendar } from '@/utils/agenda';
 import { ask, tell } from '@/utils/ask';
 import { dropFile, saveXlsx, type Fichier } from '@/utils/fichier';
-import { plural, ptsLabel } from '@/utils/fmt';
+import { isoDay, plural, ptsLabel } from '@/utils/fmt';
 
 export default function RencontreScreen() {
   const router = useRouter();
@@ -49,6 +52,7 @@ export default function RencontreScreen() {
   const { can, club, moi } = useSession();
   const { r, isReady, err, reload } = useRencontre(rid);
   const discussions = useDiscussions(rid);
+  const aide = useListe(r?.domicile && r.issue !== 'exempt' && r.date >= isoDay(new Date()) ? { jour: r.date } : null);
   const { officiels } = useOfficiels(can('bureau'));
   const { busy, answer } = useAnswer(() => reload(true));
   const [isRes, setRes] = useState(false);
@@ -278,6 +282,14 @@ export default function RencontreScreen() {
             />
           )}
         </Section>
+
+        {isToCome && !isExempt && <CarnetExtrait club={r.adversaire} />}
+
+        {!!aide.liste && (aide.liste.taches.length > 0 || aide.liste.gerer) && (
+          <Section title="Qui fait quoi" sub={titreOf(aide.liste).sub}>
+            <Taches liste={aide.liste} onChange={aide.put} />
+          </Section>
+        )}
 
         {r.covoiturage && !isPlayed && !isExempt && (
           <Section title="Covoiturage">

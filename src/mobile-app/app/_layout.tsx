@@ -18,7 +18,7 @@ export const unstable_settings = {
 };
 
 // Pages open to everyone show at once, without waiting for the server to wake up (/public: FFTT pages, no account).
-const PUBLIC = ['/installer', '/analyse', '/confidentialite', '/public'];
+const PUBLIC = ['/installer', '/analyse', '/confidentialite', '/essayer', '/public'];
 const isPublic = (path: string) => PUBLIC.some(p => path === p || path.startsWith(`${p}/`));
 
 const navTheme = {
@@ -135,6 +135,16 @@ function RootStack() {
         <Stack.Screen name="disponibles" />
         <Stack.Screen name="prevision" />
         <Stack.Screen name="doubles" />
+        <Stack.Screen name="entraide" />
+        <Stack.Screen name="reprise" />
+        <Stack.Screen name="saison" />
+        <Stack.Screen name="essais" />
+        <Stack.Screen name="bilan" />
+        <Stack.Screen name="seance/programme/[id]" />
+        <Stack.Screen name="exercices/index" />
+        <Stack.Screen name="exercices/[cle]" />
+        <Stack.Screen name="carnet/index" />
+        <Stack.Screen name="carnet/[id]" />
       </Stack.Protected>
       <Stack.Protected guard={isAuth}>
         <Stack.Screen name="mdp" />
@@ -147,6 +157,7 @@ function RootStack() {
       <Stack.Screen name="confidentialite" />
       <Stack.Screen name="installer" />
       <Stack.Screen name="analyse" />
+      <Stack.Screen name="essayer" />
       <Stack.Screen name="public/club" />
       <Stack.Screen name="public/joueurs" />
       <Stack.Screen name="public/joueur/[id]" />

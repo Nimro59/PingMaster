@@ -81,8 +81,8 @@ CATEGORIES = (
               JOUR),
     Categorie("prives", "Messages privés et groupes", "Un membre t'écrit, ou écrit dans un de tes groupes", True, "high", JOUR,
               canal="messages"),
-    Categorie("organisation", "Organisation des équipes", "Refus, équipe à compléter, calendrier modifié", True, "high", JOUR,
-              ("capitaine", "bureau"), "general"),
+    Categorie("organisation", "Organisation des équipes", "Refus, équipe à compléter, calendrier modifié ; visiteur annoncé, pour "
+              "le bureau", True, "high", JOUR, ("capitaine", "bureau"), "general"),
     Categorie("affiliations", "Licences et rattachements", "Rattachement à valider, licence validée à la FFTT", True, "high",
               3 * JOUR, ("bureau",), "general"),
     Categorie("materiel", "Matériel signalé", "Table, filet, balles : à prendre en charge", True, "normal", 3 * JOUR,

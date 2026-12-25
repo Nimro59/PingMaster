@@ -6,7 +6,7 @@ import { Ball } from '@/components/ui/Badge';
 import { List, Section } from '@/components/ui/Group';
 import { C, gs, sp, txt } from '@/constants/theme';
 import type { Accueil } from '@/types';
-import { plural } from '@/utils/fmt';
+import { dayNear, plural } from '@/utils/fmt';
 
 type Todo = { key: string; label: string; sub: string; onPress: () => void };
 
@@ -18,6 +18,7 @@ export function Todos({ acc }: { acc: Accueil }) {
   const [isAll, setAll] = useState(false);
   const a = acc.a_faire;
   const c = acc.convocation;
+  const e = acc.entraide;
   const items: (Todo | false)[] = [
     a.convocations > 0 &&
       !!c && {
@@ -26,11 +27,24 @@ export function Todos({ acc }: { acc: Accueil }) {
         sub: 'Le capitaine attend ta réponse',
         onPress: () => router.push({ pathname: '/rencontre/[id]', params: { id: String(c.id) } }),
       },
+    !!a.essais && {
+      key: 'essais',
+      label: `${plural(a.essais, 'visiteur')} à accueillir`,
+      sub: a.essais > 1 ? 'Ils viennent essayer aux prochaines séances' : 'Il vient essayer à une prochaine séance',
+      onPress: () => router.push('/essais'),
+    },
     a.dispos > 0 && {
       key: 'dispos',
       label: `${plural(a.dispos, 'disponibilité')} à donner`,
       sub: 'Pour les journées de championnat',
       onPress: () => router.push('/dispos'),
+    },
+    !!e && {
+      key: 'entraide',
+      label: `${e.titre ?? `${dayNear(e.jour)} à domicile`} : ${plural(e.manque, 'coup de main', 'coups de main')} à trouver`,
+      sub: e.titre ? 'Qui apporte quoi, qui aide ?' : 'Ouvrir, installer, ranger : qui fait quoi ?',
+      onPress: () =>
+        router.push({ pathname: '/entraide', params: e.evenement_id ? { evt: String(e.evenement_id) } : { jour: e.jour } }),
     },
     a.agenda > 0 && {
       key: 'agenda',
@@ -61,6 +75,12 @@ export function Todos({ acc }: { acc: Accueil }) {
       label: `${plural(a.signalements, 'signalement')} de matériel`,
       sub: 'Table, filet, balles… à prendre en charge',
       onPress: () => router.push('/signalements'),
+    },
+    !!a.reprise && {
+      key: 'reprise',
+      label: a.reprise > 1 ? `Saison prochaine : ${a.reprise} réponses à donner` : 'Tu reprends la saison prochaine ?',
+      sub: 'Le bureau prépare les équipes et les groupes',
+      onPress: () => router.push('/reprise'),
     },
     a.jeu > 0 && {
       key: 'jeu',

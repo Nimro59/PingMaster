@@ -17,6 +17,7 @@ const CLUB: Entry[] = [
   { icon: 'chatbubbles-outline', label: 'Discussion', to: '/chat' },
   { icon: 'megaphone-outline', label: 'Annonces', to: '/actus' },
   { icon: 'calendar-outline', label: 'Agenda', to: '/agenda' },
+  { icon: 'hand-left-outline', label: 'Qui fait quoi', to: '/entraide' },
   { icon: 'call-outline', label: 'Annuaire', to: '/annuaire' },
   { icon: 'checkbox-outline', label: 'Sondages', to: '/sondages' },
   { icon: 'folder-open-outline', label: 'Documents', to: '/documents' },
@@ -26,6 +27,8 @@ const CLUB: Entry[] = [
 ];
 
 const JEU: Entry[] = [
+  { icon: 'easel-outline', label: 'Exercices', to: '/exercices' },
+  { icon: 'book-outline', label: 'Mon carnet', to: '/carnet' },
   { icon: 'git-compare-outline', label: 'Prévoir un match', to: '/public/duel' },
   { icon: 'radio-outline', label: 'Score en direct', to: '/scoreboard' },
   { icon: 'videocam-outline', label: 'Analyse vidéo', to: '/analyse' },
@@ -39,6 +42,9 @@ const GESTION: (Entry & { sub: string; min: Role })[] = [
   { icon: 'time-outline', label: 'Groupes et créneaux', sub: 'Joueurs, horaires, vacances', to: '/groupes', min: 'bureau' },
   { icon: 'people-circle-outline', label: 'Championnat', sub: 'Équipes, calendrier, règles, officiels', to: '/championnat', min: 'bureau' },
   { icon: 'document-text-outline', label: 'Suivi administratif', sub: 'Dossiers d’inscription, droit à l’image', to: '/dossiers', min: 'bureau' },
+  { icon: 'walk-outline', label: 'Visiteurs', sub: 'Ils viennent essayer, page à partager', to: '/essais', min: 'entraineur' },
+  { icon: 'calendar-number-outline', label: 'Saison prochaine', sub: 'Qui reprend, en loisir ou en équipe', to: '/saison', min: 'bureau' },
+  { icon: 'pie-chart-outline', label: 'Bilan de saison', sub: 'Les chiffres du club, pour l’assemblée', to: '/bilan', min: 'bureau' },
   { icon: 'key-outline', label: 'Administration', sub: 'Licenciés, rattachements, données de la FFTT', to: '/admin', min: 'bureau' },
 ];
 

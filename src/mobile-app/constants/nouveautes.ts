@@ -3,6 +3,20 @@ export type Nouveaute = { cle: string; date: string; titre: string; items: strin
 // Most recent first. A new key is shown once after the update (« Quoi de neuf »), then stays in Menu > Nouveautés.
 export const NOUVEAUTES: Nouveaute[] = [
   {
+    cle: 'lot17',
+    date: '25/12/2026',
+    titre: 'La vie du club, plus simple',
+    items: [
+      'Entraînement : dis « Je viens » avant la séance et vois qui sera là. L’entraîneur peut y mettre un programme.',
+      'Exercices : 28 classiques dessinés sur la table, à deux ou tout seul. Touche « Voir l’échange » pour suivre la balle.',
+      'Mon carnet : note ce que tu as vu d’un adversaire, ta fiche ressort le jour où tu le recroises. Rien ne quitte ton téléphone.',
+      'Qui fait quoi : pour une rencontre à domicile ou un événement, propose ton coup de main en un geste.',
+      'Saison prochaine : quand le bureau le demandera, tu diras ici si tu reprends, en loisir ou en compétition.',
+      'Bureau : qui reprend, le bilan de la saison pour l’assemblée, et une page « Viens essayer » à ouvrir à tous et à partager.',
+      'Le mardi et le jeudi soir, l’application répond tout de suite : son serveur reste éveillé pendant les entraînements.',
+    ],
+  },
+  {
     cle: 'lot16-jeu',
     date: '24/12/2026',
     titre: 'Droitier ou gaucher ?',

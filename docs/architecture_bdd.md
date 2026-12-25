@@ -2,9 +2,9 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT et son cache), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT), `src/backend/import_licencies.py` (lecture des fichiers de licenciés), `src/backend/championnat.py` (règles de qualification du championnat, rappels), `src/backend/canaux.py` (canaux et messages privés), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place) |
+| **Fichiers sources** | `src/backend/database.py` (connexion, schéma, migrations), `src/backend/routers/` (requêtes), `src/backend/securite.py` (mots de passe, jetons, rôles), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT et son cache), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT), `src/backend/import_licencies.py` (lecture des fichiers de licenciés), `src/backend/championnat.py` (règles de qualification du championnat, rappels), `src/backend/canaux.py` (canaux et messages privés), `src/backend/entraide.py` (« Qui fait quoi »), `src/backend/vie.py` (rappels de l'agenda, anonymisation, ménage), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place) |
 | **Moteurs** | PostgreSQL en production (Neon.tech) · SQLite en développement local |
-| **Dernière mise à jour** | 24 décembre 2026 (lot 16, migrations 16 à 18) |
+| **Dernière mise à jour** | 25 décembre 2026 (lot 17, migration 19) |
 
 ## Sommaire
 
@@ -97,6 +97,7 @@ La fonction `initialiser_db()` est appelée au **démarrage de l'API** (gestionn
 | 16 | `lectures` | Lot 16 : colonnes `utilisateurs.messages_recus` et `utilisateurs.lecture` (défaut `1`). Les messages privés ont leur propre catégorie de notifications (`prives`) : le choix fait pour `messages` y est recopié. Ajouts seulement. |
 | 17 | `messagerie` | Lot 16 : tables `reactions` et `salon_membres` ; colonnes `messages.reponse_a`, `modifie_le`, `transfere`, `systeme`, `cle` (index unique `idx_messages_cle`) et `appareils.bandeau`. Ajouts seulement. |
 | 18 | `jeu` | Lot 16 : colonnes `joueurs.main` et `joueurs.style`, pour les doubles conseillés. Ajouts seulement. |
+| 19 | `vie_pratique` | Lot 17 : tables `venues`, `entraide_taches`, `entraide_inscrits`, `reprise_campagnes`, `reprises`, `essais` ; colonnes `seances.programme`, `club.essai_ouvert` (défaut `0`), `essai_texte`, `essai_contact`. La liste habituelle des jours à domicile reçoit quatre tâches. Ajouts seulement. |
 
 La base de production, déjà en lot 1 (`[1, 2]`), ne reçoit que la migration 3 au premier démarrage de l'API 1.3.0. Une base plus ancienne (sans `schema_version`) passe par les migrations 1, 2 et 3. Dans les deux cas, `schema_version` contient ensuite `[1, 2, 3]`. Pour le lot 1, une copie de la base de référence a été migrée deux fois : mêmes comptages de lignes, données d'origine intactes, schéma identique à celui d'une base neuve (essai fait avant l'ajout du rattachement des anciens messages au club 1). Pour le lot 2, une nouvelle copie de cette base de référence (antérieure au lot 1) a été migrée deux fois, migrations 1 à 3 : `[1, 2, 3]`, mêmes comptages de lignes dans les 9 tables d'origine, licences conservées, `points_historique.points` en double précision. `tests/test_api.py` vérifie ces passages sur chaque moteur lorsqu'il démarre sur une base vide : base « socle » avec des données anciennes → migrations 1 et 2 (`[1, 2]`), puis joueurs écrits avec l'ancien vocabulaire → migration 3, lancée deux fois de suite (`[1, 2, 3]`, lignes conservées, licences vides à `NULL`, nouveau vocabulaire, rattachement au club 1 des messages d'autres `club_id` et sans `club_id`).
 
@@ -110,7 +111,7 @@ Pour le lot 7, une copie PostgreSQL de la base de référence a été migrée de
 
 Pour le lot 10, la migration 13 n'utilise que du SQL commun aux deux moteurs (`CREATE TABLE IF NOT EXISTS`, `UPDATE`, `DELETE`) et les écritures du cache `INSERT … ON CONFLICT (cle) DO UPDATE … excluded` (SQLite 3.24 et plus, PostgreSQL) ; `tests/test_api.py` vérifie, après migration, qu'aucun point n'est enregistré et que `points_historique` reste vide. La production (`[1 … 12]`) ne reçoit que la migration 13.
 
-Pour le lot 14, la migration 14 n'utilise aussi que du SQL commun (`ajouter_colonne`, `CREATE TABLE IF NOT EXISTS`, `UPDATE … REPLACE`) ; `tests/test_api.py` vérifie les colonnes, le rejeu sans effet et le titre des tours. La production (`[1 … 13]`) ne reçoit que la migration 14. Pour le lot 15, la migration 15 ajoute deux colonnes (`ajouter_colonne`) ; la production (`[1 … 14]`) ne reçoit qu'elle. Pour le lot 16, les migrations 16 et 17 n'ajoutent que des colonnes, un index et deux tables ; la production (`[1 … 15]`) a reçu les deux le 24/12/2026, puis la migration 18, deux colonnes. Depuis le lot 13, l'intégration continue (`.github/workflows/verifications.yml`) rejoue toute la suite sur SQLite et sur PostgreSQL 17 à chaque push.
+Pour le lot 14, la migration 14 n'utilise aussi que du SQL commun (`ajouter_colonne`, `CREATE TABLE IF NOT EXISTS`, `UPDATE … REPLACE`) ; `tests/test_api.py` vérifie les colonnes, le rejeu sans effet et le titre des tours. La production (`[1 … 13]`) ne reçoit que la migration 14. Pour le lot 15, la migration 15 ajoute deux colonnes (`ajouter_colonne`) ; la production (`[1 … 14]`) ne reçoit qu'elle. Pour le lot 16, les migrations 16 et 17 n'ajoutent que des colonnes, un index et deux tables ; la production (`[1 … 15]`) a reçu les deux le 24/12/2026, puis la migration 18, deux colonnes. Pour le lot 17, la migration 19 n'ajoute que des tables et des colonnes ; la production (`[1 … 18]`) ne reçoit qu'elle. Depuis le lot 13, l'intégration continue (`.github/workflows/verifications.yml`) rejoue toute la suite sur SQLite et sur PostgreSQL 17 à chaque push.
 
 Pour une nouvelle migration : ajouter `(N, "nom", fonction)` en fin de liste, sans jamais modifier une migration déjà livrée. Outils disponibles : `colonnes(cursor, table)` (noms des colonnes existantes) et `ajouter_colonne(cursor, table, "nom TYPE DEFAULT ...")` (sans effet si la colonne existe). Ne jamais écrire de « ? » littéral dans le texte SQL (converti en paramètre sous PostgreSQL).
 
@@ -169,6 +170,13 @@ erDiagram
     utilisateurs ||--o{ reponses_evenement : "répond"
     joueurs ||--o| droit_image : "autorise"
     joueurs ||--o{ dossiers : "a pour dossier"
+    seances ||--o{ venues : "attend"
+    joueurs ||--o{ venues : "vient"
+    evenements |o--o{ entraide_taches : "a besoin de"
+    entraide_taches ||--o{ entraide_inscrits : "prise par"
+    joueurs ||--o{ reprises : "reprend"
+    reprise_campagnes ||--o{ reprises : "demande"
+    seances |o--o{ essais : "accueille"
 ```
 
 Les données du club (`joueurs`, `posts`, `evenements`, `presences`, `tournois`, `matchs`, `messages`, `points_historique`, `imports`, `groupes`, `creneaux`, `fermetures`, `seances`, `equipes`, `rencontres`, `disponibilites`, `officiels`, `regles`) portent un `club_id` (valeur `1`) : toutes les lectures de l'API sont filtrées dessus et toute création reçoit le `club_id` du compte connecté. `participants_tournoi` et `matchs_tournoi` dépendent de leur tournoi, `joueur_groupes` de son groupe. `posts.auteur_id`, `messages.auteur_id` et `imports.utilisateur_id` désignent le compte auteur (sans clé étrangère : ils passent à `NULL` à la suppression du compte). Types indiqués sous la forme PostgreSQL / SQLite lorsqu'ils diffèrent.
@@ -192,6 +200,8 @@ Les données du club (`joueurs`, `posts`, `evenements`, `presences`, `tournois`,
 | `salle_nom` | `TEXT` | facultatif | Nom de la salle |
 | `salle_adresse` | `TEXT` | facultatif | Adresse de la salle |
 | `code_invitation_hash` | `TEXT` | facultatif | Code club haché (bcrypt) ; `NULL` tant qu'aucun code n'est défini |
+| `essai_ouvert` | `INTEGER` | défaut `0` | `1` : la page publique « Viens essayer » est ouverte (migration 19) |
+| `essai_texte`, `essai_contact` | `TEXT` | facultatif | Mot d'accueil et contact affichés à tous sur cette page |
 | `cree_le` | `TIMESTAMP` | défaut maintenant | |
 
 ### `utilisateurs` — comptes
@@ -362,6 +372,7 @@ Clé primaire (`joueur_id`, `groupe_id`) ; `depuis` (`AAAA-MM-JJ`, heure de Pari
 | `statut` | `TEXT` | défaut `prevue` | `prevue` ou `annulee` |
 | `motif_annulation` | `TEXT` | | Affiché dans l'app, jamais dans une notification |
 | `notes` | `TEXT` | | Notes de séance (encadrement seulement) |
+| `programme` | `TEXT` | | JSON `[{"cle", "nom", "minutes"}]` : ce qu'on y fera, choisi par l'entraîneur (migration 19) ; `NULL` : rien. Les exercices sont dans l'application (`constants/exercices.ts`), la base n'en garde que la clé et le nom |
 | `maj_le` | `TEXT` | | Non vide : séance retouchée à la main (notes, horaire, annulation), qu'un changement de créneau ne remplace plus |
 
 **Génération** (`entrainements.py`) : pour chaque créneau actif, les dates de son jour de la semaine d'aujourd'hui à 8 semaines,
@@ -609,6 +620,22 @@ Clé primaire (`utilisateur_id`, `canal_id`) ; `dernier_lu` (identifiant du dern
 
 Clé primaire (`evenement_id`, `utilisateur_id`) ; `statut` (`oui`, `non`), `accompagnants` (0 à 10, `0` pour un « non »), `maj_le`. Effacées avec l'événement ou le compte.
 
+### `venues` — « je viens » avant une séance (migration 19)
+
+Clé primaire (`seance_id`, `joueur_id`), `le`. Ce n'est pas un pointage : la ligne disparaît quand le joueur pointe ou prévient de son absence, et la tâche quotidienne efface celles des séances passées. Absente de la sauvegarde.
+
+### `entraide_taches` et `entraide_inscrits` — « Qui fait quoi » (migration 19)
+
+`entraide_taches` : `id`, `club_id`, `jour` ou `evenement_id` (ni l'un ni l'autre : liste habituelle des jours à domicile), `modele_id` (tâche de la liste habituelle reprise ce jour-là, parce que quelqu'un s'y est inscrit ou qu'on l'a changée ; **unique** avec `club_id` et `jour`), `libelle`, `places`, `ordre`, `retiree` (`1` : inutile ce jour-là), `cree_le`. Une ligne de la liste habituelle n'est donc enregistrée pour un jour que si ce jour s'en écarte. `entraide_inscrits` : `id`, `tache_id`, `joueur_id` ou `utilisateur_id` (un parent sans licence), chacun unique par tâche, `mot`, `par` (qui l'a inscrit), `le`. Effacés avec l'événement ; ceux d'avant la saison dernière, par la tâche quotidienne.
+
+### `reprise_campagnes` et `reprises` — saison prochaine (migration 19)
+
+`reprise_campagnes` : clé primaire (`club_id`, `saison`), `mot`, `fin` (dernier jour pour répondre), `ouverte_le`, `close_le` (`NULL` : en cours). `reprises` : clé primaire (`joueur_id`, `saison`), `choix` (`oui`, `hesite`, `non`), `licence` (`competition`, `loisir`), `equipe` (`toujours`, `parfois`, `non`), `mot`, `par`, `le`. Effacées par la tâche quotidienne une fois cette saison finie.
+
+### `essais` — visiteurs de la page « Viens essayer » (migration 19)
+
+`id`, `club_id`, `seance_id`, `date` et `heure` (gardées si la séance change), `prenom`, `age` (`enfant`, `ado`, `adulte`), `contact`, `mot`, `statut` (`annonce`, `venu`, `absent`), `cree_le`. 30 jours après la séance, `prenom` est vidé, `contact` et `mot` effacés : il ne reste qu'un nombre, pour le bilan de saison, jusqu'à la fin de la saison suivante. Absente de la sauvegarde.
+
 ### `droit_image` — autorisation de photos d'un licencié (migration 8)
 
 `joueur_id` (clé primaire), `autorise` (0/1), `source` (`app` : réponse du licencié adulte ou d'un parent d'un mineur ; `papier` : formulaire enregistré par le bureau), `par` (compte, sans clé étrangère), `maj_le`. Une seule autorisation (décision de Gabriel du 12/11/2026) : photos du club dans l'application et sur ses supports publics. Sans ligne : pas de réponse, aucune photo publiée.
@@ -744,6 +771,10 @@ Variables d'environnement (Render) :
 | Signalements de matériel (auteur) | `signalements` | Entretien de la salle |
 | Photos (chez Cloudinary) et leur auteur | `photos` | Vie du club (annonces, équipes) ; droit à l'image confirmé à chaque envoi |
 | Porteur de clé, état de la salle annoncé | `utilisateurs`, `salle_etats` | Savoir si la salle est ouverte |
+| « Je viens » avant une séance | `venues` (jusqu'à la séance) | Savoir qui sera là |
+| Coups de main pris pour une rencontre ou un événement, et leur mot | `entraide_inscrits` (deux saisons) | Répartir ce qu'il y a à faire |
+| Réponse sur la saison prochaine (reprend ou non, licence, équipe, mot) | `reprises` (jusqu'à la fin de cette saison) | Préparer les effectifs et les équipes |
+| Visiteur : prénom, tranche d'âge, contact et mot facultatifs | `essais` (30 jours, puis un simple nombre) | L'accueillir, le prévenir si la séance est annulée |
 
 Principes appliqués :
 
@@ -752,14 +783,16 @@ Principes appliqués :
 * **Suppression du compte** (`DELETE /moi`) : le compte (numéro compris), ses rattachements, ses lectures et suivis de canaux, ses réactions, ses réponses aux événements, ses votes, ses directs, ses conversations privées (chez l'autre membre aussi) et ses blocages sont effacés ; il quitte ses groupes ; ses sondages et signalements restent, signés « Ancien membre » ; ses annonces et ses messages dans les canaux et les groupes restent visibles mais anonymisés (« Ancien membre », `auteur_id` à `NULL`) ; l'auteur de ses imports, de ses pointages (`pointe_par`), de ses fermetures et l'entraîneur de ses créneaux passent à `NULL` (les pointages restent) ; ses voitures proposées et leurs passagers sont effacés ; il n'est plus capitaine ; l'auteur des disponibilités et des passagers inscrits passe à `NULL`. Les fiches licenciés, qui appartiennent au club, sont conservées.
 * **Championnat :** les disponibilités et leur mot ne sont visibles que des capitaines de la phase, du bureau, du joueur et de ses parents ; les statuts étranger et muté, du bureau et des capitaines (sans nationalité) ; le covoiturage, des convoqués, de leurs parents, des conducteurs, du capitaine et du bureau, avec le numéro d'un conducteur seulement s'il figure dans l'annuaire. Une notification ne contient jamais de nom complet (« Prénom N. » au capitaine et au bureau pour un refus). Une composition publiée est visible de tous les membres, comme les feuilles de rencontre de la FFTT.
 * **Messages privés et groupes :** entre adultes seulement (licence d'adulte à son nom, à défaut parent d'un licencié ou encadrement) ; un mineur, ou un compte dont l'âge n'est pas établi, ne peut ni en écrire ni en recevoir. Leurs membres sont seuls à les lire dans l'application, un nouveau membre d'un groupe seulement depuis son arrivée ; ils sont enregistrés sur le serveur sans chiffrement de bout en bout. Effacés après un an, absents de la sauvegarde.
-* **Sauvegarde** (`POST /admin/sauvegarde`, admin et mot de passe) : ni mots de passe, ni motifs d'absence, ni messages privés ou de groupe, ni données de la FFTT ; un vote anonyme n'y est qu'un total. Chaque téléchargement est noté au journal et signalé aux admins ; le fichier se garde en lieu sûr et remplace le précédent.
+* **Sauvegarde** (`POST /admin/sauvegarde`, admin et mot de passe) : ni mots de passe, ni motifs d'absence, ni messages privés ou de groupe, ni visiteurs, ni données de la FFTT ; un vote anonyme n'y est qu'un total. Chaque téléchargement est noté au journal et signalé aux admins ; le fichier se garde en lieu sûr et remplace le précédent.
 * **Main et style de jeu (lot 16) :** facultatifs, pour les seuls doubles conseillés ; le joueur ou un parent rattaché les donne, les corrige et les efface dans Mon compte, un capitaine ou le bureau peut les compléter. Vus d'eux seuls, jamais des autres membres ni des pages publiques.
 * **Confirmations de lecture (lot 16) :** visibles du seul auteur d'un message, et seulement pour ceux que la conversation concerne ; chacun peut les couper, dans les deux sens. Qui écrit et qui regarde une conversation ne sont gardés qu'en mémoire, quelques secondes.
+* **Carnet du joueur (lot 17) :** ses notes sur son jeu et ses adversaires restent sur son appareil (`AsyncStorage`, ou stockage du navigateur) ; aucune route ne les reçoit. Il est effacé quand le compte est supprimé depuis cet appareil.
+* **Visiteurs (lot 17) :** la page `/essayer` est fermée tant que le bureau ne l'ouvre pas ; elle ne montre aucun nom de membre. Vus de l'encadrement seulement, les visiteurs peuvent être effacés à tout moment ; le contact n'apparaît jamais dans une notification.
 * **Mineurs :** un enfant n'a pas besoin de compte : un parent rattache sa fiche licencié (lien `enfant`), après validation par le bureau. Le droit à l'image d'un mineur n'est donné que par un parent rattaché (ou sur papier, saisi par le bureau) ; celui d'un adulte, par lui-même.
 * **Droit à l'image et dossiers :** visibles du bureau, de l'intéressé et de ses parents rattachés ; une relance du bureau ne dit que les pièces manquantes.
 * **Visibilité des fiches** (`comptes.Regard`, une seule règle pour toutes les routes) : numéro et type de licence visibles seulement du bureau, de l'admin, du joueur et de ses parents rattachés ; assiduité d'un mineur (catégorie `P` à `J4`) ou de catégorie inconnue masquée aux autres membres (visible de l'encadrement et des proches) ; détail des présences d'un joueur, même adulte, réservé à l'encadrement et aux proches ; fiche d'un joueur inactif visible seulement du bureau, de l'admin et des proches. Un champ masqué est retiré de la réponse (clé absente). Détail : `api_endpoints.md`, §1.
 * **Fichier d'import :** lu en mémoire, jamais écrit sur disque ni conservé. Les colonnes non reconnues (adresse, téléphone, e-mail, certificat…) ne sont pas importées : l'aperçu les liste pour le montrer. La date de naissance sert seulement à calculer la catégorie, elle n'est jamais enregistrée. Les messages d'erreur et les journaux du serveur ne reprennent aucune valeur du fichier (numéro de ligne et motif seulement).
-* **Joueurs inactifs :** un licencié absent d'un import passe inactif, il n'est jamais supprimé (présences, tournois et rattachements y font référence). La tâche quotidienne note la date d'inactivité et **anonymise la fiche après 3 saisons sans licence** (la saison de la désactivation compte : inactif en septembre 2026, anonymisé le 1er juillet 2029) : nom « Ancien Licencié », licence, points, sexe, catégorie, type, statuts, main et style de jeu effacés ; historique des points, rattachements, groupes, officiels, droit à l'image, dossiers et disponibilités supprimés ; texte libre des absences effacé. Présences, compositions et résultats restent, anonymes (`vie.py`).
+* **Joueurs inactifs :** un licencié absent d'un import passe inactif, il n'est jamais supprimé (présences, tournois et rattachements y font référence). La tâche quotidienne note la date d'inactivité et **anonymise la fiche après 3 saisons sans licence** (la saison de la désactivation compte : inactif en septembre 2026, anonymisé le 1er juillet 2029) : nom « Ancien Licencié », licence, points, sexe, catégorie, type, statuts, main et style de jeu effacés ; historique des points, rattachements, groupes, officiels, droit à l'image, dossiers, disponibilités, coups de main et réponses sur la saison prochaine supprimés ; texte libre des absences effacé. Présences, compositions et résultats restent, anonymes (`vie.py`).
 * **Secrets hors du code :** `DATABASE_URL`, `JWT_SECRET` et `ADMIN_EMAIL` sont des variables d'environnement ; les fichiers `.env` sont exclus du dépôt Git.
 * **Données FFTT (lot 10) :** l'API Smartping est appelée par le serveur seulement, pour le seul club ; ses réponses, réduites aux champs utilisés (ni certificat médical, ni nationalité, ni mutation, ni grades, ni coordonnées), ne sont gardées qu'en cache, 24 heures au plus, conformément aux CGU de l'API, et ne sont ni revendues ni utilisées à des fins publicitaires. Les points ne sont plus enregistrés dans `joueurs` ni dans `points_historique`. Les pages publiques ne montrent que les licences validées de la saison, sans numéro de licence. Identifiants de l'accès dans les variables Render `FFTT_ID`, `FFTT_MDP`, `FFTT_SERIE`.
 

@@ -6,7 +6,7 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 
 | | |
 | :--- | :--- |
-| **Version** | API 1.20.1, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
+| **Version** | API 1.21.0, application 1.2.0 mise à jour par `eas update` (décembre 2026) — historique dans [CHANGELOG.md](CHANGELOG.md) |
 | **Plateformes** | Android (APK) · iPhone et ordinateur par la version web installable |
 | **Statut** | En production pour le J.S. Ouroux TT depuis novembre 2026 |
 
@@ -18,10 +18,12 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 | :--- | :--- |
 | **Comptes et rôles** | Inscription avec le code du club, rôles membre / entraîneur / bureau / admin, rattachement des parents à leurs enfants validé par le bureau, suppression du compte |
 | **Licenciés et classement** | Effectif importé par le bureau depuis le fichier du club (aperçu avant toute modification), classement du club par points officiels, fiche joueur (points, progression, forme, bête noire, assiduité, équipes, tournois) |
-| **Entraînements** | Groupes et créneaux, séances générées, « je suis là » et absences prévenues, vue de l'entraîneur, statistiques d'assiduité, export |
+| **Entraînements** | Groupes et créneaux, séances générées, « je viens », « je suis là » et absences prévenues, vue de l'entraîneur, programme d'une séance, 28 exercices dessinés sur la table (échange animé), statistiques d'assiduité, export |
 | **Championnat par équipes** | Équipes, calendrier, résultats et classements repris de la FFTT (goal-average, règle qui départage les ex æquo), disponibilités (dont « en réserve ») et relance, équipes proposées pour toutes les rencontres à venir, bilan des doubles et paires conseillées (niveau, main et style de chacun, résultats ensemble), contrôles réglementaires, brûlage et équipes encore ouvertes à chacun, convocations, covoiturage, feuille de rencontre à remplir (.xlsx) |
 | **Tournois internes** | Poules, tableaux à places, consolante, simple ou double, handicap, appel des matchs et attribution des tables, palmarès |
-| **Vie du club** | Accueil qui montre d'abord ce qui attend une réponse, annonces par catégorie, agenda avec réponses, sondages, documents, droit à l'image, suivi administratif, tenues du club, signalements, salle ouverte |
+| **Vie du club** | Accueil qui montre d'abord ce qui attend une réponse, annonces par catégorie, agenda avec réponses, « Qui fait quoi » les jours à domicile et pour les événements, sondages, documents, droit à l'image, suivi administratif, tenues du club, signalements, salle ouverte |
+| **Joueurs** | Carnet privé, gardé sur le téléphone : son jeu, ses adversaires, retrouvés le jour où il les recroise |
+| **Bureau** | Qui reprend la saison prochaine, bilan de saison pour l'assemblée, page publique « Viens essayer » et visiteurs annoncés |
 | **Messagerie** | Une discussion par match, par équipe et pour tout le club, messages privés et groupes entre adultes ; réponse à un message précis, réactions, photos, « envoyé, reçu, lu », transfert, recherche, envoi repris quand le réseau revient |
 | **Notifications** | Android et navigateur (iPhone compris), au choix par rôle (joueur, capitaine, bureau…), par sujet ou par canal |
 | **Direct et analyse vidéo** | Scores en direct ; analyse d'une vidéo dans le navigateur : vitesse et effet de la balle, rebonds, fin probable du point |
@@ -144,7 +146,7 @@ L'application utilise l'API de production (`src/mobile-app/constants/config.ts`)
 ### 3. Vérifications
 
 ```bash
-# API : scénario de test complet (plus de 8 700 vérifications), sur une base NEUVE
+# API : scénario de test complet (plus de 9 000 vérifications), sur une base NEUVE
 cd src/backend
 pip install httpx
 python tests/test_api.py           # SQLite : base temporaire créée pour l'occasion

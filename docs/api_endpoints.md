@@ -2,11 +2,11 @@
 
 | | |
 | :--- | :--- |
-| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux, messages privés et groupes : membres, droits, non-lus, lectures), `src/backend/messagerie.py` (messages : réponses, réactions, photos, recherche), `src/backend/salons.py` (groupes des membres), `src/backend/direct.py` (ce qui se passe dans une conversation ouverte), `src/backend/images.py` (photos rattachées), `src/backend/qualites.py` (notifications par rôle), `src/backend/doubles.py` (bilan des doubles et paires conseillées), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
-| **Version** | 1.20.1 |
+| **Fichiers sources** | `src/backend/api.py` (application FastAPI), `src/backend/routers/` (un routeur par domaine), `src/backend/securite.py` (jetons, rôles, mots de passe), `src/backend/comptes.py` (profil, club, rattachements, visibilité des fiches `Regard`), `src/backend/fftt.py` (catégories, types de licence, phases, lecture des données de la FFTT), `src/backend/smartping.py` (API Smartping de la FFTT : signature, cache de 24 h, plafond, interrupteur), `src/backend/equipes_fftt.py` (championnat par équipes de la FFTT : équipes, poules, feuilles, calendrier synchronisé, résultats officiels, bilans, adversaire), `src/backend/criterium.py` (critérium fédéral), `src/backend/suivi_fftt.py` (points du mois, fin de l'habilitation, actualisation), `src/backend/canaux.py` (canaux, messages privés et groupes : membres, droits, non-lus, lectures), `src/backend/messagerie.py` (messages : réponses, réactions, photos, recherche), `src/backend/salons.py` (groupes des membres), `src/backend/direct.py` (ce qui se passe dans une conversation ouverte), `src/backend/images.py` (photos rattachées), `src/backend/qualites.py` (notifications par rôle), `src/backend/doubles.py` (bilan des doubles et paires conseillées), `src/backend/entraide.py` (« Qui fait quoi »), `src/backend/horloge.py` (réveil aux heures du club, tâches du soir), `src/backend/feuille.py` (feuille de rencontre .xlsx), `src/backend/sauvegarde.py` (sauvegarde du club et remise en place), `src/backend/import_licencies.py` (lecture des fichiers de licenciés, aperçu de l'import), `src/backend/championnat.py` (règles de qualification du championnat, points-rencontre, annonce des résultats, calendrier importé, rappels) |
+| **Version** | 1.21.0 |
 | **URL de production** | `https://pingmaster-api.onrender.com` (définie dans `src/mobile-app/constants/config.ts`) |
 | **Documentation interactive** | `/docs` (Swagger UI) et `/redoc`, générées automatiquement par FastAPI (bouton « Authorize » pour saisir un jeton) |
-| **Dernière mise à jour** | 24 décembre 2026 (lot 16) |
+| **Dernière mise à jour** | 25 décembre 2026 (lot 17) |
 
 ## Sommaire
 
@@ -18,7 +18,7 @@
 6. [Licenciés : import et gestion (bureau)](#6-licenciés--import-et-gestion-bureau)
 7. [Entraînements, présences et assiduité](#7-entraînements-présences-et-assiduité)
 8. [Championnat par équipes](#8-championnat-par-équipes)
-9. [Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers, tenues, sondages, signalements](#9-vie-du-club--accueil-annonces-agenda-documents-annuaire-dossiers-tenues-sondages-signalements)
+9. [Vie du club : accueil, annonces, agenda, coups de main, documents, annuaire, dossiers, saison prochaine, visiteurs, bilan, tenues, sondages, signalements](#9-vie-du-club)
 10. [Messagerie : canaux, messages privés et groupes](#10-messagerie--canaux-messages-privés-et-groupes)
 11. [Tournois internes](#11-tournois-internes)
 12. [Scores en direct](#12-scores-en-direct)
@@ -461,7 +461,9 @@ Depuis le lot 4, un pointage se rattache à une **séance**. Les séances naisse
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/seances?du=&au=` | membre | Séances de `du` (aujourd'hui) à `au` (`du` + 27 jours), 120 jours au plus (`400`). Membre : séances des groupes de ses joueurs (soi, enfants rattachés) et séances sans groupe ; encadrement : toutes. `{"seances": [Seance], "inscrit": bool}` (`inscrit` : un joueur du compte est dans un groupe). | — |
-| `GET` | `/seances/{id}` | membre | Membre (séance qui le concerne, `404` sinon) : `Seance` sans compteurs + `presents` (prénoms des présents, initiale du nom si deux prénoms identiques). Encadrement : + `notes` et `effectif` (joueurs du groupe à cette date et joueurs pointés : `{joueur_id, prenom, nom, categorie, attendu, statut, motif, motif_texte, par_encadrement}`). | — |
+| `GET` | `/seances/{id}` | membre | Membre (séance qui le concerne, `404` sinon) : `Seance` sans compteurs + `presents` (prénoms des présents, initiale du nom si deux prénoms identiques). Encadrement : + `notes`, `effectif` (joueurs du groupe à cette date, pointés ou qui ont dit venir : `{joueur_id, prenom, nom, categorie, attendu, statut, motif, motif_texte, par_encadrement, vient}`), `visiteurs` (`[{id, prenom, age, mot, statut}]`, §9) et `precedent` (`{date, exercices}` : dernier programme du même groupe avant cette séance, ou `null`). | — |
+| `PUT` | `/seances/{id}/venue` | membre | « Je viens » (lot 17), pour lui et ses enfants rattachés (`403` sinon), avant le début (`403` ensuite : « Je suis là »). Remplace une absence prévenue ; `409` si la séance est annulée ou le pointage corrigé par l'encadrement. Ce n'est pas un pointage : effacé une fois la séance passée. | `{"joueur_id": 1, "vient": true}` |
+| `PUT` | `/seances/{id}/programme` | entraîneur | Ce qu'on y fera, dans l'ordre (lot 17) : 15 lignes au plus, `cle` d'un exercice de l'application (`constants/exercices.ts`) ou `null` pour une activité écrite, `nom` (80 caractères), `minutes` (1 à 120). Liste vide : effacé. Vu du groupe, sans notification. | `{"exercices": [{"cle": "le-huit", "nom": "Le huit", "minutes": 8}]}` |
 | `POST` | `/seances/{id}/presences` | membre (voir règle) | Pointe un joueur ; un nouvel envoi remplace le précédent. `statut` : `present` (défaut), `absent_prevenu`, `absent`, `blesse` ; `motif` : `blessure`, `malade`, `ecole_travail`, `indisponible`, `autre` (`motif_texte`, 200 caractères, gardé seulement avec `autre`). `absent_prevenu` avec `blessure` devient `blesse`. | `{"joueur_id": 1, "statut": "absent_prevenu", "motif": "malade"}` |
 | `DELETE` | `/seances/{id}/presences/{joueur_id}` | membre (voir règle) | Retour à « sans réponse ». | — |
 | `POST` | `/seances` | entraîneur | Séance ponctuelle (stage…) d'un groupe, ou de tout le club sans `groupe_id`. | `{"date": "2026-11-21", "heure_debut": "10:00", "heure_fin": "16:00", "titre": "Stage", "lieu": "Salle", "groupe_id": null}` |
@@ -471,7 +473,7 @@ Depuis le lot 4, un pointage se rattache à une **séance**. Les séances naisse
 | `DELETE` | `/seances/{id}` | entraîneur | Séance ponctuelle seulement, avec ses pointages (`409` pour la séance d'un créneau : on l'annule). | — |
 | `POST` | `/presences` | — | Ancien pointage par date (app d'avant le lot 4) : `410` « Mets l'application à jour… ». | — |
 
-`Seance` : `{id, date, heure_debut, heure_fin, lieu, titre, groupe_id, groupe, creneau_id, statut ("prevue" ou "annulee"), motif_annulation, ouvre, ferme, mes, nb_presents}` ; encadrement : `nb_prevenus` (absents prévenus et blessés), `nb_attendus`. `ouvre` et `ferme` : fenêtre du pointage (ISO avec décalage, ex. `"2026-11-17T17:30:00+01:00"`). `mes` : les joueurs du compte concernés `[{joueur_id, prenom, nom, statut ou null, motif, motif_texte, par_encadrement}]`.
+`Seance` : `{id, date, heure_debut, heure_fin, lieu, titre, groupe_id, groupe, creneau_id, statut ("prevue" ou "annulee"), motif_annulation, ouvre, ferme, mes, nb_presents, viennent, programme}` (`viennent` : prénoms de ceux qui ont dit venir et n'ont pas encore pointé ; `programme` : noms des exercices, lignes complètes dans le détail) ; encadrement : `nb_prevenus` (absents prévenus et blessés), `nb_attendus`. `ouvre` et `ferme` : fenêtre du pointage (ISO avec décalage, ex. `"2026-11-17T17:30:00+01:00"`). `mes` : les joueurs du compte concernés `[{joueur_id, prenom, nom, statut ou null, motif, motif_texte, par_encadrement, vient}]`.
 
 **Règle de pointage** (membre, pour lui et ses enfants rattachés avec le statut `valide`, sinon `403`) :
 
@@ -712,18 +714,20 @@ J-3 (joueurs attendus sans réponse pour la journée), rappel la veille (convoqu
 
 ---
 
-## 9. Vie du club : accueil, annonces, agenda, documents, annuaire, dossiers, tenues, sondages, signalements
+## 9. Vie du club
 
 ### Accueil « Aujourd'hui »
 
 `GET /accueil` (membre) : une seule requête pour l'accueil (le serveur gratuit met une cinquantaine de secondes à se réveiller).
 
 ```text
-{ a_faire: { dispos, convocations, agenda, image, dossier, sondages, signalements, jeu },   // nombres ; jeu : mes joueurs sans main (§8)
+{ a_faire: { dispos, convocations, agenda, image, dossier, sondages, signalements,
+             jeu, reprise, essais },                          // nombres ; jeu : mes joueurs sans main (§8)
   convocation: Convocation|null,                              // la prochaine convocation de mes joueurs (§8)
   rencontre: Rencontre & { equipe, saison, phase, mes: [{ joueur_id, prenom, dispo: "dispo"|"reserve"|"incertain"|"indispo"|null }] }|null,
   non_lus: { annonces, messages, matchs },
-  salle: { etat, annoncer },
+  salle: { etat, annoncer, viennent },                        // viennent : joueurs annoncés ce soir (porteurs de clé, bureau)
+  entraide: { jour, manque, rencontre_id | evenement_id, titre }|null,                 // « Qui fait quoi » : ce qui manque bientôt
   equipes: [{ id, nom, numero, championnat, division, mienne, fftt: RangFFTT|null,     // toutes celles du club (§8)
               prochaine: (Rencontre + { adverse })|null, derniere: Rencontre|null }],
   points: [{ joueur_id, prenom, id (fiche FFTT), points, clt, mois, progression }],   // mes joueurs classés
@@ -731,7 +735,8 @@ J-3 (joueurs attendus sans réponse pour la journée), rappel la veille (convoqu
                dernier: { tour, joueurs: [{ nom: "Prénom N.", division, rang: int|null }] }|null }|null }
 ```
 
-* `dispos` : dispos manquantes de mes joueurs (moi, mes enfants) qui jouent le championnat, pour les journées à venir de la phase à jouer (§8) ; `convocations` : convocations publiées non encore confirmées ni déclinées ; `agenda` : événements à venir, réponse demandée, sans réponse de ma part ; `image` : licenciés pour lesquels je dois répondre au droit à l'image ; `dossier` : dossiers incomplets de mes licenciés, **une fois le suivi de la saison commencé** par le bureau (au moins un dossier) ; `sondages` : sondages ouverts où je n'ai pas voté ; `signalements` : signalements ouverts (encadrement seulement, `0` pour un membre).
+* `dispos` : dispos manquantes de mes joueurs (moi, mes enfants) qui jouent le championnat, pour les journées à venir de la phase à jouer (§8) ; `convocations` : convocations publiées non encore confirmées ni déclinées ; `agenda` : événements à venir, réponse demandée, sans réponse de ma part ; `image` : licenciés pour lesquels je dois répondre au droit à l'image ; `dossier` : dossiers incomplets de mes licenciés, **une fois le suivi de la saison commencé** par le bureau (au moins un dossier) ; `sondages` : sondages ouverts où je n'ai pas voté ; `signalements` : signalements ouverts (encadrement seulement, `0` pour un membre) ; `reprise` (lot 17) : réponses à donner sur la saison prochaine, tant que le bureau les demande ; `essais` : visiteurs à accueillir (encadrement).
+* `entraide` (lot 17) : dans les sept jours, la prochaine liste où il manque quelqu'un : jour à domicile d'une de mes équipes, ou événement où je viens ; `null` si j'y ai déjà pris quelque chose.
 * `rencontre` : prochaine rencontre (non exempte) des équipes où joue un de mes licenciés (effectif ou, à défaut, équipe habituelle) ou dont je suis capitaine ; la dispo se donne avec `PUT /dispos` (§8).
 * `equipes` (lot 14) : équipes du club de la phase en cours, avec leur place et leur goal-average (`prochaine` : leur première rencontre de la phase suivante quand la leur est finie) ; `points` (lot 13) : points FFTT du mois de mes joueurs classés (moi, mes enfants). D'après le **cache seul** : `[]` ou `fftt: null` s'il est vide ou coupé.
 * `criterium` : prochain tour du critérium fédéral et places des joueurs du club au dernier tour joué, d'après les repères et le **cache seul** (aucun appel à la FFTT ; sans résultat si coupé) ; `null` hors saison ou sans repères.
@@ -753,7 +758,7 @@ Les annonces automatiques ont le type `resultats` (championnat) ou `tournoi` : l
 
 | Méthode | Route | Rôle | Description | Corps |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/evenements` | membre | Agenda du club, trié par date puis heure, avec `statut` (`prevu`/`annule`), `motif_annulation`, `auteur_id`, `reponse` (booléen) et, pour un événement à réponse : `ma_reponse` (`{"statut", "accompagnants"}` ou `null`), `attendus` (personnes attendues, accompagnants compris), `venants` (« Prénom N. » de ceux qui viennent) ; `reponses` (`[{"nom", "statut", "accompagnants"}]`, noms complets) pour son auteur, le bureau et l'admin seulement. | — |
+| `GET` | `/evenements` | membre | Agenda du club, trié par date puis heure, avec `statut` (`prevu`/`annule`), `motif_annulation`, `auteur_id`, `reponse` (booléen) et, pour un événement à réponse : `ma_reponse` (`{"statut", "accompagnants"}` ou `null`), `attendus` (personnes attendues, accompagnants compris), `venants` (« Prénom N. » de ceux qui viennent) ; `reponses` (`[{"nom", "statut", "accompagnants"}]`, noms complets) pour son auteur, le bureau et l'admin seulement ; `entraide` (`{"taches", "manque"}` ou `null`, lot 17). | — |
 | `POST` | `/evenements` | entraineur | Ajoute un événement. `prevenir` absent : faux pour un entraînement, vrai sinon ; seul un événement à venir est notifié (catégorie `evenements`). `reponse: true` : réponse demandée. | `{"titre": "Galette des rois", "date": "09-01-2027", "heure": "19:00", "type": "fete", "lieu": "Salle du club", "description"?: "", "reponse"?: true, "prevenir"?: false}` |
 | `PUT` | `/evenements/{id}/reponse` | membre | « Je viens » (`accompagnants` 0 à 10) ou « je ne viens pas » (accompagnants ramenés à 0), modifiable jusqu'au jour de l'événement inclus. `409` : aucune réponse demandée, événement annulé ou passé. Renvoie l'événement. | `{"statut": "oui", "accompagnants"?: 2}` |
 | `PATCH` | `/evenements/{id}` | auteur, bureau, admin | Modifie les champs envoyés (dont `reponse` ; les réponses déjà données restent). Un changement de date, d'heure ou de lieu d'un événement à venir prévient ceux qui viennent (catégorie `agenda`, toujours) et les autres membres si `prevenir` (catégorie `evenements`, une seule notification par personne). `409` si annulé. | mêmes champs, tous facultatifs |
@@ -761,6 +766,29 @@ Les annonces automatiques ont le type `resultats` (championnat) ou `tournoi` : l
 | `DELETE` | `/evenements/{id}` | auteur, bureau, admin | Supprime sans prévenir (pour prévenir : annuler), réponses comprises. | — |
 
 Types d'événements utilisés par l'application : `entrainement`, `match`, `reunion`, `ag`, `fete` (repas, galette), `stage`, `portes` (portes ouvertes) ; la réponse est demandée par défaut pour `ag`, `fete` et `stage`. La veille d'un événement à réponse, la tâche quotidienne rappelle l'événement à ceux qui viennent (« Demain : Galette des rois », catégorie `agenda`, une seule fois). « Ajouter à mon agenda » est fait par l'application seule (Google Agenda pré-rempli sur Android, fichier `.ics` sur le web).
+
+### Qui fait quoi (lot 17)
+
+Ce qu'il y a à faire un jour de rencontres à domicile, ou pour un événement, et qui s'en charge. **Une seule liste par jour**, pour toutes
+les équipes qui reçoivent ce jour-là : elle reprend la liste habituelle du club, que le bureau change ; vide, plus rien n'est proposé pour les
+rencontres. Ouverte à tout le club jusqu'au jour même. Gérée (`gerer`) par le bureau, les capitaines qui reçoivent ce jour-là et l'auteur
+de l'événement.
+
+```text
+Tache = { cle: "m3" (liste habituelle, encore personne) | "t12", libelle, places, inscrits: [{ id, nom: "Prénom N.", mot, moi }] }
+Jour  = { jour, rencontres: [{ id, equipe, adversaire, heure }], gerer, taches: Tache[] }
+Evt   = { id, titre, date, heure, lieu, gerer, taches: Tache[] }
+```
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/entraide` | membre | Huit semaines : `{"jours": Jour[], "evenements": Evt[], "modele"}` (`modele` : la liste habituelle, bureau seulement). Avec `?jour=` ou `?evenement_id=` : cette liste seule (`404` sans rencontre à domicile, `409` si elle est close). | — |
+| `POST` | `/entraide/taches/{cle}/inscrits` | membre | S'en charger ; un gestionnaire peut inscrire un licencié (`joueur_id`), qui est prévenu. `409` : assez de monde, ou déjà inscrit. Pour un événement à réponse, vaut « je viens » si je n'avais pas répondu. Renvoie la liste. | `{"jour": "2027-01-16", "mot"?: "deux gâteaux"}` ou `{"evenement_id": 4}` |
+| `PATCH`, `DELETE` | `/entraide/inscrits/{id}` | l'inscrit, un gestionnaire | Change le mot, ou se retire. | `{"mot": "un gâteau"}` |
+| `POST` | `/entraide/taches` | gestionnaire | Ajoute une tâche (20 au plus par liste). | `{"jour": "…", "libelle": "Arbitrer", "places": 1}` |
+| `PATCH` | `/entraide/taches/{cle}` | gestionnaire | Nom et nombre de personnes, pour ce jour ou cet événement. | `{"jour": "…", "places": 3}` |
+| `POST` | `/entraide/taches/{cle}/retrait` | gestionnaire | Inutile ce jour-là ; ceux qui s'en chargeaient sont prévenus. | `{"jour": "…"}` |
+| `PUT` | `/entraide/modele` | bureau | La liste habituelle, dans cet ordre ; les jours où quelqu'un s'est déjà inscrit gardent sa tâche. | `{"taches": [{"id"?: 3, "libelle": "Ouvrir la salle", "places": 1}]}` |
 
 ### Documents du club
 
@@ -784,7 +812,8 @@ Image          = { image: bool|null, image_source: "app"|"papier"|null, image_le
 Dossier        = { licence, cotisation, sante: bool, autorisation: bool|null (mineurs seulement), complet: bool, manque: ["cotisation", …],
                    licence_fftt: bool }   // licence validée à la FFTT cette saison (cache seul) : la pièce « licence » est alors acquise
 SuiviLicencie  = Image & { joueur_id, prenom, nom, lien, mineur, repondre: bool, dossier: Dossier|null }
-DossierLigne   = Image & { joueur_id, prenom, nom, categorie, mineur, type_licence, comptes, dossier: Dossier|null }
+DossierLigne   = Image & { joueur_id, prenom, nom, categorie, mineur, type_licence, comptes, dossier: Dossier|null,
+                          reprise: "oui"|"hesite"|"non"|null }   // ce qu'il avait répondu pour cette saison
 ```
 
 | Méthode | Route | Rôle | Description | Corps |
@@ -795,6 +824,49 @@ DossierLigne   = Image & { joueur_id, prenom, nom, categorie, mineur, type_licen
 | `PUT` | `/admin/dossiers/{joueur_id}` | bureau | Pièces envoyées seulement (les autres gardent leur valeur). `409` pour un non-licencié. | `{"saison"?: "2027-2028", "licence"?: true, "cotisation"?: true, "sante"?: true, "autorisation"?: true}` |
 | `PUT` | `/admin/droit-image/{joueur_id}` | bureau | Réponse papier (`source` `papier`) ; `null` efface la réponse. | `{"autorise": true}` |
 | `POST` | `/admin/dossiers/relance` | bureau | Notification « Dossier d'inscription » (catégorie `annonces`, lien `/compte`) aux comptes rattachés des licenciés dont le dossier de la saison est incomplet : « Léo : il manque cotisation, attestation santé. ». Une relance par licencié et par jour au plus. Réponse `{"relances", "sans_compte"}`. | `{"joueur_ids": [12, 15]}` (1 à 500) |
+
+### Saison prochaine (lot 17)
+
+Le bureau demande à chacun s'il reprend : une intention, pas une inscription ; ni paiement, ni montant. Saison visée : celle qui suit, de
+janvier à juin ; celle qui vient de commencer, de juillet à décembre. L'adulte répond pour lui, un parent rattaché pour son enfant mineur ;
+le bureau note une réponse donnée de vive voix, même après la date. Réponses vues du bureau et de l'intéressé, effacées quand cette saison
+est finie.
+
+```text
+Reponse  = { choix: "oui"|"hesite"|"non", licence: "competition"|"loisir"|null, equipe: "toujours"|"parfois"|"non"|null, mot, le }
+Campagne = { saison, mot, fin, ouverte_le, ouverte: bool }      // ouverte : la date n'est pas passée
+```
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/reprise` | membre | `{"campagne": Campagne|null, "joueurs": [{joueur_id, prenom, nom, type_licence, repondre, reponse: Reponse|null}]}`. | — |
+| `PUT` | `/reprise/{joueur_id}` | membre | Répond, ou change d'avis, jusqu'à la date. `403` : ce n'est pas à lui de répondre ; `404` : licencié non rattaché ; `409` : rien d'ouvert, ou date passée. Qui arrête n'a ni licence ni équipe ; en loisir, pas d'équipe. | `{"choix": "oui", "licence": "competition", "equipe": "parfois", "mot"?: "un vendredi sur deux"}` |
+| `GET` | `/admin/reprise` | bureau | `{"campagne", "saison", "resume": {oui, hesite, non, sans, competition, loisir, toujours, parfois}, "joueurs": […avec points FFTT, comptes], "maj"}`. | — |
+| `POST` | `/admin/reprise` | bureau | Ouvre les réponses, ou change la date et le mot. `prevenir` : notification (catégorie `annonces`, lien `/reprise`) à ceux qui n'ont pas répondu. | `{"fin": "2027-06-30", "mot"?: "…", "prevenir"?: true}` |
+| `PUT` | `/admin/reprise/{joueur_id}` | bureau | Réponse donnée de vive voix. | comme `PUT /reprise/{joueur_id}` |
+| `POST` | `/admin/reprise/relance` | bureau | Relance ceux qui n'ont pas répondu, une fois par jour et par compte : `{"relances", "sans_compte"}`. | — |
+| `POST` | `/admin/reprise/cloture` | bureau | Plus rien chez les membres ; les réponses reviennent si le bureau rouvre la même saison. | — |
+
+### Visiteurs : « Viens essayer » (lot 17)
+
+Page `/essayer`, ouverte sans compte quand le bureau l'allume. Un visiteur annonce sa venue à une séance ; l'entraîneur du créneau (à défaut
+tous) et le bureau sont prévenus (catégories `entrainements` et `organisation`, prénom et âge seulement). Prénom, contact et mot sont effacés 30 jours
+après la séance.
+
+| Méthode | Route | Rôle | Description | Corps |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/public/essai` | **sans session** | Fermée : `{"ouvert": false, "club": {"nom"}}`. Ouverte : `texte`, `contact`, `club` (nom, ville, salle), `creneaux` de la semaine et `seances` des trois semaines, sans aucun nom de membre. | — |
+| `POST` | `/public/essai` | **sans session** | Annonce une visite. `422` : prénom ou âge illisible ; `409` : page fermée, séance passée ou annulée ; `429` : 5 par heure et par adresse, 12 par séance, 30 par jour. Envoyée deux fois dans l'heure, elle n'est comptée qu'une. | `{"seance_id": 12, "prenom": "Camille", "age": "enfant"|"ado"|"adulte", "contact"?: "…", "mot"?: "…"}` |
+| `GET` | `/essais` | entraîneur | Réglages de la page et `visites` : à venir, puis passées ; `annulee` : la séance l'a été, il faut le prévenir. | — |
+| `PATCH`, `DELETE` | `/essais/{id}` | entraîneur | Venu, pas venu ; ou effacé à la demande du visiteur. | `{"statut": "annonce"|"venu"|"absent"}` |
+| `PUT` | `/admin/essai` | bureau | Ouvre ou ferme la page, texte d'accueil et contact affichés à tous. | `{"ouvert": true, "texte"?: "…", "contact"?: "…"}` |
+
+### Bilan de saison (lot 17)
+
+`GET /admin/bilan?saison=` (bureau) : la saison en cours, ou la précédente si l'application la connaît. **Des totaux, aucun nom** : `entrainements`
+(séances, présences, moyenne, joueurs différents, mois, groupes), `vie` (tournois internes, rendez-vous, coups de main, covoiturages,
+visiteurs), `licencies` et `championnat` (résultats et place de chaque équipe, par phase). Les deux derniers viennent de la FFTT : affichés
+avec leur source, l'application ne les met pas dans le texte à copier.
 
 ### Tenues du club
 
@@ -1063,8 +1135,13 @@ Match = { id, poule, tour, ordre, place, taille, j1, j2, j1_id, j2_id, s1, s2, t
 | Menu → Administration → Licenciés (liste, import, ajout, modification) | `useLicencies`, `useImport` | `GET /admin/licencies`, `POST /admin/licencies/import`, `POST /admin/licencies`, `PATCH /admin/licencies/{id}` |
 | Accueil (à toi de jouer, prochaine rencontre et ma réponse, nos équipes, mes points, critérium, non-lus) | `useAccueil`, `useEquipes` | `GET /accueil`, `PUT /dispos`, `POST /rencontres/{id}/reponse` |
 | Annonces et Agenda (liste, détail, réponse « je viens ») et publication ; dernières annonces à l'accueil | `useFeed`, `usePublish` | `GET/POST /vestiaire`, `POST /vestiaire/{id}/epingle`, `POST /vestiaire/lu`, `DELETE /vestiaire/{id}`, `GET/POST/PATCH/DELETE /evenements…`, `PUT /evenements/{id}/reponse` |
-| Accueil (carte de la séance : « Je suis là », absence) | `useCheckIn`, `useSeances` | `GET /seances`, `POST /seances/{id}/presences` |
-| Séances (onglet), détail d'une séance (pointage, vue entraîneur, notes, annulation) | `useSeances` | `GET /seances`, `GET /seances/{id}`, `POST`/`DELETE /seances/{id}/presences…`, `POST /seances`, `PATCH /seances/{id}`, `POST …/annulation`, `POST …/retablissement`, `DELETE /seances/{id}`, `GET /joueurs` (joueur venu en plus) |
+| Accueil (carte de la séance : « Je viens », « Je suis là », absence) | `useCheckIn`, `useSeances` | `GET /seances`, `PUT /seances/{id}/venue`, `POST /seances/{id}/presences` |
+| Séances (onglet), détail d'une séance (pointage, vue entraîneur, notes, annulation) | `useSeances` | `GET /seances`, `GET /seances/{id}`, `POST`/`DELETE /seances/{id}/presences…`, `POST /seances`, `PATCH /seances/{id}`, `POST …/annulation`, `POST …/retablissement`, `DELETE /seances/{id}`, `GET /joueurs` (joueur venu en plus), `PUT /seances/{id}/programme` |
+| Menu → Exercices (bibliothèque dessinée, dans l'application) et Mon carnet (sur l'appareil seulement) | `useExercices`, `useCarnet` (sans appel) | `GET /seances`, `PUT /seances/{id}/programme` (entraîneur : mettre au programme) |
+| Menu → Qui fait quoi ; section d'une rencontre à domicile et d'un événement | `useEntraide` | `/entraide…` |
+| Saison prochaine : ma réponse (`/reprise`), et pour le bureau (`/saison`) | `useReprise` | `GET /reprise`, `PUT /reprise/{id}`, `/admin/reprise…` |
+| « Viens essayer » (page publique `/essayer`) et Menu → Visiteurs (`/essais`) | `useEssais` | `GET`/`POST /public/essai`, `/essais…`, `PUT /admin/essai` |
+| Menu → Bilan de saison (bureau) | `useBilan` | `GET /admin/bilan` |
 | Menu → Groupes et créneaux (bureau) | `useGroupes`, `usePlayers` | `/groupes…`, `GET /entraineurs`, `/creneaux…`, `/fermetures…`, `GET /joueurs` |
 | Menu → Présences (encadrement) | `usePresences` | `GET /stats/presences`, `GET /stats/presences.csv` (bureau) |
 | Stats (classement du club) | `useStats` | `GET /classement` |
@@ -1104,7 +1181,7 @@ Service d'envoi : `push.py`, en tâche de fond après la réponse : téléphones
 | `PUT` | `/moi/notifications/roles/{code}` | membre | Coupe ou rétablit tout ce qui vient d'un de ses rôles (`404` sinon) ; les choix précis faits pour ses catégories et ses canaux s'effacent. Réponse : les réglages à jour. | `{"active": false}` |
 | `POST` | `/moi/notifications/essai` | membre | Notification d'essai à ses propres appareils (1 par minute, `429`), reçus relus 5 s après : `{"appareils", "acceptes", "ecartes", "erreurs"}` (`InvalidCredentials` : clé FCM absente chez Expo ; `VAPID absente` : notifications web pas configurées). | — |
 | `POST` | `/taches/tour` | en-tête `X-Tasks-Token` | Appelée huit fois par jour par le workflow GitHub `taches-quotidiennes.yml`, que GitHub lance avec des heures de retard : l'API décide elle-même de ce qui est dû (`horloge.py`). Tâches du jour : une fois par soir à partir de 18 h 07, au réveil suivant si elle dormait, jamais entre 22 h et 8 h ; trois essais au plus. `minutes` (0 à 720) : garder l'API éveillée ce temps-là. Les jours d'entraînement (mardi jusqu'à 21 h, jeudi jusqu'à 20 h), réveillée une fois, elle le reste jusqu'à la fin. Réponse : `{"eveillee_jusqua": "14/01 21:00" ou null, "taches": compteurs, ou pourquoi rien n'est parti}`. `503`, `401` et `500` comme ci-dessous. | — |
-| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Les tâches du jour, tout de suite et sans condition d'heure : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_equipes` : équipes à compléter à J-2, au bureau et à leurs capitaines ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), messages privés, groupes et discussions des matchs de plus d'un an effacés (`messages_effaces`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours, réponses FFTT de plus de 24 h supprimées (`fftt_purges`) et, avec `FFTT_REGISTRE=1` seulement, synchronisation des licenciés avec la FFTT (`fftt_registre` : résumé `Resume` + `applique`, ou `"indisponible"` sans faire échouer le reste) ; avec les identifiants FFTT, championnat par équipes (`fftt_championnat` : équipes et calendrier synchronisés comme `POST /championnat/fftt`, convoqués prévenus d'un changement, capitaines et bureau d'un calendrier publié ou modifié, puis cache rempli pour la journée : classement et calendrier de chaque équipe du club, feuilles des rencontres jouées depuis le début de la saison, la dernière phase d'abord ; `{equipes, rencontres, prevenus, feuilles}` ou `"indisponible"`) ; critérium fédéral (`fftt_criterium` : repères parcourus les jours utiles (§15), un événement `type: "criterium"` « Critérium fédéral, tour N » par tour à venir (créé une fois, à la première date du tour, lieu « Selon convocation » ; date et précisions suivent la FFTT tant qu'il est à venir, heure et lieu jamais touchés ; supprimé par le bureau, il ne revient pas), classements des tours joués mis en cache, rappel la veille du premier jour d'un tour aux joueurs du club de la saison et à leurs parents, places du club après un tour quand tous ses groupes sont saisis (ou 3 jours après, jamais au-delà de 7) à tout le club ; catégorie `championnat`, lien `/public/criterium`, une seule fois chacun (table `rappels`) ; `{divisions, evenements, notifications}` ou `"indisponible"`) ; nouvelle situation mensuelle (`fftt_points` : « Points FFTT du mois » à chaque joueur classé rattaché à un compte et à ses parents, quand ses points ont changé, catégorie `championnat`, lien `/joueur/{id}` ; rien à la première lecture ; les points ne sont pas gardés, seule une empreinte l'est, réglage `situation`) ; licences validées à la FFTT depuis la veille, annoncées au bureau (`fftt_licences`, catégorie `affiliations`, lien `/admin` ; rien à la première lecture de la saison ; seule une empreinte des n° est gardée, réglage `licences`) ; fin de l'habilitation de la FFTT dans 90, 30 puis 7 jours : rappel aux admins (catégorie `securite`, lien `/admin`). Pendant la tâche, toute réponse de la FFTT de plus de 6 h est relue. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
+| `POST` | `/taches/quotidiennes` | en-tête `X-Tasks-Token` | Les tâches du jour, tout de suite et sans condition d'heure : séances des 8 semaines suivantes (`seances_creees`), rappels du championnat (`rappels_dispos` : dispos à J-7 puis J-3 ; `rappels_equipes` : équipes à compléter à J-2, au bureau et à leurs capitaines ; `rappels_veille` : veille des rencontres ; chacun une seule fois, table `rappels`), rappel la veille des événements à ceux qui viennent (`rappels_agenda`), « Qui fait quoi » (`rappels_entraide` : la veille à ceux qui s'en chargent, l'avant-veille aux capitaines quand il manque du monde), anonymisation des joueurs inactifs depuis 3 saisons (`anonymises`), messages privés, groupes et discussions des matchs de plus d'un an effacés (`messages_effaces`), réponses, visiteurs et coups de main périmés (`perimes_effaces`), reçus Expo, tickets de plus de 24 h, appareils désinscrits, de session coupée ou inactifs depuis 180 jours, réponses FFTT de plus de 24 h supprimées (`fftt_purges`) et, avec `FFTT_REGISTRE=1` seulement, synchronisation des licenciés avec la FFTT (`fftt_registre` : résumé `Resume` + `applique`, ou `"indisponible"` sans faire échouer le reste) ; avec les identifiants FFTT, championnat par équipes (`fftt_championnat` : équipes et calendrier synchronisés comme `POST /championnat/fftt`, convoqués prévenus d'un changement, capitaines et bureau d'un calendrier publié ou modifié, puis cache rempli pour la journée : classement et calendrier de chaque équipe du club, feuilles des rencontres jouées depuis le début de la saison, la dernière phase d'abord ; `{equipes, rencontres, prevenus, feuilles}` ou `"indisponible"`) ; critérium fédéral (`fftt_criterium` : repères parcourus les jours utiles (§15), un événement `type: "criterium"` « Critérium fédéral, tour N » par tour à venir (créé une fois, à la première date du tour, lieu « Selon convocation » ; date et précisions suivent la FFTT tant qu'il est à venir, heure et lieu jamais touchés ; supprimé par le bureau, il ne revient pas), classements des tours joués mis en cache, rappel la veille du premier jour d'un tour aux joueurs du club de la saison et à leurs parents, places du club après un tour quand tous ses groupes sont saisis (ou 3 jours après, jamais au-delà de 7) à tout le club ; catégorie `championnat`, lien `/public/criterium`, une seule fois chacun (table `rappels`) ; `{divisions, evenements, notifications}` ou `"indisponible"`) ; nouvelle situation mensuelle (`fftt_points` : « Points FFTT du mois » à chaque joueur classé rattaché à un compte et à ses parents, quand ses points ont changé, catégorie `championnat`, lien `/joueur/{id}` ; rien à la première lecture ; les points ne sont pas gardés, seule une empreinte l'est, réglage `situation`) ; licences validées à la FFTT depuis la veille, annoncées au bureau (`fftt_licences`, catégorie `affiliations`, lien `/admin` ; rien à la première lecture de la saison ; seule une empreinte des n° est gardée, réglage `licences`) ; fin de l'habilitation de la FFTT dans 90, 30 puis 7 jours : rappel aux admins (catégorie `securite`, lien `/admin`). Pendant la tâche, toute réponse de la FFTT de plus de 6 h est relue. Réponse en compteurs, idempotente. `503` si `TASKS_TOKEN` absente ou de moins de 32 caractères ; `401` sinon (anti-force-brute). | — |
 
 **À quel titre un compte est prévenu** (lot 16, `qualites.py`). Un compte a souvent plusieurs rôles : le trésorier joue aussi en
 équipe 3. Chaque catégorie appartient à un ou plusieurs rôles ; sans choix précis, elle est reçue tant que l'un d'eux n'est pas
@@ -1114,9 +1191,9 @@ coupé. Un choix fait pour une catégorie ou un canal passe devant celui du rôl
 | :--- | :--- | :--- |
 | `annonces` (annonces importantes), `agenda` (mes inscriptions), `sondages` | membre du club | active |
 | `evenements` (chaque nouveau rendez-vous) | membre du club | coupée |
-| `entrainements` (séance annulée ou déplacée) | joueur ou parent, entraîneur | active |
+| `entrainements` (séance annulée ou déplacée ; visiteur, pour l'entraîneur) | joueur ou parent, entraîneur | active |
 | `championnat` (championnat et critérium), `tournois` | joueur ou parent | active |
-| `organisation` (refus, équipe à compléter, calendrier modifié) | capitaine, bureau | active |
+| `organisation` (refus, équipe à compléter, calendrier modifié, coups de main qui manquent, visiteur) | capitaine, bureau | active |
 | `affiliations` (rattachement à valider, licence validée à la FFTT) | bureau | active |
 | `materiel` (matériel signalé) | entraîneur, bureau | active |
 | `securite` (alertes du journal, §4) | administrateur | active |
@@ -1126,7 +1203,7 @@ coupé. Un choix fait pour une catégorie ou un canal passe devant celui du rôl
 Rôles : `joueur` (joueur ou parent) et `membre` pour tous ; `capitaine` d'une équipe de la saison ; `entraineur` (son rôle, ou un
 membre du bureau chargé d'un créneau) ; `bureau` ; `admin`. Les canaux suivent la même règle (§10).
 
-Sur le web, le service worker de l'app (`public/sw.js`) affiche le message `{"title", "body", "lien", "categorie", "tag"?}` et, à l'appui, passe le lien à l'app déjà ouverte ou ouvre cette adresse. Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier, rattachement validé), `/signalements` (matériel signalé), `/equipes` (équipes à compléter, calendrier), `/sondages` (nouveau sondage), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 : Léa M. », aux joueurs appelés et à l'arbitre), `/joueur/{id}` (points du mois), `/public/criterium` (critérium), `/securite` et `/admin` (alertes). L'application n'ouvre que les adresses de sa liste (`utils/push.ts`, `isSafeLink`).
+Sur le web, le service worker de l'app (`public/sw.js`) affiche le message `{"title", "body", "lien", "categorie", "tag"?}` et, à l'appui, passe le lien à l'app déjà ouverte ou ouvre cette adresse. Liens ouverts par l'appui sur une notification : `/?tab=feed&post={id}`, `/?tab=agenda&evt={id}` (dont les notifications `agenda`), `/canal/{id}` (canaux ; `/chat` pour les anciennes notifications), `/compte` (relance d'un dossier, rattachement validé), `/signalements` (matériel signalé), `/equipes` (équipes à compléter, calendrier), `/sondages` (nouveau sondage), `/entraide` (coup de main), `/reprise` (saison prochaine), `/essais` (visiteur), `/notifications`, `/seance/{id}` (séance annulée ou rétablie), `/seances` (fermeture), `/rencontre/{id}` (convocation, refus, changement, veille), `/dispos` (rappel de dispo), `/tournoi/{id}` (appel d'un match : « Table 3 : Léa M. », aux joueurs appelés et à l'arbitre), `/joueur/{id}` (points du mois), `/public/criterium` (critérium), `/securite` et `/admin` (alertes). L'application n'ouvre que les adresses de sa liste (`utils/push.ts`, `isSafeLink`).
 
 ---
 

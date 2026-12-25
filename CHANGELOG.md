@@ -2,6 +2,41 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.21.0] — Lot 17 : la vie du club, plus simple — 2026-12-25
+
+**Une migration automatique (19, ajouts seulement) ; pas de nouvel APK.** Même ordre : push (API et site), puis mise à jour de
+l'application. Une application pas encore mise à jour continue de marcher. Choix, règles à confirmer et essais :
+`docs/plan/20-plan-lot17.md`.
+
+### Au club
+- **Je viens** : avant une séance, depuis l'accueil ou la séance, pour soi et ses enfants. Le groupe voit qui sera là ; l'entraîneur et le
+  porteur de clé, combien.
+- **Qui fait quoi** : pour un jour de rencontres à domicile ou un événement, une liste de tâches où chacun s'inscrit en un geste, avec un
+  mot. Liste habituelle déjà prête, que le bureau change. Rappels la veille, et aux capitaines quand il manque du monde.
+- **Saison prochaine** : quand le bureau le demande, chacun dit s'il reprend, en loisir ou en compétition, en équipe ou pour dépanner. Le
+  bureau voit ses effectifs, relance en un geste, et note les réponses données de vive voix. Ni paiement, ni montant.
+
+### Pour les joueurs
+- **Exercices** : 28 classiques dessinés sur la table vue de dessus, coup par coup, pour un droitier ou un gaucher ; « Voir l'échange »
+  fait partir la balle. À deux, en séance ou tout seul.
+- **Programme d'une séance** : l'entraîneur choisit les exercices, leur ordre et leur durée, ou reprend le programme précédent ; le groupe le
+  voit avant de venir.
+- **Mon carnet** : notes sur son jeu et sur ses adversaires, retrouvées sur ses parties, la feuille de match, « Prévoir un match » et avant
+  une rencontre contre leur club. Rien ne quitte l'appareil ; copie dans un fichier pour changer de téléphone.
+
+### Pour le bureau
+- **Bilan de saison**, pour l'assemblée : séances et présences, tournois, rendez-vous, coups de main, covoiturages, visiteurs, licenciés et
+  championnat. Des totaux, aucun nom ; un texte à copier, sans les données de la FFTT.
+- **Viens essayer** : page ouverte sans compte, éteinte au départ, avec les créneaux, la salle et un formulaire. L'entraîneur et le bureau
+  sont prévenus ; prénom et contact sont effacés après 30 jours.
+- Suivi administratif : une fiche rappelle qui avait dit qu'il arrêtait ; il n'est plus relancé.
+
+### API
+- Nouvelles routes : `PUT /seances/{id}/venue` et `/programme`, `/entraide…`, `/reprise` et `/admin/reprise…`, `/public/essai`, `/essais…`,
+  `PUT /admin/essai`, `GET /admin/bilan`. Champs ajoutés : `viennent` et `programme` d'une séance, `entraide` d'un événement,
+  `entraide`, `a_faire.reprise` et `a_faire.essais` de `GET /accueil`.
+- Tâches du soir : `rappels_entraide`, `perimes_effaces`.
+
 ## [1.20.2] — Serveur éveillé aux heures du club, rappels à l'heure — 2026-12-25
 
 À la demande de Gabriel (mardi 17 h-21 h, jeudi 17 h-20 h). Aucune migration, rien à mettre à jour sur les téléphones, aucun frais.

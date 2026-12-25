@@ -14,6 +14,7 @@ import requests
 
 import championnat
 import criterium
+import entraide
 import entrainements as ent
 import equipes_fftt
 import journal
@@ -69,14 +70,16 @@ def soir(t: datetime) -> date:
 
 
 def quotidiennes(jour: Optional[date] = None) -> dict:
-    """Séances des 8 semaines suivantes, rappels du championnat et de l'agenda (la veille), anonymisation, messages de plus d'un
-    an, reçus et appareils, réponses FFTT de plus de 24 h, registre, équipes, critérium et points de la FFTT. Rien que des
-    compteurs : la réponse s'affiche dans le journal GitHub. `jour` : le soir des rappels, hier quand ils ont du retard."""
+    """Séances des 8 semaines suivantes, rappels (championnat, agenda, « Qui fait quoi »), anonymisation, messages de plus d'un
+    an, ce qui est périmé, reçus et appareils, réponses FFTT de plus de 24 h, registre, équipes, critérium et points de la FFTT.
+    Rien que des compteurs : la réponse s'affiche dans le journal GitHub. `jour` : le soir des rappels, hier quand ils ont du
+    retard."""
     jour = jour or ent.aujourdhui()
     journal.purger()
     with smartping.renouveler():
         return {"seances_creees": ent.generer_clubs(), **championnat.rappels(jour), "rappels_agenda": vie.rappels_agenda(jour),
-                "anonymises": vie.anonymiser(), "messages_effaces": vie.purger_messages(), **push.quotidien(),
+                "rappels_entraide": entraide.rappels(jour), "anonymises": vie.anonymiser(),
+                "messages_effaces": vie.purger_messages(), "perimes_effaces": vie.menage(), **push.quotidien(),
                 "fftt_purges": smartping.purger(), **_registre(), **equipes_fftt.quotidien(),
                 **criterium.quotidien(jour=jour), **suivi_fftt.quotidien()}
 

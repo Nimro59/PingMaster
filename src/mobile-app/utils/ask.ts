@@ -34,14 +34,14 @@ export async function shareLink(title: string, url: string) {
 
 // React Native's own clipboard: marked as leaving the core one day, but in every installed APK. expo-clipboard, a native module,
 // would need a new one.
-export async function copyText(text: string) {
+export async function copyText(text: string, dit = 'Message copié') {
   try {
     if (isWeb) await navigator.clipboard.writeText(text);
     else Clipboard.setString(text);
   } catch {
     return tell('Texte à recopier', text);
   }
-  if (Platform.OS === 'android') ToastAndroid.show('Message copié', ToastAndroid.SHORT);
+  if (Platform.OS === 'android') ToastAndroid.show(dit, ToastAndroid.SHORT);
 }
 
 // Web only: the address, ready to paste in another browser.

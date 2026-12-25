@@ -3,8 +3,10 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
-import { Btn, IconBtn } from '@/components/ui/Btn';
+import { Btn } from '@/components/ui/Btn';
+import { List, Row } from '@/components/ui/Group';
 import { Sheet } from '@/components/ui/Sheet';
+import { Stepper } from '@/components/ui/Stepper';
 import { C, gs, rad, sp, txt } from '@/constants/theme';
 import { evtOf, usePublish, type Agenda } from '@/hooks/useFeed';
 import { useSession } from '@/hooks/useSession';
@@ -39,8 +41,7 @@ export function EventSheet({ evt, onClose, onChanged }: Props) {
   const isOpen = !isOff && evt.date >= today();
   const mine = evt.ma_reponse?.statut;
   const when = evt.at ? `${dayLabel(evt.at)}${evt.heure ? ` à ${evt.heure}` : ''}` : `${evt.date} ${evt.heure}`;
-  const step = (d: number) => {
-    const n = Math.max(0, Math.min(MAX_ACC, acc + d));
+  const step = (n: number) => {
     setAcc(n);
     onAnswer('oui', n);
   };
@@ -81,12 +82,14 @@ export function EventSheet({ evt, onClose, onChanged }: Props) {
               </View>
             )}
             {isOpen && mine === 'oui' && (
-              <View style={[gs.row, s.step]}>
-                <Text style={[txt.body, gs.fill]}>Accompagnants</Text>
-                <IconBtn icon="remove" size={36} label="Un accompagnant de moins" disabled={acc === 0} onPress={() => step(-1)} />
-                <Text style={[txt.h2, txt.num, s.n]}>{acc}</Text>
-                <IconBtn icon="add" size={36} label="Un accompagnant de plus" disabled={acc >= MAX_ACC} onPress={() => step(1)} />
-              </View>
+              <Stepper
+                label="Accompagnants"
+                value={acc}
+                max={MAX_ACC}
+                less="Un accompagnant de moins"
+                more="Un accompagnant de plus"
+                onChange={step}
+              />
             )}
             {!!evt.reponses?.length && (
               <View style={s.list}>
@@ -107,6 +110,26 @@ export function EventSheet({ evt, onClose, onChanged }: Props) {
               </View>
             )}
           </View>
+        )}
+
+        {isOpen && (!!evt.entraide || isMine) && (
+          <List>
+            <Row
+              icon="hand-left-outline"
+              label="Qui fait quoi"
+              sub={
+                evt.entraide
+                  ? evt.entraide.manque
+                    ? `Il manque ${plural(evt.entraide.manque, 'personne')}`
+                    : 'Tout est pris'
+                  : 'Faire la liste : qui apporte quoi, qui installe, qui range'
+              }
+              onPress={() => {
+                onClose();
+                router.push({ pathname: '/entraide', params: { evt: String(evt.id) } });
+              }}
+            />
+          </List>
         )}
 
         {isOpen && (
@@ -139,8 +162,6 @@ const s = StyleSheet.create({
   line: { gap: sp.sm },
   rsvp: { gap: sp.md, padding: sp.md, borderRadius: rad.md, backgroundColor: C.bgMain },
   pair: { gap: sp.sm },
-  step: { gap: sp.md },
-  n: { minWidth: 28, textAlign: 'center' },
   list: { gap: sp.sm },
   rep: { gap: sp.sm },
 });

@@ -215,6 +215,7 @@ REGLES: List[Regle] = [
     Regle("ecriture", ECRITURE, None, "compte", Seau(60, 60)),
     Regle("connexion", ("POST",), re.compile(r"/auth/connexion"), "ip", Seau(40, 4), Seau(80, 8)),
     Regle("inscription", ("POST",), re.compile(r"/auth/inscription"), "ip", Seau(20, 20 / 60), Seau(30, 30 / 60)),
+    Regle("essai", ("POST",), re.compile(r"/public/essai"), "ip", Seau(5, 5 / 60), Seau(10, 10 / 60)),
     Regle("tache", ("POST",), re.compile(r"/taches/(quotidiennes|tour)"), "ip", Seau(5, 5 / 60), Seau(10, 10 / 60)),
     Regle("photos", ("POST",), re.compile(r"/photos"), "compte", Seau(60, 2)),
     Regle("import", ("POST",), re.compile(r"/admin/licencies/import|/championnat/import"), "compte", Seau(10, 1)),

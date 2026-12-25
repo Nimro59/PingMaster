@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Dossier source** | `src/mobile-app` |
 | **Technologies** | React Native 0.81 · Expo SDK 54 · Expo Router 6 · TypeScript 5.9 · Reanimated 4 |
-| **Dernière mise à jour** | 24 décembre 2026 (lot 16) |
+| **Dernière mise à jour** | 25 décembre 2026 (lot 17) |
 
 Une seule idée tient toute l'application : **la table et la balle**. Un match se lit toujours sur une table vue de
 dessus, chaque camp de son côté du filet ; la **balle dorée** veut dire « c'est à toi ». Tout le reste est calme :
@@ -29,13 +29,14 @@ l'icône de l'application, pensé pour un gymnase : contraste élevé, grandes z
 À relire avant d'ajouter ou de modifier un écran.
 
 1. **Un match = une table.** Deux camps, un score ou une place : `MatchTable`. Pas d'autre dessin pour un match mis en
-   avant ; dans une liste, une ligne simple suffit.
+   avant ; dans une liste, une ligne simple suffit. Un exercice se lit sur la même table, debout, le joueur en bas (`Schema`) :
+   ses coups en trait plein, ceux du partenaire en pointillé.
 2. **La balle = à toi de jouer.** Une seule par écran, du côté de la personne qui doit répondre ou servir. Dans une
    liste de choses à faire, c'est le point doré (`Ball`).
 3. **La couleur dit un état** : or (à faire, en direct, première place), vert (gagné, présent), rouge (perdu, absent,
    suppression), bleu clair (lien, choix actif, « toi »). Un menu, un titre ou une liste de faits reste neutre.
 4. **Pas de décor** : ni dégradé, ni icône devant un bouton de texte (sauf partager, télécharger, itinéraire, agenda,
-   appel, direct), ni étiquette en capitales, ni flèche en bout de libellé.
+   appel, e-mail, lecture, direct), ni étiquette en capitales, ni flèche en bout de libellé.
 5. **Des listes, pas des piles de cartes** : `Section` (titre) puis `List` (une carte, des lignes, un filet entre
    elles). Une carte seule est réservée à ce qui est unique sur l'écran.
 6. **Des phrases** : « Journée 7, à domicile » et non « J7 · Domicile ». Casse normale, virgules plutôt que points
@@ -122,6 +123,7 @@ coupe les déplacements.
 | `Badge`, `Dot`, `Ball` | État en un mot, point de couleur, « à toi ». |
 | `Input`, `SearchInput`, `MdpInput` | Champs ; `err` écrit l'erreur sous le champ, en rouge ; `autoFocus` attend que le panneau soit en place. |
 | `Check` | Case à cocher en toutes lettres (dossier, consentement, moments d'une dispo). |
+| `Stepper` | Un nombre, avec moins et plus (personnes d'une tâche). |
 | `Card`, `Sheet`, `Notice` | Carte, panneau du bas, message d'information ou d'erreur. |
 | `Empty`, `Loader`, `LoadState`, `pull` | Vide, chargement, erreur avec « Réessayer », tirer pour rafraîchir. |
 
@@ -134,7 +136,7 @@ coupe les déplacements.
 | Écran | Fichier | Contenu |
 | :--- | :--- | :--- |
 | Accueil | `(tabs)/index.tsx` | Dans l'ordre : « À toi de jouer » (réponses attendues), prochaine rencontre sur la table avec les réponses, entraînement du jour et salle, annonces, « Nos équipes » (place, points, goal-average), points FFTT du mois, critérium, sondages. Un bloc vide n'apparaît pas. |
-| Séances | `(tabs)/seances.tsx` | À venir et passées, par mois ; présence en un geste. |
+| Séances | `(tabs)/seances.tsx`, `seance/[id].tsx`, `seance/programme/[id].tsx` | À venir et passées, par mois ; « Je viens », puis présence en un geste. Une séance : qui vient, programme, visiteurs ; l'entraîneur choisit les exercices, leur ordre et leur durée. |
 | Équipes | `(tabs)/equipes.tsx` | Phase à jouer d'abord : mes convocations, mes disponibilités, « Préparer les équipes » (capitaines et bureau), puis chaque équipe : place, points, goal-average, prochaine rencontre. |
 | Stats | `(tabs)/stats.tsx` | Classement interne : points, progression, assiduité ; filtres. |
 | Menu | `(tabs)/menu.tsx` | Mon profil, « La vie du club », « Jouer », « Gérer le club » (selon le rôle), Réglages et aide. |
@@ -145,14 +147,19 @@ coupe les déplacements.
 | Préparer les équipes | `prevision.tsx`, `disponibles.tsx`, `doubles.tsx`, `brulage.tsx` | Équipes proposées par journée ou par joueur ; réponses de tout le club et relance ; doubles conseillés, avec la main et le style de chacun (`JeuChoix`, aussi dans Mon compte) ; équipes où chacun peut encore jouer. |
 | Fiche d'un joueur | `joueur/[id].tsx` | Points, présences, tournois, face-à-face, lien vers la fiche FFTT. |
 | Pages de la FFTT, **sans compte** | `public/…` | Joueurs, fiche d'un joueur (Points, Saison, Parties), « Prévoir un match » (`duel.tsx`), équipes, adversaire, feuille d'une rencontre, bilan individuel, bilan des doubles (`doubles.tsx`), club en chiffres, critérium. |
+| Exercices | `exercices/index.tsx`, `exercices/[cle].tsx` | Bibliothèque par thème ou « Tout seul » ; le dessin, l'échange animé, les coups racontés, plus facile et plus difficile. |
+| Mon carnet | `carnet/index.tsx`, `carnet/[id].tsx` | Mon jeu, une fiche par adversaire, copie dans un fichier. Rien ne part au serveur. |
+| Qui fait quoi | `entraide.tsx` | Les prochaines listes ; la liste habituelle, pour le bureau. Reprise dans la page d'une rencontre et d'un événement. |
+| Saison prochaine | `reprise.tsx`, `saison.tsx` | Ma réponse et celle de mes enfants ; pour le bureau, les effectifs, qui veut jouer en équipe, la relance. |
+| Viens essayer, **sans compte** | `essayer.tsx`, `essais.tsx` | Créneaux, salle et formulaire d'un visiteur ; pour l'encadrement, qui vient et l'ouverture de la page. |
 | Jeu | `scoreboard.tsx`, `tournoi.tsx`, `tournoi/[id].tsx`, `analyse.tsx` | Score en direct ; tournois internes ; analyse vidéo (web). |
 | Tenues | `tenues.tsx`, `studio.tsx` | Tenues du club et créations de l'appareil ; studio où la tenue tourne sous le doigt. |
 | Mes disponibilités | `dispos.tsx` | Une réponse par journée (`DispoTiles`), détails, toute la phase d'un coup. |
-| Bureau | `championnat.tsx`, `assiduite.tsx`, `groupes.tsx`, `dossiers.tsx`, `admin.tsx`, `securite.tsx` | Gestion. |
+| Bureau | `championnat.tsx`, `assiduite.tsx`, `groupes.tsx`, `dossiers.tsx`, `bilan.tsx`, `admin.tsx`, `securite.tsx` | Gestion ; bilan de saison. |
 | Compte | `bienvenue.tsx`, `connexion.tsx`, `inscription.tsx`, `qui.tsx`, `compte.tsx`, `mdp.tsx`, `confidentialite.tsx`, `installer.tsx`, `nouveautes.tsx` | Première page (deux portes), connexion, inscription, rattachement, profil, données personnelles, installation dessinée étape par étape, nouveautés. |
 | Adresse inconnue | `+not-found.tsx` | « Page introuvable ». |
 
-`_layout.tsx` protège les écrans du club (`Stack.Protected`) ; les pages de la FFTT, l'analyse vidéo, l'installation et
+`_layout.tsx` protège les écrans du club (`Stack.Protected`) ; les pages de la FFTT, « Viens essayer », l'analyse vidéo, l'installation et
 la confidentialité s'ouvrent sans compte et sans attendre le serveur. Une notification n'ouvre que les adresses
 permises par `utils/push.ts` (`isSafeLink`) : **y ajouter toute nouvelle destination**.
 
@@ -167,6 +174,8 @@ permises par `utils/push.ts` (`isSafeLink`) : **y ajouter toute nouvelle destina
 | `equipes/` | `MatchHero` (prochaine rencontre), `Bilan` (place, points, goal-average, bilan), `ClubTable`, `PouleTable` (règle qui départage les ex æquo), `RencontreRow`, `Reponses`, `AlertesBox`, `DispoTiles` (les quatre réponses, partout les mêmes), `DispoSheets`, `Ouvertes` (en vert, les équipes où il peut jouer ; barré, il ne peut pas ; cerné, la sienne), `BrulageViews`, `PrevisionViews`, `Doubles` (paires, chances, écart avec ce qu'annonçaient les points). |
 | `fftt/` | `FichePoints`, `FicheSaison`, `Forme` (forme, bête noire, favori, bilan par niveau), `CountBars`, `ChoixJoueur`, `Filtres` et `ScoreVD` (communs aux deux bilans), `Source`. |
 | `tournoi/` | `TournoiRow`, `Inscrits`, `AddBar`, `PoolCard`, `MatchRow`, `BracketView`, `TableauView`, `TablesView` (appel des matchs), `ScoreModal` (score sur la table), `Classement`, `PalmaresSheet`. |
+| `exercices/` | `Schema` (la table vue de dessus, le joueur en bas ; `isMini` pour une liste), `Echange` (la balle qui suit les coups), `ExerciceRow`, `SeanceSheet`. Les places se disent par rapport au joueur (`constants/exercices.ts`, `utils/echange.ts`) : le dessin d'un gaucher s'en déduit. |
+| `carnet/`, `entraide/`, `reprise/`, `essais/` | `CarnetExtrait` (rappel d'une fiche sur une autre page), `TexteSheet` ; `Taches`, `TacheSheet`, `ModeleSheet` ; `ReponseForm`, `CampagneSheet` ; `SeancePick`, `PageSheet`. |
 | `traceur/` | `Traceur.web` (calage, analyse, relecture), `Resultats`, `Echanges` (fin probable du point), `Schemas`, `Guide`. |
 | `tenue/` | `TenueSvg` (dessin), `Stage` (rotation), `Palette`. |
 | `championnat/`, `admin/`, `groupes/`, `seance/`, `criterium/` | Onglets et panneaux de gestion ; `Changes` (aperçu d'un calendrier) sert à la synchronisation et à l'import. |
@@ -183,10 +192,11 @@ src/mobile-app/
 ├── app/            Écrans (routage par fichiers Expo Router)
 ├── components/     ui/ (briques), puis un dossier par domaine
 ├── constants/      theme.ts (jetons), config.ts (adresse de l'API), nouveautes.ts (« Quoi de neuf »), emojis.ts,
-│                   installation.ts (étapes de la page /installer, de l'affiche et du guide)
+│                   installation.ts (étapes de la page /installer, de l'affiche et du guide), exercices.ts (bibliothèque)
 ├── hooks/          Logique et appels au serveur (useApi, useSession, useAccueil, useEquipes, useConversation, usePrives…)
 ├── types/          Types partagés, alignés sur l'API
-└── utils/          Formats (fmt.ts), liens et emojis d'un message (texte.ts), brouillons et envois en attente (envois.ts), vibration, jeton de session, rôles, confirmations, notifications, fichiers,
+└── utils/          Formats (fmt.ts), liens et emojis d'un message (texte.ts), brouillons et envois en attente (envois.ts), carnet (carnet.ts),
+                    tracé d'un exercice (echange.ts), vibration, jeton de session, rôles, confirmations, notifications, fichiers,
                     agenda, moteur de l'analyse vidéo (traceur/)
 ```
 
@@ -195,7 +205,7 @@ src/mobile-app/
 * Une page qui se rafraîchit seule passe par `usePoll` : il s'arrête dès qu'elle n'est plus au premier plan, pour ne rien
   demander, ni marquer lu, dans la poche de quelqu'un.
 * TypeScript strict, aucun `any` nouveau, pas de commentaire évident.
-* Une dépendance native impose un nouvel APK : la signaler. Les lots 14 à 16 n'en ajoutent aucune (`expo-font`,
+* Une dépendance native impose un nouvel APK : la signaler. Les lots 14 à 17 n'en ajoutent aucune (`expo-font`,
   `react-native-gesture-handler` et le presse-papiers sont déjà dans l'APK 1.2.0).
 
 ---

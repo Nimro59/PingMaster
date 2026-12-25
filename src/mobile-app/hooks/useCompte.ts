@@ -1,6 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { api, errMsg } from '@/hooks/useApi';
+import { clearCarnet } from '@/hooks/useCarnet';
 import { byName, usePlayers } from '@/hooks/usePlayers';
 import { useSession } from '@/hooks/useSession';
 import { useRefresh } from '@/hooks/useStats';
@@ -25,7 +26,7 @@ function useMoiFocus() {
 }
 
 export function useCompte() {
-  const { setMoi, refresh, logoutWith } = useSession();
+  const { moi, setMoi, refresh, logoutWith } = useSession();
   const ident = useSubmit();
   const contact = useSubmit();
   const del = useSubmit();
@@ -71,7 +72,9 @@ export function useCompte() {
     const isOk = await del.run(async () => {
       await api.del('/moi', { mdp });
     });
-    if (isOk) await logoutWith('Ton compte a été supprimé.');
+    if (!isOk) return;
+    if (moi) await clearCarnet(moi.id);
+    await logoutWith('Ton compte a été supprimé.');
   };
 
   return { ident, saveName, contact, saveContact, busy, unlink, del, remove, isRefresh, reload };

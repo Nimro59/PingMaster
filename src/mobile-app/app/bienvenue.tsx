@@ -8,6 +8,7 @@ import { Screen } from '@/components/ui/Screen';
 import { CLUB } from '@/constants/config';
 import { rad, sp, txt } from '@/constants/theme';
 import { useMajPrete } from '@/hooks/useMaj';
+import { useEssaiPage } from '@/hooks/useEssais';
 import { useSession } from '@/hooks/useSession';
 
 const LOGO = require('@/assets/icon.png');
@@ -17,6 +18,12 @@ export default function Bienvenue() {
   const router = useRouter();
   const { notice } = useSession();
   const { isPrete, restart } = useMajPrete();
+  const { data: essai, run } = useEssaiPage();
+
+  // Shown once the server has answered, and only if the club has opened the page.
+  useEffect(() => {
+    run(true);
+  }, [run]);
 
   // Nothing is typed here: the new version can take over at once.
   useEffect(() => {
@@ -52,6 +59,13 @@ export default function Bienvenue() {
           </Text>
           <Btn label="J’ai déjà un compte" size="lg" variant="secondary" onPress={() => router.push('/connexion')} style={s.second} />
         </View>
+
+        {!!essai?.ouvert && (
+          <View style={s.doors}>
+            <Btn label="Viens essayer" size="lg" variant="secondary" onPress={() => router.push('/essayer')} />
+            <Text style={[txt.sub, txt.para, s.center]}>Pas encore au club ? Choisis une séance, sans compte.</Text>
+          </View>
+        )}
 
         <View style={s.fftt}>
           <Text style={[txt.sub, s.center]}>Sans compte, tu peux voir le club à la FFTT :</Text>

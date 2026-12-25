@@ -1,23 +1,27 @@
-"""Séances d'entraînement : liste, détail, pointage « Je suis là », absences prévenues, vue entraîneur (corrections,
-notes, annulation), séances ponctuelles, statistiques de présence et export CSV.
+"""Séances d'entraînement : liste, détail, « je viens » avant la séance, pointage « Je suis là », absences prévenues, vue
+entraîneur (programme, corrections, notes, annulation), séances ponctuelles, statistiques de présence et export CSV.
 
 Motifs d'absence (blessure, maladie...) : données de santé, visibles seulement de l'encadrement et des comptes
-rattachés au joueur. Les membres voient les prénoms des présents des séances de leurs groupes, jamais les absences.
+rattachés au joueur. Les membres voient les prénoms de ceux qui viennent et des présents, aux séances de leurs groupes,
+jamais les absences.
 """
 import csv
 import datetime as dt
 import io
+import json
 from collections import Counter, defaultdict
 from typing import Annotated, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StrictBool, StringConstraints
 
 import entrainements as ent
 import push
 from comptes import joueurs_rattaches, regard
 from database import get_db_connection, insert, one, rows
+from fftt import cle
+from routers.essais import de_la_seance
 from routers.groupes import Heure, Lieu
 from securite import a_le_role, exiger, utilisateur_courant
 
@@ -36,6 +40,23 @@ class PointageModel(BaseModel):
     statut: Literal["present", "absent_prevenu", "absent", "blesse"] = "present"
     motif: Optional[Literal["blessure", "malade", "ecole_travail", "indisponible", "autre"]] = None
     motif_texte: Optional[str] = Field(default=None, max_length=200)
+
+
+class VenueModel(BaseModel):
+    joueur_id: int
+    vient: StrictBool
+
+
+class ExerciceModel(BaseModel):
+    """cle : exercice de l'application (constants/exercices.ts) ; sans cle, une activité écrite par l'entraîneur. Le nom est
+    gardé avec : une application qui ne connaît pas encore cet exercice sait l'afficher."""
+    cle: Optional[Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{2,40}$")]] = None
+    nom: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    minutes: int = Field(ge=1, le=120)
+
+
+class ProgrammeModel(BaseModel):
+    exercices: List[ExerciceModel] = Field(max_length=15)
 
 
 class SeanceModel(BaseModel):
@@ -77,6 +98,18 @@ def _public(s: dict) -> dict:
     return {**{k: s[k] for k in CHAMPS}, "ouvre": f[0].isoformat() if f else None, "ferme": f[1].isoformat() if f else None}
 
 
+def _programme(s: dict) -> List[dict]:
+    return json.loads(s["programme"]) if s["programme"] else []
+
+
+def _precedent(cursor, s: dict) -> Optional[dict]:
+    """Dernier programme du même groupe avant cette séance, à reprendre d'un geste."""
+    cursor.execute("""SELECT date, programme FROM seances WHERE club_id = ? AND programme IS NOT NULL AND date < ?
+        AND COALESCE(groupe_id, 0) = ? ORDER BY date DESC, id DESC LIMIT 1""", (s["club_id"], s["date"], s["groupe_id"] or 0))
+    p = one(cursor)
+    return p and {"date": p["date"], "exercices": _programme(p)}
+
+
 def _nom(s: dict) -> str:
     return s["titre"] or s["groupe"] or "Entraînement"
 
@@ -86,15 +119,22 @@ def _a_venir(s: dict, t: dt.datetime) -> bool:
     return d > t if d else s["date"] >= t.date().isoformat()
 
 
-def _mes(proches: Dict[int, dict], concernes, lignes: Dict[int, dict]) -> List[dict]:
-    """Pointages des joueurs du compte (soi, ses enfants) ; statut null = pas encore de réponse."""
+def _mes(proches: Dict[int, dict], concernes, lignes: Dict[int, dict], viennent: Dict[int, dict]) -> List[dict]:
+    """Pointages des joueurs du compte (soi, ses enfants) ; statut null = pas encore de réponse, ou seulement « je viens »."""
     res = []
     for jid in sorted(concernes, key=lambda j: (proches[j]["prenom"].lower(), j)):
         p = lignes.get(jid) or {}
         res.append({"joueur_id": jid, "prenom": proches[jid]["prenom"], "nom": proches[jid]["nom"],
                     "statut": p.get("statut"), "motif": p.get("motif"), "motif_texte": p.get("motif_texte"),
-                    "par_encadrement": bool(p.get("par_encadrement"))})
+                    "par_encadrement": bool(p.get("par_encadrement")), "vient": jid in viennent})
     return res
+
+
+def _prenoms(joueurs: List[dict]) -> List[str]:
+    """Prénoms, avec l'initiale du nom quand deux joueurs ont le même."""
+    joueurs = sorted(joueurs, key=lambda p: (cle(p["prenom"]), cle(p["nom"])))
+    doublons = Counter(p["prenom"].lower() for p in joueurs)
+    return [push.nom_court(p["prenom"], p["nom"]) if doublons[p["prenom"].lower()] > 1 else p["prenom"] for p in joueurs]
 
 
 def _proches(cursor, u: dict) -> Dict[int, dict]:
@@ -138,6 +178,7 @@ def lire_seances(du: Optional[dt.date] = None, au: Optional[dt.date] = None, u: 
             lignes[p["seance_id"]][p["joueur_id"]] = p
         groupes = ent.membres(cursor, u["club_id"])
         proches = _proches(cursor, u)
+        venues = ent.viennent(cursor, u["club_id"], du.isoformat(), au.isoformat())
     finally:
         conn.close()
     res = []
@@ -148,7 +189,9 @@ def lire_seances(du: Optional[dt.date] = None, au: Optional[dt.date] = None, u: 
         if not (encadrant or concernes):
             continue
         statuts = Counter(p["statut"] for p in faites.values())
-        item = {**_public(s), "mes": _mes(proches, concernes, faites), "nb_presents": statuts["present"]}
+        viennent = venues.get(s["id"], {})
+        item = {**_public(s), "mes": _mes(proches, concernes, faites, viennent), "nb_presents": statuts["present"],
+                "viennent": _prenoms(list(viennent.values())), "programme": [e["nom"] for e in _programme(s)]}
         if encadrant:
             item |= {"nb_prevenus": statuts["absent_prevenu"] + statuts["blesse"], "nb_attendus": len(attendus | set(faites))}
         res.append(item)
@@ -157,8 +200,8 @@ def lire_seances(du: Optional[dt.date] = None, au: Optional[dt.date] = None, u: 
 
 @router.get("/seances/{seance_id}")
 def lire_seance(seance_id: int, u: dict = Depends(utilisateur_courant)):
-    """Membre : ses pointages et les prénoms des présents. Encadrement : tout l'effectif (joueurs du groupe et joueurs
-    pointés), motifs et notes."""
+    """Membre : ses pointages, les prénoms de ceux qui viennent et des présents. Encadrement : tout l'effectif (joueurs du
+    groupe, pointés, ou qui ont dit venir), motifs et notes, visiteurs qui viennent essayer."""
     encadrant = a_le_role(u, "entraineur")
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -172,29 +215,28 @@ def lire_seance(seance_id: int, u: dict = Depends(utilisateur_courant)):
         concernes = _concernes(s, proches, attendus, lignes)
         if not (encadrant or concernes):
             raise HTTPException(status_code=404, detail="Séance introuvable.")
+        viennent = ent.viennent(cursor, u["club_id"], s["date"], s["date"]).get(seance_id, {})
         joueurs = {}
-        if encadrant and attendus | set(lignes):
-            ids = attendus | set(lignes)
+        ids = attendus | set(lignes) | set(viennent)
+        if encadrant and ids:
             cursor.execute(f"SELECT id, prenom, nom, categorie FROM joueurs WHERE id IN ({', '.join('?' * len(ids))})",
                            tuple(ids))
             joueurs = {j["id"]: j for j in rows(cursor)}
+        visiteurs, precedent = (de_la_seance(cursor, seance_id), _precedent(cursor, s)) if encadrant else ([], None)
     finally:
         conn.close()
-    item = {**_public(s), "mes": _mes(proches, concernes, lignes)}
+    item = {**_public(s), "mes": _mes(proches, concernes, lignes, viennent), "viennent": _prenoms(list(viennent.values())),
+            "programme": _programme(s)}
     if encadrant:
-        item["notes"] = s["notes"]
+        item |= {"notes": s["notes"], "visiteurs": visiteurs, "precedent": precedent}
         item["effectif"] = sorted(({
             "joueur_id": jid, "prenom": j["prenom"], "nom": j["nom"], "categorie": j["categorie"],
             "attendu": jid in attendus, "statut": lignes.get(jid, {}).get("statut"),
             "motif": lignes.get(jid, {}).get("motif"), "motif_texte": lignes.get(jid, {}).get("motif_texte"),
-            "par_encadrement": bool(lignes.get(jid, {}).get("par_encadrement")),
+            "par_encadrement": bool(lignes.get(jid, {}).get("par_encadrement")), "vient": jid in viennent,
         } for jid, j in joueurs.items()), key=lambda x: (x["nom"].lower(), x["prenom"].lower(), x["joueur_id"]))
     else:
-        presents = sorted((p for p in lignes.values() if p["statut"] == "present"),
-                          key=lambda p: (p["prenom"].lower(), p["nom"].lower()))
-        doublons = Counter(p["prenom"].lower() for p in presents)
-        item["presents"] = [push.nom_court(p["prenom"], p["nom"]) if doublons[p["prenom"].lower()] > 1
-                            else p["prenom"] for p in presents]
+        item["presents"] = _prenoms([p for p in lignes.values() if p["statut"] == "present"])
     return item
 
 
@@ -208,6 +250,63 @@ def _normaliser(data: PointageModel):
     if statut in ("present", "absent"):
         motif = None
     return statut, motif, texte if motif == "autre" else None
+
+
+def _de_son_groupe(cursor, s: dict, joueur_id: int):
+    if s["groupe_id"]:
+        cursor.execute("SELECT depuis FROM joueur_groupes WHERE joueur_id = ? AND groupe_id = ?", (joueur_id, s["groupe_id"]))
+        r = cursor.fetchone()
+        if not r or r[0] > s["date"]:
+            raise HTTPException(status_code=403, detail="Cette séance n'est pas celle de son groupe.")
+
+
+@router.put("/seances/{seance_id}/venue")
+def annoncer_venue(seance_id: int, data: VenueModel, u: dict = Depends(utilisateur_courant)):
+    """« Je viens », avant le début, pour soi et ses enfants rattachés : remplace une absence prévenue. Ce n'est pas un
+    pointage : « Je suis là » se dit toujours sur place."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        s = _seance(cursor, seance_id, u["club_id"])
+        if data.joueur_id not in _proches(cursor, u):
+            raise HTTPException(status_code=403, detail="Tu ne peux répondre que pour toi ou tes enfants rattachés.")
+        if s["statut"] == "annulee":
+            raise HTTPException(status_code=409, detail="Séance annulée.")
+        d = ent.debut(s)
+        if not d or ent.maintenant() >= d:
+            raise HTTPException(status_code=403, detail="La séance a commencé : utilise « Je suis là ».")
+        _de_son_groupe(cursor, s, data.joueur_id)
+        cursor.execute("DELETE FROM venues WHERE seance_id = ? AND joueur_id = ?", (seance_id, data.joueur_id))
+        if data.vient:
+            cursor.execute("SELECT par_encadrement FROM presences WHERE seance_id = ? AND joueur_id = ?",
+                           (seance_id, data.joueur_id))
+            r = cursor.fetchone()
+            if r and r[0]:
+                raise HTTPException(status_code=409, detail="Ce pointage a déjà été corrigé par l'encadrement.")
+            cursor.execute("DELETE FROM presences WHERE seance_id = ? AND joueur_id = ? AND statut <> 'present'",
+                           (seance_id, data.joueur_id))
+            cursor.execute("INSERT INTO venues (seance_id, joueur_id, le) VALUES (?, ?, ?)",
+                           (seance_id, data.joueur_id, push.horodatage()))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"seance_id": seance_id, **data.model_dump()}
+
+
+@router.put("/seances/{seance_id}/programme")
+def preparer(seance_id: int, data: ProgrammeModel, u: dict = Depends(exiger("entraineur"))):
+    """Ce qu'on y fera, dans l'ordre, vu du groupe ; une liste vide l'efface. Sans notification."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        s = _seance(cursor, seance_id, u["club_id"])
+        exercices = [e.model_dump() for e in data.exercices]
+        cursor.execute("UPDATE seances SET programme = ? WHERE id = ?",
+                       (json.dumps(exercices, ensure_ascii=False) if exercices else None, s["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"seance_id": seance_id, "programme": exercices}
 
 
 @router.post("/seances/{seance_id}/presences")
@@ -233,12 +332,7 @@ def pointer(seance_id: int, data: PointageModel, u: dict = Depends(utilisateur_c
                        (seance_id, data.joueur_id))
         existe = cursor.fetchone()
         if not encadrant:
-            if s["groupe_id"]:
-                cursor.execute("SELECT depuis FROM joueur_groupes WHERE joueur_id = ? AND groupe_id = ?",
-                               (data.joueur_id, s["groupe_id"]))
-                r = cursor.fetchone()
-                if not r or r[0] > s["date"]:
-                    raise HTTPException(status_code=403, detail="Cette séance n'est pas celle de son groupe.")
+            _de_son_groupe(cursor, s, data.joueur_id)
             if existe and existe[0]:
                 raise HTTPException(status_code=409, detail="Ce pointage a déjà été corrigé par l'encadrement.")
             if statut == "absent":
@@ -262,6 +356,7 @@ def pointer(seance_id: int, data: PointageModel, u: dict = Depends(utilisateur_c
             "pointe_par = excluded.pointe_par, par_encadrement = excluded.par_encadrement, pointe_le = excluded.pointe_le",
             (u["club_id"], seance_id, data.joueur_id, s["date"], statut, motif, texte, u["id"], int(encadrant),
              push.horodatage()))
+        cursor.execute("DELETE FROM venues WHERE seance_id = ? AND joueur_id = ?", (seance_id, data.joueur_id))
         conn.commit()
     finally:
         conn.close()
@@ -404,7 +499,8 @@ def supprimer_seance(seance_id: int, u: dict = Depends(exiger("entraineur"))):
         s = _seance(cursor, seance_id, u["club_id"])
         if s["creneau_id"] is not None:
             raise HTTPException(status_code=409, detail="Séance d'un créneau : annule-la plutôt.")
-        cursor.execute("DELETE FROM presences WHERE seance_id = ?", (seance_id,))
+        for table in ("presences", "venues"):
+            cursor.execute(f"DELETE FROM {table} WHERE seance_id = ?", (seance_id,))
         cursor.execute("DELETE FROM seances WHERE id = ?", (seance_id,))
         conn.commit()
     finally:

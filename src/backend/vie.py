@@ -1,5 +1,5 @@
 """Tâches quotidiennes du lot 7 : rappel la veille des événements où l'on vient, anonymisation des joueurs inactifs ;
-messages privés (lot 14), discussions des matchs (lot 15) et groupes (lot 16) effacés après un an.
+messages privés (lot 14), discussions des matchs (lot 15) et groupes (lot 16) effacés après un an ; ménage du lot 17.
 
 Anonymisation (RGPD, décision de Gabriel du 09/11/2026) : une fiche sans licence depuis 3 saisons est anonymisée, jamais
 supprimée (présences, compositions et résultats de tournoi y font référence). La saison de la désactivation compte :
@@ -17,10 +17,11 @@ from fftt import saison_de
 
 SAISONS = 3
 GARDE_MESSAGES = timedelta(days=365)
+GARDE_ESSAIS = timedelta(days=30)
 ANONYME = ("Ancien", "Licencié")
 # Ce qui ne sert qu'à la personne : effacé ; présences, compositions, tournois et passagers restent, anonymes
 EFFACES = ("points_historique", "utilisateur_joueurs", "joueur_groupes", "officiels", "droit_image", "dossiers",
-           "disponibilites")
+           "disponibilites", "venues", "reprises", "entraide_inscrits")
 
 
 def rappels_agenda(jour: Optional[date] = None) -> int:
@@ -41,8 +42,8 @@ def rappels_agenda(jour: Optional[date] = None) -> int:
                 continue
             conn.commit()
             q = push.quand(date.fromisoformat(demain), e["heure"], e["lieu"])
-            push.diffuser(e["club_id"] or 1, "agenda", f"{ent.dit(date.fromisoformat(demain))} : {e['titre']}", q[0].upper() + q[1:],
-                          f"/?tab=agenda&evt={e['id']}", comptes, (), f"evt-{e['id']}")
+            push.diffuser(e["club_id"] or 1, "agenda", f"{ent.dit(date.fromisoformat(demain))} : {e['titre']}",
+                          q[0].upper() + q[1:], f"/?tab=agenda&evt={e['id']}", comptes, (), f"evt-{e['id']}")
             envoyes += 1
         conn.commit()
     finally:
@@ -59,6 +60,31 @@ def purger_messages(jour: Optional[date] = None) -> int:
         n = canaux.effacer_messages(conn.cursor(), "date < ? AND canal_id IN (SELECT id FROM canaux WHERE membre1_id IS NOT NULL "
                                                    "OR code LIKE ? OR code LIKE ? OR code LIKE ?)",
                                     (limite, "match:%", "journee:%", "salon:%"))
+        conn.commit()
+    finally:
+        conn.close()
+    return n
+
+
+def menage(jour: Optional[date] = None) -> int:
+    """Ce qui ne sert plus : réponses pour une saison passée ; prénom, contact et mot des visiteurs après 30 jours (leur nombre
+    sert au bilan de la saison) ; visites et coups de main d'avant la saison dernière."""
+    jour = jour or ent.aujourdhui()
+    saison, avant = saison_de(jour), f"{saison_de(jour) - 1}-07-01"
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        n = 0
+        for requete, valeur in (
+                ("DELETE FROM reprises WHERE saison < ?", f"{saison}-{saison + 1}"),
+                ("DELETE FROM reprise_campagnes WHERE saison < ?", f"{saison}-{saison + 1}"),
+                ("UPDATE essais SET prenom = '', contact = NULL, mot = NULL WHERE prenom <> '' AND date < ?",
+                 (jour - GARDE_ESSAIS).isoformat()),
+                ("DELETE FROM essais WHERE date < ?", avant),
+                ("DELETE FROM entraide_inscrits WHERE tache_id IN (SELECT id FROM entraide_taches WHERE jour < ?)", avant),
+                ("DELETE FROM entraide_taches WHERE jour < ?", avant)):
+            cursor.execute(requete, (valeur,))
+            n += cursor.rowcount
         conn.commit()
     finally:
         conn.close()

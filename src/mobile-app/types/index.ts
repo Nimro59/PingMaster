@@ -665,7 +665,99 @@ export type Evenement = {
   attendus?: number;
   venants?: string[];
   reponses?: Reponse[];
+  entraide?: { taches: number; manque: number } | null; // its « Qui fait quoi » list, when it has one
 };
+
+export type Inscrit = { id: number; nom: string; mot: string | null; moi: boolean };
+
+// cle: « t12 », or « m3 » while nobody has touched this line of the club's usual list for that day.
+export type Tache = { cle: string; libelle: string; places: number; inscrits: Inscrit[] };
+
+export type ListeJour = {
+  jour: string;
+  rencontres: { id: number; equipe: string; adversaire: string; heure: string | null }[];
+  gerer: boolean;
+  taches: Tache[];
+};
+
+export type ListeEvt = { id: number; titre: string; date: string; heure: string; lieu: string; gerer: boolean; taches: Tache[] };
+
+export type ModeleTache = { id?: number; libelle: string; places: number };
+
+// modele: the usual list, bureau only.
+export type Entraide = { jours: ListeJour[]; evenements: ListeEvt[]; modele: ModeleTache[] | null };
+
+export type RepriseChoix = 'oui' | 'hesite' | 'non';
+export type RepriseLicence = 'competition' | 'loisir';
+// toujours: every match day; parfois: when someone is missing.
+export type RepriseEquipe = 'toujours' | 'parfois' | 'non';
+export type RepriseForm = { choix: RepriseChoix; licence: RepriseLicence | null; equipe: RepriseEquipe | null; mot: string | null; le?: string };
+export type RepriseCampagne = { saison: string; mot: string | null; fin: string; ouverte_le: string; ouverte: boolean };
+export type RepriseJoueur = {
+  joueur_id: number;
+  prenom: string;
+  nom: string;
+  type_licence: TypeLicence | null;
+  repondre: boolean;
+  reponse: RepriseForm | null;
+};
+export type Reprise = { campagne: RepriseCampagne | null; joueurs: RepriseJoueur[] };
+export type RepriseLigne = Omit<RepriseJoueur, 'repondre'> & { categorie: string | null; comptes: number; mineur: boolean; points: number | null };
+export type RepriseResume = Record<'oui' | 'hesite' | 'non' | 'sans' | 'competition' | 'loisir' | 'toujours' | 'parfois', number>;
+// maj: date of the FFTT points.
+export type RepriseBilan = { campagne: RepriseCampagne | null; saison: string; resume: RepriseResume | null; joueurs: RepriseLigne[]; maj: string | null };
+
+// Season review for the general assembly: totals only. licencies: null for a past season.
+export type BilanSeances = { seances: number; presences: number; moyenne: number | null };
+export type BilanEquipeSaison = Bilan & { id: number; nom: string; division: string | null; fftt: RangFFTT | null };
+export type BilanSaison = {
+  saison: string;
+  saisons: string[];
+  club: string;
+  au: string;
+  maj: string | null;
+  licencies: { total: number; competition: number; loisir: number; jeunes: number; hommes: number; femmes: number } | null;
+  entrainements: BilanSeances & {
+    joueurs: number;
+    pourcentage: number | null;
+    mois: (TauxPeriode & { mois: string })[];
+    groupes: (BilanSeances & { nom: string })[];
+  };
+  championnat: { phase: number; equipes: BilanEquipeSaison[] }[];
+  vie: Record<'tournois' | 'participants' | 'evenements' | 'venus' | 'coups_de_main' | 'trajets' | 'passagers' | 'visiteurs', number>;
+};
+
+export type EssaiAge = 'enfant' | 'ado' | 'adulte';
+export type EssaiStatut = 'annonce' | 'venu' | 'absent';
+export type EssaiReglage = { ouvert: boolean; texte: string | null; contact: string | null };
+export type EssaiSeance = { id: number; date: string; heure_debut: string; heure_fin: string | null; lieu: string | null; nom: string | null };
+export type EssaiCreneau = { jour: number; heure_debut: string; heure_fin: string; lieu: string | null; nom: string };
+// Closed page: only the name of the club.
+export type EssaiPage = {
+  ouvert: boolean;
+  club: { nom: string; ville?: string | null; salle_nom?: string | null; salle_adresse?: string | null };
+  texte?: string | null;
+  contact?: string | null;
+  creneaux?: EssaiCreneau[];
+  seances?: EssaiSeance[];
+};
+export type EssaiForm = { seance_id: number; prenom: string; age: EssaiAge; contact: string | null; mot: string | null };
+export type EssaiRecu = { date: string; heure: string };
+export type EssaiVisite = {
+  id: number;
+  seance_id: number | null;
+  date: string;
+  heure: string | null;
+  prenom: string;
+  age: EssaiAge;
+  contact: string | null;
+  mot: string | null;
+  statut: EssaiStatut;
+  seance: string | null;
+  annulee: boolean;
+  passee: boolean;
+};
+export type Essais = EssaiReglage & { visites: EssaiVisite[] };
 
 export type Statut = 'inscription' | 'poules' | 'tableau' | 'termine';
 
@@ -972,6 +1064,7 @@ export type MonPointage = {
   motif: Motif | null;
   motif_texte: string | null;
   par_encadrement: boolean;
+  vient?: boolean; // « je viens », said before the session
 };
 
 export type SeanceBase = {
@@ -989,17 +1082,29 @@ export type SeanceBase = {
   ouvre: string | null;
   ferme: string | null;
   mes: MonPointage[];
+  viennent?: string[]; // first names of those who said so and are not checked in yet
 };
 
-// nb_prevenus and nb_attendus: coaches only.
-export type Seance = SeanceBase & { nb_presents: number; nb_prevenus?: number; nb_attendus?: number };
+// One line of a session's programme: a drill of the app (cle), or what the coach wrote. nom: shown even by an app that does not
+// know the drill yet.
+export type LigneProgramme = { cle: string | null; nom: string; minutes: number };
+
+// nb_prevenus and nb_attendus: coaches only. programme: the names, in order.
+export type Seance = SeanceBase & { nb_presents: number; nb_prevenus?: number; nb_attendus?: number; programme?: string[] };
 
 export type Seances = { seances: Seance[]; inscrit: boolean };
 
 export type Effectif = MonPointage & { categorie: string | null; attendu: boolean };
 
 // presents (first names): members; notes and effectif: coaches.
-export type SeanceDetail = SeanceBase & { presents?: string[]; notes?: string | null; effectif?: Effectif[] };
+export type SeanceDetail = SeanceBase & {
+  presents?: string[];
+  notes?: string | null;
+  effectif?: Effectif[];
+  visiteurs?: Pick<EssaiVisite, 'id' | 'prenom' | 'age' | 'mot' | 'statut'>[];
+  programme?: LigneProgramme[];
+  precedent?: { date: string; exercices: LigneProgramme[] } | null; // last programme of the same group, coaches only
+};
 
 export type Creneau = {
   id: number;
@@ -1481,11 +1586,15 @@ export type Accueil = {
     sondages: number;
     signalements: number;
     jeu: number;
+    reprise?: number;
+    essais?: number;
   };
   convocation: Convocation | null;
   rencontre: MaRencontre | null;
   non_lus: { annonces: number; messages: number; matchs?: number };
-  salle: { etat: SalleEtat | null; annoncer: boolean };
+  salle: { etat: SalleEtat | null; annoncer: boolean; viennent?: number };
+  // The next list where someone is missing: a home day of one of my teams, or an event I come to.
+  entraide?: { jour: string; manque: number; rencontre_id?: number; evenement_id?: number; titre?: string } | null;
   criterium: CritAccueil | null;
   points?: MesPoints[];
   equipes: EquipeAccueil[];
@@ -1530,6 +1639,7 @@ export type DossierLigne = Image & {
   mineur: boolean;
   type_licence: TypeLicence | null;
   comptes: number;
+  reprise?: RepriseChoix | null; // what he had said before the season
   dossier: DossierEtat | null;
 };
 
