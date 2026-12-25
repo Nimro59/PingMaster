@@ -24,7 +24,8 @@ EFFACES = ("points_historique", "utilisateur_joueurs", "joueur_groupes", "offici
 
 
 def rappels_agenda(jour: Optional[date] = None) -> int:
-    """La veille d'un événement « réponse demandée », rappel (catégorie « agenda ») à ceux qui viennent."""
+    """La veille d'un événement « réponse demandée », rappel (catégorie « agenda ») à ceux qui viennent. `jour` : le soir
+    concerné, hier si la tâche a du retard."""
     jour = jour or ent.aujourdhui()
     demain = (jour + timedelta(days=1)).isoformat()
     envoyes = 0
@@ -36,11 +37,11 @@ def rappels_agenda(jour: Optional[date] = None) -> int:
         for e in rows(cursor):
             cursor.execute("SELECT utilisateur_id FROM reponses_evenement WHERE evenement_id = ? AND statut = 'oui'", (e["id"],))
             comptes = [r[0] for r in cursor.fetchall()]
-            if not comptes or not _marquer(cursor, f"evt-veille:{e['id']}"):
+            if not comptes or ent.passe(demain, e["heure"]) or not _marquer(cursor, f"evt-veille:{e['id']}"):
                 continue
             conn.commit()
             q = push.quand(date.fromisoformat(demain), e["heure"], e["lieu"])
-            push.diffuser(e["club_id"] or 1, "agenda", f"Demain : {e['titre']}", q[0].upper() + q[1:],
+            push.diffuser(e["club_id"] or 1, "agenda", f"{ent.dit(date.fromisoformat(demain))} : {e['titre']}", q[0].upper() + q[1:],
                           f"/?tab=agenda&evt={e['id']}", comptes, (), f"evt-{e['id']}")
             envoyes += 1
         conn.commit()

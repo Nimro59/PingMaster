@@ -2,6 +2,22 @@
 
 Format : une entrée par lot du plan `docs/plan/02-specs-jso-tt.md`. Versions : API (`api.py`) et application (`app.json`).
 
+## [1.20.2] — Serveur éveillé aux heures du club, rappels à l'heure — 2026-12-25
+
+À la demande de Gabriel (mardi 17 h-21 h, jeudi 17 h-20 h). Aucune migration, rien à mettre à jour sur les téléphones, aucun frais.
+
+- Les jours d'entraînement, l'API réveillée une fois le reste jusqu'à la fin des séances : plus d'attente d'une minute à l'ouverture.
+- Le workflow « Réveil et tâches du jour » la réveille huit fois par jour. Lancé à la main (Actions → Run workflow), il la garde
+  éveillée le temps voulu : tournoi, assemblée, soirée de championnat.
+
+### Corrigé
+- GitHub lançait la tâche du soir avec 3 à 20 heures de retard : des rappels de la veille perdus, d'autres envoyés la nuit. L'API la
+  lance maintenant elle-même à 18 h 07 quand elle est éveillée, sinon au réveil suivant, toujours entre 8 h et 22 h. Un rappel de la
+  veille qui a du retard part le matin même (« Aujourd'hui : … »), sauf si le rendez-vous a commencé.
+
+### API
+- Nouvelle route : `POST /taches/tour` (en-tête `X-Tasks-Token`, `minutes` facultatif). `POST /taches/quotidiennes` ne change pas.
+
 ## [1.20.1] — Doubles conseillés : la main et le style, simple repère — 2026-12-24
 
 À la demande de Gabriel. Aucune migration, pas de nouvel APK ; le calcul ne change pas.

@@ -563,12 +563,13 @@ def _rappel_equipes(conn, rencontres: Sequence[dict]) -> int:
     return 1
 
 
-def rappels() -> dict:
-    """Tâche quotidienne : dispos à donner à J-7 (puis J-3) aux joueurs du championnat qui n'ont pas répondu pour la
-    journée ; à J-2, équipes à compléter, au bureau et à leurs capitaines ; la veille, rappel aux convoqués et au capitaine."""
+def rappels(jour: Optional[date] = None) -> dict:
+    """Tâches du soir : dispos à donner à J-7 (puis J-3) aux joueurs du championnat qui n'ont pas répondu pour la journée ; à
+    J-2, équipes à compléter, au bureau et à leurs capitaines ; la veille, rappel aux convoqués et au capitaine. `jour` : le
+    soir concerné, hier si la tâche a du retard (le rappel de la veille part alors le matin même)."""
     import prevision  # qui importe ce module
     envoyes = {"rappels_dispos": 0, "rappels_equipes": 0, "rappels_veille": 0}
-    jour = ent.aujourdhui()
+    jour = jour or ent.aujourdhui()
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -601,7 +602,7 @@ def rappels() -> dict:
                 envoyes["rappels_equipes"] += _rappel_equipes(conn, siennes)
         demain = (jour + timedelta(days=1)).isoformat()
         for r in prochaines:
-            if r["date"] != demain or not r["compo_publiee_le"] or r["issue"] in ISSUES:
+            if r["date"] != demain or not r["compo_publiee_le"] or r["issue"] in ISSUES or ent.passe(r["date"], r["heure"]):
                 continue
             if not _marquer(cursor, f"veille:{r['id']}"):
                 continue
@@ -614,7 +615,7 @@ def rappels() -> dict:
             conn.commit()
             if comptes:
                 q = push.quand(date.fromisoformat(r["date"]), r["heure"], r["lieu"])
-                push.diffuser(r["club"], "championnat", f"Demain : {r['equipe']}",
+                push.diffuser(r["club"], "championnat", f"{ent.dit(jour + timedelta(days=1))} : {r['equipe']}",
                               f"Contre {r['adversaire']}, {q}." + (" Covoiturage dans l'app." if covoit else ""),
                               f"/rencontre/{r['id']}", sorted(comptes), (), f"rencontre-{r['id']}")
                 envoyes["rappels_veille"] += 1

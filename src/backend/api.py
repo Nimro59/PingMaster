@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+import horloge
 import protections
 from database import IS_PG, initialiser_db
 from routers import (accueil, auth, championnat, chat, club, documents, dossiers, doubles, evenements, fftt, groupes,
@@ -22,11 +23,13 @@ async def lifespan(_app: FastAPI):
     protections.verifier_environnement()
     print("Démarrage du serveur : vérification de la base de données...")
     initialiser_db()
+    horloge.demarrer()
     yield
+    horloge.arreter()
 
 
 FERMEE = {"docs_url": None, "redoc_url": None, "openapi_url": None}
-app = FastAPI(title="PingMaster API", version="1.20.1", lifespan=lifespan, **(FERMEE if protections.PRODUCTION else {}))
+app = FastAPI(title="PingMaster API", version="1.20.2", lifespan=lifespan, **(FERMEE if protections.PRODUCTION else {}))
 
 # Du plus intérieur au plus extérieur : les refus (413, 429) et les erreurs 500 portent ainsi les en-têtes CORS et de
 # sécurité, et un envoi de fichier refusé faute de place (TailleCorps) n'entame pas le débit du compte (Debit)

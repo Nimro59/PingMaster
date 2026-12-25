@@ -8,6 +8,7 @@ Règles de comptage (décisions du 11/11/2026) :
 - une séance où personne n'a été pointé présent ou absent n'est pas comptée : l'appel n'a pas été fait ;
 - taux = présences / (séances comptées − séances « blessé ») ; absent prévenu et sans réponse font baisser le taux.
 """
+import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
@@ -55,6 +56,17 @@ def debut(s: dict) -> Optional[datetime]:
 def fenetre(s: dict) -> Optional[Tuple[datetime, datetime]]:
     d = debut(s)
     return (d - OUVRE_AVANT, d + FERME_APRES) if d else None
+
+
+def dit(jour: date) -> str:
+    """Un rappel de la veille peut ne partir que le matin même."""
+    return "Aujourd'hui" if jour <= aujourdhui() else "Demain"
+
+
+def passe(jour: str, heure: Optional[str]) -> bool:
+    """Vrai si ce rendez-vous d'aujourd'hui (« 17:00 ») a déjà commencé ; sans heure lisible, non."""
+    t = maintenant()
+    return jour == t.date().isoformat() and bool(re.fullmatch(r"\d{2}:\d{2}", heure or "")) and heure <= f"{t:%H:%M}"
 
 
 def commencee(s: dict, t: datetime) -> bool:

@@ -550,7 +550,7 @@ def valider(lien_id, accepte=True, qui="bur"):
 # Sans session : retrait d'un appareil (possession du jeton Expo), tâche quotidienne (en-tête X-Tasks-Token), données
 # FFTT (pages publiques, CGU de l'API art. 3)
 PUBLIQUES = {("GET", "/"), ("POST", "/auth/inscription"), ("POST", "/auth/connexion"),
-             ("POST", "/appareils/retrait"), ("POST", "/taches/quotidiennes"), ("GET", "/public/joueurs"),
+             ("POST", "/appareils/retrait"), ("POST", "/taches/quotidiennes"), ("POST", "/taches/tour"), ("GET", "/public/joueurs"),
              ("GET", "/public/joueurs/1"), ("GET", "/public/club"), ("GET", "/public/equipes"), ("GET", "/public/equipes/bilan"),
              ("GET", "/public/equipes/doubles"),
              ("GET", "/public/equipes/1"), ("GET", "/public/equipes/1/rencontres/1"), ("GET", "/public/equipes/1/adversaire/1"),
@@ -574,7 +574,7 @@ with TestClient(api.app) as anon:
     # A. Routes publiques ; toute autre route exige un jeton
     # =================================================================
     r = anon.get("/").json()
-    ok(r["base"] == ENGINE and r["version"] == "1.20.1", f"base annoncée {r}")
+    ok(r["base"] == ENGINE and r["version"] == "1.20.2", f"base annoncée {r}")
     ok(len(PROTEGEES) >= 39, f"{len(PROTEGEES)} routes protégées")
     ok(("GET", "/chat") in PROTEGEES and ("DELETE", "/moi") in PROTEGEES, "routes du lot 1 présentes")
     tout_refuse(None, "sans jeton")
@@ -6230,7 +6230,7 @@ with TestClient(api.app) as anon:
     # --- AI1. En-têtes de sécurité sur toutes les réponses ; production : HSTS et HTTP clair refusé
     r = get("/")
     h = r.headers
-    ok(r.json() == {"status": "online", "version": "1.20.1", "base": ENGINE}, f"racine en développement {r.json()}")
+    ok(r.json() == {"status": "online", "version": "1.20.2", "base": ENGINE}, f"racine en développement {r.json()}")
     ok(h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
        and h["cache-control"] == "no-store" and h["content-security-policy"] == protections.CSP
        and "permissions-policy" in h and "strict-transport-security" not in h, f"en-têtes de sécurité {dict(h)}")
@@ -10852,5 +10852,170 @@ with TestClient(api.app) as anon:
 nuage.envoyer, nuage.supprimer = envoyer_reel, supprimer_reel
 direct.horloge = time.monotonic
 print(f"[{ENGINE}] Lot 16 : messagerie complète OK")
+
+# =====================================================================
+# AQ. Lot 17 : horloge du serveur (éveil les jours d'entraînement, tâches du jour). Heure de Paris réglable (mardi 14/01/2031,
+#     phase 2 de 2030-2031). Comptes : cap17 (capitaine de l'équipe 1), jou17 (joueur), par17 (parent d'un mineur), lib17 (sans
+#     rattachement), coa17 (entraîneur). Joueurs « DIXSEPT » et contenus inventés.
+# =====================================================================
+import horloge as hs  # noqa: E402  (« horloge » règle déjà l'heure du lot 4)
+
+H17 = [datetime(2031, 1, 14, 10, 0, tzinfo=PARIS)]
+entrainements.maintenant = lambda: H17[0]
+push.maintenant = lambda: H17[0].astimezone(timezone.utc)
+entrainements._genere.clear()
+sql("UPDATE joueurs SET actif = 0")
+for table in ("tickets_push", "appareils", "preferences_notif", "rappels"):
+    sql(f"DELETE FROM {table}")
+push.reinitialiser()
+expo.vider()
+securite.reinitialiser_limite()
+
+
+def heure17(jour, h, mi=0):
+    H17[0] = datetime.combine(date.fromisoformat(jour), datetime.min.time()).replace(hour=h, minute=mi, tzinfo=PARIS)
+
+
+def joueur17(prenom, categorie="S", type_licence="competition"):
+    conn_ = database.get_db_connection()
+    try:
+        jid = database.insert(conn_.cursor(), "INSERT INTO joueurs (club_id, nom, prenom, sexe, categorie, type_licence, actif) "
+                              "VALUES (1, 'DIXSEPT', ?, 'M', ?, ?, 1)", (prenom, categorie, type_licence))
+        conn_.commit()
+    finally:
+        conn_.close()
+    return jid
+
+
+# --- Éveil : les jours d'entraînement jusqu'à la fin des séances, ou pour la durée demandée
+appels17, faites17 = [], []
+appeler_reel, quotidiennes_reelles = hs.appeler, hs.quotidiennes
+hs.appeler, hs.quotidiennes = lambda: appels17.append(H17[0]), lambda jour=None: faites17.append(jour) or {"faites": 1}
+dit17 = lambda: (lambda f: f and f"{f:%d %H:%M}")(hs.eveillee_jusqua())
+vues17 = []
+for jour_, h_, mi_ in (("2031-01-14", 5, 0), ("2031-01-14", 20, 59), ("2031-01-14", 21, 0), ("2031-01-16", 12, 0), ("2031-01-16", 20, 0), ("2031-01-15", 18, 0)):
+    heure17(jour_, h_, mi_)
+    vues17.append(dit17())
+ok(vues17 == ["14 21:00", "14 21:00", None, "16 20:00", None, None], f"mardi jusqu'à 21 h, jeudi jusqu'à 20 h, aucun autre jour {vues17}")
+heure17("2031-01-15", 18, 0)
+hs.prolonger(40)
+vues17 = [dit17()]
+heure17("2031-01-15", 18, 40)
+vues17.append(dit17())
+heure17("2031-01-14", 20, 45)
+hs.prolonger(30)
+ok(vues17 + [dit17()] == ["15 18:40", None, "14 21:15"], f"éveil demandé pour une durée ; la plus tardive des deux fins compte {vues17}")
+hs._prolonge = None
+
+# --- Tâches du jour : une fois par soir à partir de 18 h 07, au réveil suivant sinon, jamais la nuit
+ok([str(hs.soir(datetime(2031, 1, 14, *x, tzinfo=PARIS))) for x in ((0, 30), (18, 6), (18, 7), (23, 59))] == ["2031-01-13", "2031-01-13", "2031-01-14", "2031-01-14"],
+   "le soir concerné : hier jusqu'à 18 h 07")
+passages17 = []
+for jour_, h_, mi_ in (("2031-01-14", 7, 50), ("2031-01-14", 8, 0), ("2031-01-14", 8, 10), ("2031-01-14", 18, 0), ("2031-01-14", 18, 10), ("2031-01-14", 21, 10),
+                       ("2031-01-14", 22, 30), ("2031-01-15", 3, 0), ("2031-01-15", 12, 0), ("2031-01-15", 21, 0), ("2031-01-16", 9, 0)):
+    heure17(jour_, h_, mi_)
+    avant_ = len(appels17), len(faites17)
+    hs.tic()
+    passages17.append((len(appels17) - avant_[0], [str(x) for x in faites17[avant_[1]:]]))
+ok(passages17 == [(1, []), (1, ["2031-01-13"]), (1, []), (1, []), (1, ["2031-01-14"]), (0, []), (0, []), (0, []), (0, []), (0, ["2031-01-15"]), (1, [])],
+   f"un tour toutes les 10 minutes : éveil le mardi et le jeudi, tâches une seule fois par soir {passages17}")
+hs._faites = None
+ok(hs.taches_dues() == "déjà faites" and len(faites17) == 3, "serveur redémarré : la base se souvient des tâches faites")
+heure17("2031-01-16", 23, 0)
+ok(hs.taches_dues() == "la nuit, rien ne part", "la nuit : aucune notification")
+heure17("2031-01-16", 19, 0)
+
+
+def panne17(jour=None):
+    faites17.append("panne")
+    raise RuntimeError("secret-17")
+
+
+hs.quotidiennes = panne17
+for _ in range(5):
+    try:
+        etat17 = hs.taches_dues()
+    except RuntimeError:
+        etat17 = "erreur"
+ok(faites17[3:] == ["panne"] * 3 and etat17 == "en échec 3 fois" and nb("rappels", "cle = 'taches:2031-01-16'") == 0, f"en panne : trois essais au plus par soir {faites17} {etat17}")
+hs._echecs.clear()
+hs.quotidiennes = lambda jour=None: {"faites": 1}
+ok(hs.taches_dues() == {"faites": 1}, "réparées : elles partent")
+
+with TestClient(api.app) as anon:
+    tour17 = lambda jeton_=TASKS, **params: post("/taches/tour", entetes={"X-Tasks-Token": jeton_} if jeton_ else None, params=params)
+    heure17("2031-01-17", 19, 0)
+    ok([tour17("faux").status_code, tour17(None).status_code, tour17(minutes=721).status_code, tour17(minutes=-1).status_code] == [401, 401, 422, 422], "tour : jeton exigé, durée bornée à 12 h")
+    ok(tour17().json() == {"eveillee_jusqua": None, "taches": {"faites": 1}} and tour17(minutes=90).json() == {"eveillee_jusqua": "17/01 20:30", "taches": "déjà faites"},
+       "tour : ce qui est dû, puis plus rien ; éveil demandé")
+    hs._prolonge, hs._faites = None, None
+    sql("DELETE FROM rappels")
+    hs.quotidiennes = panne17
+    r, journal = journal_de(tour17)
+    ok(r.status_code == 500 and r.json() == {"detail": "Échec de la tâche quotidienne."} and "RuntimeError" in journal and "secret-17" not in journal + r.text, f"tâche en panne : la classe de l'erreur seulement {journal}")
+    hs._echecs.clear()
+    securite.reinitialiser_limite()
+
+# --- Le fil : seulement chez Render, et jamais arrêté par une erreur
+import threading as fils17  # noqa: E402
+
+actif17 = lambda: any(f.name == "horloge" for f in fils17.enumerate())
+pas_reel, tics17, tic_reel = hs.PAS, [], hs.tic
+hs.PAS, hs.tic = 0.01, lambda: tics17.append(1) or (_ for _ in ()).throw(RuntimeError("secret-17"))
+hs.demarrer()
+ok(not actif17(), "développement : aucun fil")
+os.environ["RENDER_EXTERNAL_URL"] = "https://exemple.invalid"
+journal17 = journal_de(lambda: (hs.demarrer(), time.sleep(0.3), hs.arreter(), time.sleep(0.1)))[1]
+ok(len(tics17) > 3 and not actif17() and "[horloge] échec : RuntimeError" in journal17 and "secret-17" not in journal17, f"chez Render : un tour après l'autre malgré les erreurs, arrêté avec le serveur {len(tics17)}")
+os.environ.pop("RENDER_EXTERNAL_URL")
+hs.PAS, hs.tic, hs.appeler, hs.quotidiennes = pas_reel, tic_reel, appeler_reel, quotidiennes_reelles
+
+# --- Rappels de la veille en retard : le matin même, sauf si c'est déjà commencé
+C17, C17M = {k: joueur17(k) for k in ("Axel", "Brice", "Chloé", "Denis", "Emma")}, joueur17("Fanny", "B2")
+with TestClient(api.app) as anon:
+    for cle_, prenom_, role_ in (("cap17", "Axel", None), ("jou17", "Brice", None), ("par17", "Odile", None), ("lib17", "Lucie", None), ("coa17", "Yann", "entraineur")):
+        nouveau_compte(cle_, prenom_, "Dixsept", role_)
+    ids17 = {k: U[k]["id"] for k in ("cap17", "jou17", "par17", "lib17", "coa17", "bur")}
+    TOK17 = {appareil(k, f"{k}-1")[1]: k for k in ids17}
+    lier("cap17", C17["Axel"], "moi")
+    lier("jou17", C17["Brice"], "moi")
+    lier("par17", C17M, "enfant")
+
+    def envois17():
+        """{compte : [(titre, corps)]} depuis le dernier vidage."""
+        par = defaultdict(list)
+        for m_ in expo.messages():
+            par[TOK17[m_["to"]]].append((m_["title"], m_["body"]))
+        expo.appels.clear()
+        return dict(par)
+
+    EQ17 = {}
+    for n_, capitaine_ in ((1, "cap17"), (2, None)):
+        r = post("/equipes", tok("bur"), json={"numero": n_, "nom": f"Ouroux {n_}", "division": f"D{n_}", "nb_joueurs": 3, "capitaine_id": capitaine_ and ids17[capitaine_]})
+        ok(r.status_code == 200, f"équipe {n_} de la phase 2 {r.text}")
+        EQ17[n_] = r.json()["id"]
+
+    def renc17(n, journee, jour, heure, domicile=True, adversaire="Chalon 1"):
+        r_ = post("/rencontres", tok("bur"), json={"equipe_id": EQ17[n], "journee": journee, "date": jour, "heure": heure, "adversaire": adversaire, "domicile": domicile})
+        ok(r_.status_code == 200, f"rencontre {r_.text}")
+        return r_.json()["id"]
+
+    heure17("2031-01-17", 19, 0)
+    RA17, RB17 = renc17(1, 1, "2031-01-18", "16:00"), renc17(2, 1, "2031-01-18", "09:00", adversaire="Gueugnon 2")
+    for rid_, js_ in ((RA17, ("Axel", "Brice")), (RB17, ("Chloé",))):
+        r = req("PUT", f"/rencontres/{rid_}/composition", tok("bur"), json={"joueurs": [C17[x] for x in js_], "publier": True})
+        ok(r.status_code == 200, f"composition publiée {r.text}")
+    G17 = post("/evenements", tok("bur"), json={"titre": "Galette", "type": "fete", "date": "2031-01-18", "heure": "18:00", "lieu": "Salle", "reponse": True, "notifier": False})
+    ok(G17.status_code == 200 and req("PUT", f"/evenements/{G17.json()['id']}/reponse", tok("jou17"), json={"statut": "oui"}).status_code == 200, f"événement {G17.text}")
+    lier("coa17", C17["Chloé"], "moi")
+    expo.appels.clear()
+    heure17("2031-01-18", 9, 30)
+    r = championnat.rappels(date(2031, 1, 17))
+    partis17 = {k: x for k, v in envois17().items() for x in v if x[0].startswith("Aujourd'hui")}
+    ok(r["rappels_veille"] == 1 and partis17 == {k: ("Aujourd'hui : Ouroux 1", "Contre Chalon 1, sam. 18/01 à 16:00.") for k in ("cap17", "jou17")},
+       f"tâche en retard : rappel le matin même, sauf pour la rencontre déjà commencée {r} {partis17}")
+    ok(vie.rappels_agenda(date(2031, 1, 17)) == 1 and envois17() == {"jou17": [("Aujourd'hui : Galette", "Sam. 18/01 à 18:00, Salle")]} and championnat.rappels(date(2031, 1, 17))["rappels_veille"] == 0,
+       "agenda : de même ; une seule fois")
+print(f"[{ENGINE}] Lot 17 : horloge du serveur OK")
 
 print(f"[{ENGINE}] {ok_count} vérifications OK")

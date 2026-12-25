@@ -37,7 +37,7 @@ Projet personnel conçu et développé par un joueur licencié, arbitre régiona
 | **Application** | React Native 0.81, Expo SDK 54, Expo Router, TypeScript | APK Android via **EAS Build**, mises à jour `eas update` ; version web en site statique **Render** |
 | **API REST** | Python 3, FastAPI, Pydantic, Uvicorn, PyJWT, bcrypt | Service web **Render** |
 | **Base de données** | PostgreSQL (production) / SQLite (développement) | **Neon** |
-| **Services** | Notifications Expo et Web Push, photos Cloudinary, données de la FFTT (Smartping 2.0), GitHub Actions : tâche quotidienne, tests à chaque push, mise à jour de l'application | |
+| **Services** | Notifications Expo et Web Push, photos Cloudinary, données de la FFTT (Smartping 2.0), GitHub Actions : réveil et tâches du jour, tests à chaque push, mise à jour de l'application | |
 
 Le moteur de base de données est choisi automatiquement : PostgreSQL si la variable `DATABASE_URL` est définie, SQLite (`src/backend/pingpong.db`) sinon.
 
@@ -124,7 +124,7 @@ Variables d'environnement (en production : réglages du service Render ; jamais 
 | `JWT_SECRET` | Clé de signature des jetons de connexion, longue chaîne aléatoire (32 caractères au moins). Obligatoire en production : sans elle, l'API refuse de démarrer. En développement, absente : clé aléatoire à chaque démarrage, toutes les sessions sont perdues. |
 | `ADMIN_EMAIL` | E-mail du premier administrateur : ce compte s'inscrit sans code club et devient admin tant que le club n'a aucun admin actif. Il définit ensuite le code club dans Menu › Administration › Club. |
 | `BCRYPT_ROUNDS` | Coût du hachage des mots de passe (facultatif, 12 par défaut) |
-| `TASKS_TOKEN` | Secret partagé avec la tâche quotidienne de GitHub Actions |
+| `TASKS_TOKEN` | Secret partagé avec le workflow « Réveil et tâches du jour » de GitHub Actions |
 | `VAPID_PRIVE`, `EXPO_ACCESS_TOKEN` | Notifications du navigateur et d'Android |
 | `CLOUDINARY_URL` | Stockage des photos |
 | `FFTT_ID`, `FFTT_MDP`, `FFTT_SERIE` | Accès à l'API de la FFTT ; autres réglages dans la [référence de l'API](docs/api_endpoints.md), §15 |

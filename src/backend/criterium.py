@@ -397,12 +397,13 @@ def annonces(cursor, club_id: int, rep: dict, classements: Dict[str, List[dict]]
     return res
 
 
-def quotidien(club_id: int = 1) -> dict:
+def quotidien(club_id: int = 1, jour: Optional[date] = None) -> dict:
     """Repères (parcours des divisions au besoin), événements de l'agenda, classements des tours joués mis en cache
-    pour la journée, rappel de la veille et résultats. Une FFTT indisponible ne fait pas échouer les autres tâches."""
+    pour la journée, rappel de la veille et résultats. Une FFTT indisponible ne fait pas échouer les autres tâches. `jour` : le
+    soir des rappels, hier si la tâche a du retard."""
     if smartping.identifiants() is None:
         return {}
-    jour = ent.aujourdhui()
+    rappel, jour = jour or ent.aujourdhui(), ent.aujourdhui()
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -421,7 +422,7 @@ def quotidien(club_id: int = 1) -> dict:
         crees = agenda(cursor, club_id, rep, jour)
         conn.commit()
         classements, erreur = classements_lus(rep, jour, lambda div, t: classement(rep, div, t)[0])
-        envois = [] if erreur else annonces(cursor, club_id, rep, classements, jour)
+        envois = [] if erreur else annonces(cursor, club_id, rep, classements, rappel)
         conn.commit()
     finally:
         conn.close()
